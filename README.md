@@ -1,10 +1,57 @@
-# Selo
+<p align="center">
+  <img src="docs/assets/banner.png" alt="Selo — Keep all of your devices working together, over any network" width="100%">
+</p>
+
+<p align="center">
+  <a href="https://github.com/FarisZR/selo/releases/latest"><img src="https://img.shields.io/github/v/release/FarisZR/selo?style=flat-square&color=2457D6&label=release" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/FarisZR/selo?style=flat-square&color=334155" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/Linux-GNOME%2048%E2%80%9351-3584e4?style=flat-square" alt="Linux GNOME 48-51">
+  <img src="https://img.shields.io/badge/Android-11%2B-3ddc84?style=flat-square" alt="Android 11+">
+</p>
 
 Keep all of your devices working together over any network. Pair a new device
 with any one you already trust and it joins your whole network: send files to
 one device or all of them, share your clipboard, mirror phone notifications,
 and see incoming calls. It works on the same Wi-Fi, across networks, and on
 mobile data.
+
+## Screenshots
+
+### Linux — GNOME Shell extension & desktop app
+
+<p align="center">
+  <img src="docs/assets/gnome-extension.png" alt="Selo GNOME Shell Quick Settings extension, mirrored notification, and incoming call alert" width="100%">
+  <br>
+  <em>GNOME Shell Quick Settings with live transfer progress, paired devices, one-click clipboard send, mirrored notifications, and call alerts</em>
+</p>
+
+<p align="center">
+  <img src="docs/assets/linux-app.png" alt="Selo GTK4 / Libadwaita app, Continuity preferences, and Nautilus right-click menu" width="100%">
+  <br>
+  <em>GTK4 / Libadwaita app, Continuity preferences, and Files (Nautilus) right-click menu</em>
+</p>
+
+### Android — Material 3 Expressive
+
+<table align="center">
+  <tr>
+    <td align="center">
+      <img src="docs/assets/android-home.png" alt="Selo Android devices and recent transfers" width="250">
+      <br>
+      <em>Devices &amp; recent transfers</em>
+    </td>
+    <td align="center">
+      <img src="docs/assets/android-settings.png" alt="Selo Android continuity settings" width="250">
+      <br>
+      <em>Continuity settings</em>
+    </td>
+    <td align="center">
+      <img src="docs/assets/android-pair.png" alt="Selo Android QR pairing screen" width="250">
+      <br>
+      <em>One-scan mesh pairing</em>
+    </td>
+  </tr>
+</table>
 
 ## Principles
 
