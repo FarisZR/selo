@@ -12,7 +12,7 @@ use zbus::{DBusError, proxy};
 
 use crate::{
     bus::{self, DeviceRow, Dict},
-    daemon,
+    daemon, service,
 };
 
 #[proxy(
@@ -34,6 +34,14 @@ trait Selo {
     fn stop_pairing(&self) -> zbus::Result<()>;
     fn pair(&self, link: &str) -> zbus::Result<String>;
     fn unpair(&self, device: &str) -> zbus::Result<()>;
+    fn get_device_features(&self, device_id: &str) -> zbus::Result<(bool, bool, bool)>;
+    fn set_device_features(
+        &self,
+        device_id: &str,
+        clipboard: bool,
+        notifications: bool,
+        calls: bool,
+    ) -> zbus::Result<()>;
     #[zbus(property)]
     fn device_name(&self) -> zbus::Result<String>;
     #[zbus(property)]
@@ -52,6 +60,10 @@ trait Selo {
     fn call_alerts(&self) -> zbus::Result<bool>;
     #[zbus(property)]
     fn set_call_alerts(&self, enabled: bool) -> zbus::Result<()>;
+    #[zbus(property)]
+    fn mute_on_call(&self) -> zbus::Result<bool>;
+    #[zbus(property)]
+    fn set_mute_on_call(&self, enabled: bool) -> zbus::Result<()>;
     #[zbus(signal)]
     fn paired(&self, name: String) -> zbus::Result<()>;
     #[zbus(signal)]
@@ -96,6 +108,9 @@ enum Command {
     },
     /// Show or change settings for this device
     Config {
+        /// Configure what this computer shares with a specific device
+        #[arg(short, long)]
+        device: Option<String>,
         /// Name shown to your other devices
         #[arg(long)]
         name: Option<String>,
@@ -108,6 +123,9 @@ enum Command {
         /// Show incoming calls from paired phones
         #[arg(long)]
         calls: Option<Switch>,
+        /// Mute this computer while a paired phone rings
+        #[arg(long)]
+        mute_on_call: Option<Switch>,
     },
     /// List paired devices
     Devices,
@@ -115,6 +133,11 @@ enum Command {
     Pair { link: Option<String> },
     /// Forget a device
     Unpair { device: String },
+    /// Manage the Selo background service
+    Service {
+        #[command(subcommand)]
+        action: service::Action,
+    },
     /// Run the background service (normally started for you)
     Daemon,
 }
@@ -166,13 +189,24 @@ pub fn main() -> ExitCode {
 }
 
 async fn run(command: Command) -> Result<()> {
-    if let Command::Daemon = command {
-        return daemon::run().await;
+    match command {
+        Command::Daemon => return daemon::run().await,
+        Command::Service { action } => return service::run(action),
+        _ => {}
     }
     let bus = bus::session_connection().await?;
+    if service::is_disabled() {
+        let dbus = zbus::fdo::DBusProxy::new(&bus).await?;
+        let owned = dbus.name_has_owner(bus::NAME.try_into()?).await?;
+        if !owned {
+            bail!(
+                "The Selo background service is disabled. Run `selo service enable` to start it."
+            );
+        }
+    }
     let selo = SeloProxy::new(&bus).await?;
     match command {
-        Command::Daemon => unreachable!(),
+        Command::Daemon | Command::Service { .. } => unreachable!(),
         Command::Send {
             to,
             background,
@@ -237,11 +271,39 @@ async fn run(command: Command) -> Result<()> {
             Ok(())
         }
         Command::Config {
+            device,
             name,
             clipboard,
             notifications,
             calls,
+            mute_on_call,
         } => {
+            let state = |on| if on { "on" } else { "off" };
+            if let Some(dev) = device {
+                if name.is_some() || mute_on_call.is_some() {
+                    bail!("--name and --mute-on-call apply to this computer, not to --device");
+                }
+                let (id, label) = pick(&selo, Some(dev)).await?;
+                let (mut clip, mut note, mut call) = selo.get_device_features(&id).await?;
+                let changed = clipboard.is_some() || notifications.is_some() || calls.is_some();
+                if let Some(s) = clipboard {
+                    clip = s == Switch::On;
+                }
+                if let Some(s) = notifications {
+                    note = s == Switch::On;
+                }
+                if let Some(s) = calls {
+                    call = s == Switch::On;
+                }
+                if changed {
+                    selo.set_device_features(&id, clip, note, call).await?;
+                }
+                println!("Sharing with {label}:");
+                println!("Clipboard: {}", state(clip));
+                println!("Notifications: {}", state(note));
+                println!("Calls: {}", state(call));
+                return Ok(());
+            }
             if let Some(name) = name {
                 selo.set_device_name(&name).await?;
             }
@@ -254,12 +316,15 @@ async fn run(command: Command) -> Result<()> {
             if let Some(s) = calls {
                 selo.set_call_alerts(s == Switch::On).await?;
             }
-            let state = |on| if on { "on" } else { "off" };
+            if let Some(s) = mute_on_call {
+                selo.set_mute_on_call(s == Switch::On).await?;
+            }
             println!("Device: {}", selo.device_name().await?);
             println!("Download folder: {}", selo.download_folder().await?);
             println!("Clipboard: {}", state(selo.clipboard_sync().await?));
             println!("Notifications: {}", state(selo.notification_sync().await?));
             println!("Calls: {}", state(selo.call_alerts().await?));
+            println!("Mute on calls: {}", state(selo.mute_on_call().await?));
             Ok(())
         }
         Command::Devices => {

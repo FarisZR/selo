@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
 
 use anyhow::{Context, Result};
 use futures_util::StreamExt;
@@ -11,6 +11,7 @@ use tracing::{info, warn};
 use zbus::{Connection, object_server::InterfaceRef, proxy};
 
 use crate::{
+    audio::CallMuter,
     bus::{self, Service},
     notify::Notifier,
     system,
@@ -40,11 +41,13 @@ pub async fn run() -> Result<()> {
         resident: true,
     })
     .await?;
+    let muter = Arc::new(CallMuter::new());
     let bus = bus::session_builder()
         .serve_at(
             bus::PATH,
             Service {
                 engine: engine.clone(),
+                muter: muter.clone(),
             },
         )
         .name(bus::NAME)
@@ -54,7 +57,7 @@ pub async fn run() -> Result<()> {
     let service: InterfaceRef<Service> = bus.object_server().interface(bus::PATH).await?;
     info!("{} is ready", engine.name());
 
-    let events = tokio::spawn(forward(engine.clone(), bus, service));
+    let events = tokio::spawn(forward(engine.clone(), bus, service, muter.clone()));
     tokio::spawn({
         let engine = engine.clone();
         async move {
@@ -71,14 +74,20 @@ pub async fn run() -> Result<()> {
         _ = tokio::signal::ctrl_c() => {}
         r = events => r??,
     }
+    muter.restore().await;
     engine.shutdown().await;
     Ok(())
 }
 
 /// Turns engine events into D-Bus signals and notifications.
-async fn forward(engine: Engine, bus: Connection, service: InterfaceRef<Service>) -> Result<()> {
+async fn forward(
+    engine: Engine,
+    bus: Connection,
+    service: InterfaceRef<Service>,
+    muter: Arc<CallMuter>,
+) -> Result<()> {
     let mut events = engine.events();
-    let notifier = std::sync::Arc::new(Notifier::new(&bus, service.clone(), engine).await?);
+    let notifier = Arc::new(Notifier::new(&bus, service.clone(), engine, muter).await?);
     tokio::spawn({
         let notifier = notifier.clone();
         async move { notifier.run().await }

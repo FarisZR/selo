@@ -7,6 +7,7 @@ import Gtk from 'gi://Gtk?version=4.0';
 
 import {cleanBusError, SeloClient} from './bus.js';
 import {QrCodeWidget} from './qr.js';
+import {getServiceStatus, isServiceDisabled, setServiceEnabled} from './service.js';
 
 function deviceIconName(kind) {
     switch (kind) {
@@ -39,6 +40,12 @@ const CONTINUITY = [
         title: 'Call alerts',
         subtitle: 'Show incoming calls from paired phones',
         save: (client, enabled) => client.setCallAlerts(enabled),
+    },
+    {
+        key: 'muteOnCall',
+        title: 'Mute during calls',
+        subtitle: 'Mute this computer while a paired phone rings',
+        save: (client, enabled) => client.setMuteOnCall(enabled),
     },
 ];
 
@@ -143,7 +150,11 @@ class SeloWindow extends Adw.ApplicationWindow {
         this._pairingActive = false;
         this._pairingLink = '';
         this._daemonAvailable = false;
+        this._offlineError = '';
         this._pendingPairLink = null;
+        this._serviceRow = null;
+        this._serviceSyncing = false;
+        this._serviceBusy = false;
 
         this._deviceRows = [];
         this._transferRows = new Map();
@@ -248,13 +259,14 @@ class SeloWindow extends Adw.ApplicationWindow {
         const toolbar = new Adw.ToolbarView();
         const header = new Adw.HeaderBar();
 
-        const addButton = new Gtk.Button({
+        this._addButton = new Gtk.Button({
             icon_name: 'list-add-symbolic',
             tooltip_text: 'Add device',
             action_name: 'win.pair',
+            sensitive: false,
         });
-        addButton.update_property([Gtk.AccessibleProperty.LABEL], ['Add device']);
-        header.pack_start(addButton);
+        this._addButton.update_property([Gtk.AccessibleProperty.LABEL], ['Add device']);
+        header.pack_start(this._addButton);
 
         const menu = new Gio.Menu();
         menu.append('Preferences', 'win.preferences');
@@ -297,13 +309,27 @@ class SeloWindow extends Adw.ApplicationWindow {
             title: 'Service unavailable',
             description: 'Could not reach the Selo background service.',
         });
-        const retryBtn = new Gtk.Button({
-            label: 'Try again',
+        const offlineActions = new Gtk.Box({
+            orientation: Gtk.Orientation.HORIZONTAL,
+            spacing: 12,
             halign: Gtk.Align.CENTER,
         });
-        retryBtn.add_css_class('pill');
-        retryBtn.connect('clicked', () => this._loadAll());
-        this._offlineStatus.set_child(retryBtn);
+        this._enableServiceBtn = new Gtk.Button({
+            label: 'Start service',
+        });
+        this._enableServiceBtn.add_css_class('suggested-action');
+        this._enableServiceBtn.add_css_class('pill');
+        this._enableServiceBtn.connect('clicked', () => this._toggleService(true));
+        offlineActions.append(this._enableServiceBtn);
+
+        this._retryBtn = new Gtk.Button({
+            label: 'Try again',
+        });
+        this._retryBtn.add_css_class('pill');
+        this._retryBtn.connect('clicked', () => this._loadAll());
+        offlineActions.append(this._retryBtn);
+
+        this._offlineStatus.set_child(offlineActions);
         this._mainStack.add_named(this._offlineStatus, 'offline');
 
         // Content list (devices + recent transfers)
@@ -537,6 +563,7 @@ class SeloWindow extends Adw.ApplicationWindow {
                 this._client.getProperties(),
             ]);
             this._daemonAvailable = true;
+            this._offlineError = '';
             this._devices = devices;
             this._applyProperties(props);
 
@@ -552,7 +579,7 @@ class SeloWindow extends Adw.ApplicationWindow {
                 this.promptPairLink(this._pendingPairLink);
         } catch (err) {
             this._daemonAvailable = false;
-            this._offlineStatus.description = cleanBusError(err);
+            this._offlineError = cleanBusError(err);
             this._renderMainState();
         }
     }
@@ -613,8 +640,62 @@ class SeloWindow extends Adw.ApplicationWindow {
         this._toast(`Paired with ${name}`);
     }
 
+    _updateOfflineStatus() {
+        if (isServiceDisabled()) {
+            this._offlineStatus.title = 'Background service is off';
+            this._offlineStatus.description =
+                'Turn on the background service to send and receive files.';
+            this._enableServiceBtn.label = 'Enable service';
+            this._retryBtn.visible = false;
+        } else {
+            this._offlineStatus.title = 'Service unavailable';
+            this._offlineStatus.description =
+                this._offlineError || 'Could not reach the Selo background service.';
+            this._enableServiceBtn.label = 'Start service';
+            this._retryBtn.visible = true;
+        }
+    }
+
+    async _toggleService(enabled) {
+        if (this._serviceBusy)
+            return;
+        this._serviceBusy = true;
+        this._enableServiceBtn.sensitive = false;
+        if (this._serviceRow)
+            this._serviceRow.sensitive = false;
+        try {
+            await setServiceEnabled(enabled);
+            this._toast(enabled ? 'Background service enabled' : 'Background service disabled');
+            if (enabled) {
+                this._offlineError = '';
+                await this._loadAll();
+            } else {
+                this._daemonAvailable = false;
+                this._syncMainStack();
+            }
+        } catch (err) {
+            this._setServiceRowActive(!enabled);
+            this._toast(cleanBusError(err));
+        } finally {
+            this._serviceBusy = false;
+            this._enableServiceBtn.sensitive = true;
+            if (this._serviceRow)
+                this._serviceRow.sensitive = true;
+        }
+    }
+
+    _setServiceRowActive(active) {
+        if (!this._serviceRow)
+            return;
+        this._serviceSyncing = true;
+        this._serviceRow.active = active;
+        this._serviceSyncing = false;
+    }
+
     _syncMainStack() {
+        this._addButton.sensitive = this._daemonAvailable;
         if (!this._daemonAvailable) {
+            this._updateOfflineStatus();
             this._mainStack.set_visible_child_name('offline');
             return false;
         }
@@ -678,6 +759,19 @@ class SeloWindow extends Adw.ApplicationWindow {
             );
             clipBtn.connect('clicked', () => this._sendClipboard(device));
             actions.append(clipBtn);
+
+            const shareBtn = new Gtk.Button({
+                icon_name: 'emblem-system-symbolic',
+                tooltip_text: 'Sharing settings',
+                valign: Gtk.Align.CENTER,
+            });
+            shareBtn.add_css_class('flat');
+            shareBtn.update_property(
+                [Gtk.AccessibleProperty.LABEL],
+                [`Sharing settings for ${device.name}`]
+            );
+            shareBtn.connect('clicked', () => this._openDeviceSharing(device));
+            actions.append(shareBtn);
 
             const removeBtn = new Gtk.Button({
                 icon_name: 'user-trash-symbolic',
@@ -1050,6 +1144,63 @@ class SeloWindow extends Adw.ApplicationWindow {
         }
     }
 
+    _openDeviceSharing(device) {
+        const dialog = new Adw.PreferencesDialog({
+            title: device.name,
+        });
+        const page = new Adw.PreferencesPage();
+        const group = new Adw.PreferencesGroup({
+            title: 'Share with this device',
+        });
+        const current = {clipboard: true, notifications: true, calls: true};
+        const items = [
+            {key: 'clipboard', title: 'Shared clipboard', subtitle: 'Send copied text to this device'},
+            {key: 'notifications', title: 'Notifications', subtitle: 'Send notifications to this device'},
+            {key: 'calls', title: 'Call alerts', subtitle: 'Send incoming call alerts to this device'},
+        ];
+        const rows = new Map();
+        let syncing = true;
+        for (const item of items) {
+            const row = new Adw.SwitchRow({
+                title: item.title,
+                subtitle: item.subtitle,
+                active: current[item.key],
+                sensitive: false,
+            });
+            row.connect('notify::active', () => {
+                if (syncing)
+                    return;
+                const previous = current[item.key];
+                current[item.key] = row.active;
+                this._client.setDeviceFeatures(device.id, current).catch(err => {
+                    syncing = true;
+                    current[item.key] = previous;
+                    row.active = previous;
+                    syncing = false;
+                    this._toast(cleanBusError(err));
+                });
+            });
+            rows.set(item.key, row);
+            group.add(row);
+        }
+        syncing = false;
+        this._client.getDeviceFeatures(device.id)
+            .then(features => {
+                syncing = true;
+                for (const {key} of items) {
+                    current[key] = Boolean(features[key]);
+                    const row = rows.get(key);
+                    row.active = current[key];
+                    row.sensitive = true;
+                }
+                syncing = false;
+            })
+            .catch(err => this._toast(cleanBusError(err)));
+        page.add(group);
+        dialog.add(page);
+        dialog.present(this);
+    }
+
     _openPreferences() {
         const dialog = new Adw.PreferencesDialog({
             title: 'Preferences',
@@ -1063,6 +1214,7 @@ class SeloWindow extends Adw.ApplicationWindow {
             title: 'Device name',
             text: this._deviceName,
             show_apply_button: true,
+            sensitive: this._daemonAvailable,
         });
         nameRow.connect('apply', () => {
             const next = nameRow.get_text().trim();
@@ -1099,9 +1251,31 @@ class SeloWindow extends Adw.ApplicationWindow {
         folderRow.add_suffix(openFolderBtn);
         group.add(folderRow);
 
+        const serviceRow = new Adw.SwitchRow({
+            title: 'Background service',
+            subtitle: 'Keep Selo running to send and receive files',
+            active: !isServiceDisabled(),
+        });
+        this._serviceRow = serviceRow;
+        serviceRow.connect('notify::active', () => {
+            if (this._serviceSyncing)
+                return;
+            this._toggleService(serviceRow.active);
+        });
+        getServiceStatus()
+            .then(status => {
+                if (this._serviceRow === serviceRow)
+                    this._setServiceRowActive(!status.disabled && (status.enabled || status.active));
+            })
+            .catch(() => {});
+        group.add(serviceRow);
+
         page.add(group);
         page.add(this._buildContinuityGroup());
-        dialog.connect('closed', () => this._continuityRows.clear());
+        dialog.connect('closed', () => {
+            this._continuityRows.clear();
+            this._serviceRow = null;
+        });
         dialog.add(page);
         dialog.present(this);
     }
@@ -1135,7 +1309,7 @@ class SeloWindow extends Adw.ApplicationWindow {
         const about = new Adw.AboutDialog({
             application_name: 'Selo',
             application_icon: 'io.github.fariszr.Selo',
-            version: '0.2.0',
+            version: '0.3.0',
             developer_name: 'FarisZR',
             website: 'https://github.com/FarisZR/selo',
             issue_url: 'https://github.com/FarisZR/selo/issues',

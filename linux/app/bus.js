@@ -44,6 +44,7 @@ function unpackProperties(dict) {
         clipboardSync: dict.ClipboardSync,
         notificationSync: dict.NotificationSync,
         callAlerts: dict.CallAlerts,
+        muteOnCall: dict.MuteOnCall,
     };
 }
 
@@ -141,7 +142,7 @@ export class SeloClient {
                 method,
                 params,
                 replyType,
-                Gio.DBusCallFlags.NONE,
+                Gio.DBusCallFlags.NO_AUTO_START,
                 timeoutMs,
                 null,
                 (conn, res) => {
@@ -295,6 +296,26 @@ export class SeloClient {
         );
     }
 
+    async getDeviceFeatures(deviceId) {
+        const reply = await this._call(
+            IFACE_NAME,
+            'GetDeviceFeatures',
+            new GLib.Variant('(s)', [deviceId]),
+            new GLib.VariantType('(bbb)')
+        );
+        const [clipboard, notifications, calls] = reply.deepUnpack();
+        return {clipboard, notifications, calls};
+    }
+
+    async setDeviceFeatures(deviceId, {clipboard, notifications, calls}) {
+        await this._call(
+            IFACE_NAME,
+            'SetDeviceFeatures',
+            new GLib.Variant('(sbbb)', [deviceId, clipboard, notifications, calls]),
+            null
+        );
+    }
+
     async getProperties() {
         const reply = await this._call(
             PROPS_IFACE,
@@ -320,6 +341,10 @@ export class SeloClient {
 
     async setCallAlerts(enabled) {
         await this._setProperty('CallAlerts', new GLib.Variant('b', enabled));
+    }
+
+    async setMuteOnCall(enabled) {
+        await this._setProperty('MuteOnCall', new GLib.Variant('b', enabled));
     }
 
     async _setProperty(name, value) {

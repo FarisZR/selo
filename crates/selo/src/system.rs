@@ -17,6 +17,14 @@ fn xdg(var: &str, fallback: &str) -> PathBuf {
         .unwrap_or_else(|| home().join(fallback))
 }
 
+pub fn xdg_config_home() -> PathBuf {
+    xdg("XDG_CONFIG_HOME", ".config")
+}
+
+pub fn config_dir() -> PathBuf {
+    xdg_config_home().join("selo")
+}
+
 pub fn data_dir() -> PathBuf {
     xdg("XDG_DATA_HOME", ".local/share").join("selo")
 }

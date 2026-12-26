@@ -7,6 +7,7 @@ use std::{
     ffi::OsStr,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use anyhow::{Context, Result};
@@ -16,6 +17,8 @@ use selo_engine::{
 use zbus::{
     Connection, OwnedVariant, Variant, connection, fdo, interface, object_server::SignalEmitter,
 };
+
+use crate::audio::{self, CallMuter};
 
 pub const NAME: &str = "io.github.fariszr.Selo";
 pub const PATH: &str = "/io/github/fariszr/Selo";
@@ -78,6 +81,7 @@ const MAX_CLIPBOARD: usize = 256 * 1024;
 
 pub struct Service {
     pub engine: Engine,
+    pub muter: Arc<CallMuter>,
 }
 
 fn failed(e: anyhow::Error) -> fdo::Error {
@@ -247,6 +251,33 @@ impl Service {
         Ok(())
     }
 
+    fn get_device_features(&self, device_id: &str) -> fdo::Result<(bool, bool, bool)> {
+        let f = self
+            .engine
+            .peer_features(device(device_id)?)
+            .map_err(failed)?;
+        Ok((f.clipboard, f.notifications, f.calls))
+    }
+
+    fn set_device_features(
+        &self,
+        device_id: &str,
+        clipboard: bool,
+        notifications: bool,
+        calls: bool,
+    ) -> fdo::Result<()> {
+        self.engine
+            .set_peer_features(
+                device(device_id)?,
+                Features {
+                    clipboard,
+                    notifications,
+                    calls,
+                },
+            )
+            .map_err(failed)
+    }
+
     #[zbus(property)]
     fn device_name(&self) -> String {
         self.engine.name()
@@ -304,6 +335,20 @@ impl Service {
             calls: enabled,
             ..self.engine.features()
         });
+    }
+
+    #[zbus(property)]
+    fn mute_on_call(&self) -> bool {
+        audio::is_mute_on_call_enabled()
+    }
+
+    #[zbus(property)]
+    async fn set_mute_on_call(&mut self, enabled: bool) -> fdo::Result<()> {
+        audio::set_mute_on_call_enabled(enabled).map_err(failed)?;
+        if !enabled {
+            self.muter.restore().await;
+        }
+        Ok(())
     }
 
     #[zbus(signal)]

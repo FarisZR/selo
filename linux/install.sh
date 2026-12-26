@@ -114,20 +114,18 @@ install_cli() {
         "${SCRIPT_DIR}/data/selo.service" > "${SYSTEMD_DST}"
     chmod 644 "${SYSTEMD_DST}"
 
-    if command -v systemctl >/dev/null 2>&1; then
-        systemctl --user daemon-reload >/dev/null 2>&1 || true
-        if ! systemctl --user enable --now selo.service >/dev/null 2>&1; then
-            systemctl --user enable selo.service >/dev/null 2>&1 || true
-        fi
-    fi
+    "${BIN_DIR}/selo" service setup --quiet || true
 
     printf 'Installed Selo CLI and background service.\n'
     printf 'Run `selo pair` to join your device network.\n'
+    printf 'Disable it anytime with `selo service disable`.\n'
     printf 'On a headless server, run `loginctl enable-linger "$USER"` so the service stays running after logout.\n'
 }
 
 uninstall_cli() {
-    if command -v systemctl >/dev/null 2>&1; then
+    if [ -x "${BIN_DIR}/selo" ]; then
+        "${BIN_DIR}/selo" service teardown --quiet || true
+    elif command -v systemctl >/dev/null 2>&1; then
         systemctl --user disable --now selo.service >/dev/null 2>&1 || true
     fi
 
@@ -155,7 +153,7 @@ install_gnome() {
         "${DATA_HOME}/nautilus-python/extensions"
 
     install -m 755 "${SCRIPT_DIR}/app/selo-app" "${BIN_DIR}/selo-app"
-    for js in main.js bus.js window.js qr.js; do
+    for js in main.js bus.js window.js qr.js service.js; do
         install -m 644 "${SCRIPT_DIR}/app/${js}" "${APP_DATA_DIR}/${js}"
     done
 

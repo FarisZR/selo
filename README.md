@@ -91,18 +91,38 @@ is back.
   devices. Dismissing a notification dismisses it on the other side, and
   answering or ending a call clears the ringing alert. No call-log or contacts
   permissions are used.
-- **Per-device toggles:** turn clipboard sync, notification mirroring, or call
-  alerts on or off in Settings (Android), Preferences (Linux), or `selo config`.
+- **Per-device toggles and call muting:** turn clipboard sync, notification
+  mirroring, or call alerts on or off for this device or per paired device in
+  Settings (Android), the device row's sharing settings (Linux), or
+  `selo config --device <NAME>`. On Linux, audio mutes automatically while a
+  paired phone rings and restores afterward (`selo config --mute-on-call off`
+  to disable).
 
 ## Install on Linux
 
-The CLI/daemon and the desktop integration are separate packages, so you can
-run Selo on headless servers and agents without installing GNOME, GTK, or any
-desktop files.
+Requires [Homebrew](https://brew.sh) 6+ on Linux (x86_64 or ARM64).
 
-### 1. CLI & background service (any Linux / headless servers)
+### GNOME desktop (one command)
 
-Requires [Homebrew](https://brew.sh) 6+ on Linux (x86_64 or ARM64):
+Installs the CLI, auto-starts `selo.service`, and adds the GNOME Shell 48–51
+Quick Settings extension, GTK4/Libadwaita app window, and Files ("Send to")
+right-click menu:
+
+```sh
+brew tap fariszr/tap
+brew trust fariszr/tap
+brew install --cask selo-gnome
+```
+
+Log out and back in if needed to load the extension. For the Files ("Send to")
+right-click menu, install your distro's `nautilus-python` package
+(`python3-nautilus` on Debian/Ubuntu, `nautilus-python` on Fedora,
+`python-nautilus` on Arch) and restart Files (`nautilus -q`).
+
+### Headless servers (CLI & service only)
+
+The CLI/daemon package stays separate from GNOME, so servers and agents never
+pull in desktop files or GTK:
 
 ```sh
 brew tap fariszr/tap
@@ -110,11 +130,13 @@ brew trust fariszr/tap
 brew install --cask selo-cli
 ```
 
-Enable the background service once:
+Homebrew sets up, enables, and starts `selo.service` automatically. Check or
+toggle it anytime from the CLI (or from Preferences in the GNOME app):
 
 ```sh
-systemctl --user daemon-reload
-systemctl --user enable --now selo.service
+selo service status
+selo service disable
+selo service enable
 ```
 
 On a headless server (so the daemon stays up after logout and agents can call
@@ -124,6 +146,15 @@ On a headless server (so the daemon stays up after logout and agents can call
 loginctl enable-linger "$USER"
 selo config --name "Dev Server" --notifications off --calls off
 selo pair                   # shows a QR code + link; or `selo pair "selo://pair/..."`
+```
+
+You can also control what a device sends to each peer individually (for
+example, keeping call alerts off for a server while leaving them on for a
+laptop), and toggle automatic muting during incoming phone calls on Linux:
+
+```sh
+selo config --device "Dev Server" --calls off --notifications off
+selo config --mute-on-call on|off
 ```
 
 Pairing with any one device already in your network introduces this machine to
@@ -138,23 +169,6 @@ selo send --all release-notes.txt
 selo text -d Phone "Build finished"
 selo clip "https://example.com"
 ```
-
-### 2. GNOME desktop integration (optional)
-
-Adds the GNOME Shell 48–51 Quick Settings extension, the GTK4/Libadwaita app
-window, and the Files ("Send to") right-click menu. It talks to the daemon over
-D-Bus (`io.github.fariszr.Selo1`), so KDE or other desktop UIs can stay
-separate from the CLI too.
-
-```sh
-brew install --cask selo-gnome
-gnome-extensions enable selo@fariszr.github.io   # log out/in first if needed
-```
-
-For the Files ("Send to") right-click menu, make sure your distro's
-`nautilus-python` package (`python3-nautilus` on Debian/Ubuntu,
-`nautilus-python` on Fedora, `python-nautilus` on Arch) is installed and
-restart Files (`nautilus -q`).
 
 To update later:
 
@@ -198,8 +212,8 @@ GNOME integration, and signed Android APK artifacts and publish a GitHub
 Release:
 
 ```sh
-git tag v0.2.0
-git push origin v0.2.0
+git tag v0.3.0
+git push origin v0.3.0
 ```
 
 ## Good to know

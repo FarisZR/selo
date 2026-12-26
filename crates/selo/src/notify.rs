@@ -1,6 +1,6 @@
 //! Desktop notifications for things that happened without the user watching.
 
-use std::{collections::HashMap, path::PathBuf, process::Stdio};
+use std::{collections::HashMap, path::PathBuf, process::Stdio, sync::Arc};
 
 use anyhow::Result;
 use futures_util::StreamExt;
@@ -11,7 +11,10 @@ use selo_engine::{
 use tokio::sync::Mutex;
 use zbus::{Connection, Variant, object_server::InterfaceRef, proxy};
 
-use crate::bus::{Service, title};
+use crate::{
+    audio::CallMuter,
+    bus::{Service, title},
+};
 
 #[proxy(
     interface = "org.freedesktop.Notifications",
@@ -66,6 +69,7 @@ pub struct Notifier {
     files: FileManagerProxy<'static>,
     service: InterfaceRef<Service>,
     engine: Engine,
+    muter: Arc<CallMuter>,
     open: Mutex<HashMap<u32, Subject>>,
     /// Shown while a transfer waits, and replaced once it is through.
     waiting: Mutex<HashMap<String, u32>>,
@@ -79,12 +83,14 @@ impl Notifier {
         bus: &Connection,
         service: InterfaceRef<Service>,
         engine: Engine,
+        muter: Arc<CallMuter>,
     ) -> Result<Self> {
         Ok(Self {
             proxy: NotificationsProxy::new(bus).await?,
             files: FileManagerProxy::new(bus).await?,
             service,
             engine,
+            muter,
             open: Default::default(),
             waiting: Default::default(),
             mirrored: Default::default(),
@@ -227,6 +233,9 @@ impl Notifier {
     }
 
     pub async fn call_alert(&self, event: &CallEvent) {
+        self.muter
+            .on_call(event.peer, event.call.id.clone(), event.call.phase)
+            .await;
         let key = (event.peer, event.call.id.clone());
         let mut calls = self.calls.lock().await;
         match event.call.phase {
