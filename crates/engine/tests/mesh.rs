@@ -1,0 +1,717 @@
+//! Several real engines that share one mesh, talking over loopback.
+
+use std::{
+    path::Path,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use iroh::{
+    Endpoint, EndpointAddr, SecretKey, TransportAddr,
+    endpoint::{Connection, ConnectionError, presets},
+};
+use selo_engine::{
+    CallAlert, CallPhase, Clipboard, Config, DeviceKind, EndpointId, Engine, Event, Features,
+    Network, Phase, RemoteNotification, Transfer, WakePayload, decode_wake_payload, needs_sync,
+    wake_is_ready_notice, wake_sender,
+};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use tokio::sync::broadcast::Receiver;
+
+const PATIENCE: Duration = Duration::from_secs(20);
+/// Long enough for something unwanted to arrive over loopback.
+const QUIET: Duration = Duration::from_millis(700);
+
+struct Device {
+    engine: Engine,
+    home: TempDir,
+}
+
+impl Device {
+    async fn new(name: &str) -> Self {
+        let home = tempfile::tempdir().unwrap();
+        Self {
+            engine: start(name, home.path()).await,
+            home,
+        }
+    }
+
+    fn id(&self) -> EndpointId {
+        self.engine.id()
+    }
+
+    fn knows(&self, other: &Device) -> bool {
+        self.engine.peers().iter().any(|p| p.id == other.id())
+    }
+
+    fn data(&self) -> std::path::PathBuf {
+        self.home.path().join("data")
+    }
+
+    fn state(&self) -> Value {
+        serde_json::from_slice(&std::fs::read(self.data().join("state.json")).unwrap()).unwrap()
+    }
+
+    fn key(&self) -> SecretKey {
+        let bytes = std::fs::read(self.data().join("identity.key")).unwrap();
+        SecretKey::from_bytes(&bytes.try_into().unwrap())
+    }
+
+    fn file(&self, name: &str, bytes: &[u8]) -> std::path::PathBuf {
+        let path = self.home.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    async fn until_transfer(&self, check: impl Fn(&Transfer) -> bool) -> Arc<Transfer> {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            if let Some(t) = self.engine.transfers().into_iter().find(|t| check(t)) {
+                return t;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "have {:#?}",
+                self.engine.transfers()
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    /// Delivers a file and a copied text straight to `other`.
+    async fn reaches(&self, other: &Device, text: &str) {
+        let path = self.file("hello.txt", text.as_bytes());
+        let id = self.engine.send_paths(other.id(), &[path]).unwrap();
+        self.until_transfer(|t| t.id == id && t.phase == Phase::Done)
+            .await;
+        let mut events = other.engine.events();
+        self.engine
+            .set_clipboard(text.into(), Some(vec![other.id()]), true)
+            .unwrap();
+        let got = until(&mut events, |e| match e {
+            Event::Clipboard(c) => Some(c),
+            _ => None,
+        })
+        .await;
+        assert_eq!((got.peer, got.item.text.as_str()), (self.id(), text));
+    }
+}
+
+async fn start(name: &str, home: &Path) -> Engine {
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .with_test_writer()
+        .try_init();
+    Engine::start(Config {
+        data_dir: home.join("data"),
+        download_dir: home.join("in"),
+        default_name: name.into(),
+        kind: DeviceKind::Laptop,
+        network: Network::Local,
+        resident: true,
+    })
+    .await
+    .unwrap()
+}
+
+async fn devices<const N: usize>(names: [&str; N]) -> [Device; N] {
+    let mut out = Vec::new();
+    for name in names {
+        out.push(Device::new(name).await);
+    }
+    out.try_into().ok().unwrap()
+}
+
+async fn pair(host: &Device, joiner: &Device) {
+    let link = host.engine.start_pairing().await.unwrap();
+    joiner.engine.pair(&link).await.unwrap();
+}
+
+/// Three devices that all know each other.
+async fn mesh() -> [Device; 3] {
+    let all = devices(["Ana", "Ben", "Cleo"]).await;
+    let [a, b, c] = &all;
+    pair(a, b).await;
+    pair(a, c).await;
+    eventually("Ben and Cleo meet", || b.knows(c) && c.knows(b)).await;
+    eventually("everyone is up to date", || {
+        all.iter().all(|d| !needs_sync(&d.data()))
+    })
+    .await;
+    all
+}
+
+async fn eventually(what: &str, check: impl Fn() -> bool) {
+    let deadline = Instant::now() + PATIENCE;
+    while !check() {
+        assert!(Instant::now() < deadline, "timed out: {what}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+async fn until<T>(events: &mut Receiver<Event>, pick: impl Fn(Event) -> Option<T>) -> T {
+    tokio::time::timeout(PATIENCE, async {
+        loop {
+            if let Some(found) = pick(events.recv().await.unwrap()) {
+                return found;
+            }
+        }
+    })
+    .await
+    .expect("the event never came")
+}
+
+/// Fails if an event that `unwanted` recognises arrives, or already has.
+async fn stays_quiet(events: &mut Receiver<Event>, unwanted: impl Fn(&Event) -> bool) {
+    let end = tokio::time::Instant::now() + QUIET;
+    while let Ok(event) = tokio::time::timeout_at(end, events.recv()).await {
+        let event = event.unwrap();
+        assert!(!unwanted(&event), "{event:?}");
+    }
+}
+
+fn is_clipboard(event: &Event) -> bool {
+    matches!(event, Event::Clipboard(_))
+}
+
+/// Dials with a device's own key, but says whatever the test wants.
+struct Impostor(Endpoint);
+
+impl Impostor {
+    async fn new(key: SecretKey) -> Self {
+        let endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(iroh::RelayMode::Disabled)
+            .secret_key(key)
+            .bind()
+            .await
+            .unwrap();
+        Self(endpoint)
+    }
+
+    /// Returns the reply, or `None` if refused without one.
+    async fn introduce(&self, to: &Device, mesh: Value) -> Option<Value> {
+        let addr = address(to).await;
+        let conn = self.0.connect(addr, b"selo-intro/1").await.unwrap();
+        let device = json!({ "name": "Mallory", "kind": "phone", "addr": self.0.addr() });
+        let msg = json!({ "type": "introduce", "device": device, "mesh": mesh });
+        let reply = exchange(&conn, &msg).await;
+        if reply.is_none() {
+            assert!(was_refused(&conn), "{:?}", conn.close_reason());
+        }
+        reply
+    }
+
+    async fn can_link(&self, to: &Device) -> bool {
+        let conn = self.0.connect(address(to).await, b"selo-link/1").await;
+        let device = json!({ "name": "Mallory", "kind": "phone", "addr": self.0.addr() });
+        exchange(
+            &conn.unwrap(),
+            &json!({ "type": "hello", "device": device }),
+        )
+        .await
+        .is_some()
+    }
+}
+
+/// Where a device listens, as told by its pairing link.
+async fn address(device: &Device) -> EndpointAddr {
+    let link = device.engine.start_pairing().await.unwrap();
+    device.engine.stop_pairing();
+    let data = link.strip_prefix("selo://pair/").unwrap();
+    let bytes = data_encoding::BASE64URL_NOPAD
+        .decode(data.as_bytes())
+        .unwrap();
+    let (_, addr, _): (u8, EndpointAddr, [u8; 16]) = postcard::from_bytes(&bytes).unwrap();
+    assert!(addr.addrs.iter().any(|a| matches!(a, TransportAddr::Ip(_))));
+    addr
+}
+
+async fn exchange(conn: &Connection, msg: &Value) -> Option<Value> {
+    let (mut send, mut recv) = conn.open_bi().await.ok()?;
+    let body = serde_json::to_vec(msg).unwrap();
+    send.write_all(&(body.len() as u32).to_be_bytes())
+        .await
+        .ok()?;
+    send.write_all(&body).await.ok()?;
+    let mut len = [0; 4];
+    recv.read_exact(&mut len).await.ok()?;
+    let mut body = vec![0; u32::from_be_bytes(len) as usize];
+    recv.read_exact(&mut body).await.ok()?;
+    Some(serde_json::from_slice(&body).unwrap())
+}
+
+fn was_refused(conn: &Connection) -> bool {
+    matches!(
+        conn.close_reason(),
+        Some(ConnectionError::ApplicationClosed(c)) if c.error_code == 1u32.into()
+    )
+}
+
+/// Signs a vouch the way the protocol describes it.
+fn vouch(key: &SecretKey, mesh_id: &str, subject: EndpointId, generation: u64) -> Value {
+    let voucher = key.public();
+    let mut signed = b"selo-vouch-v1\0".to_vec();
+    signed.extend_from_slice(mesh_id.as_bytes());
+    signed.push(0);
+    signed.extend_from_slice(subject.as_bytes());
+    signed.extend_from_slice(voucher.as_bytes());
+    signed.extend_from_slice(&generation.to_be_bytes());
+    json!({
+        "mesh_id": mesh_id,
+        "subject": subject,
+        "voucher": voucher,
+        "generation": generation,
+        "sig": data_encoding::BASE64URL_NOPAD.encode(&key.sign(&signed).to_bytes()),
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mesh_auto_introduces_third_device() {
+    let [a, b, c] = mesh().await;
+    assert!(a.engine.mesh_id().is_some());
+    assert_eq!(a.engine.mesh_id(), b.engine.mesh_id());
+    assert_eq!(a.engine.mesh_id(), c.engine.mesh_id());
+    assert_eq!(b.engine.peers().len(), 2);
+    // Directly: the device that introduced them is gone.
+    a.engine.shutdown().await;
+    b.reaches(&c, "from Ben").await;
+    c.reaches(&b, "from Cleo").await;
+    assert_eq!(
+        std::fs::read(c.home.path().join("in/hello.txt")).unwrap(),
+        b"from Ben"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_device_can_show_its_code_to_the_mesh() {
+    let [a, b, c] = devices(["Ana", "Ben", "Cleo"]).await;
+    pair(&a, &b).await;
+    pair(&c, &a).await;
+    eventually("Ben and Cleo meet", || b.knows(&c) && c.knows(&b)).await;
+    assert_eq!(b.engine.mesh_id(), c.engine.mesh_id());
+    b.reaches(&c, "welcome").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mesh_introduces_even_when_voucher_is_offline() {
+    let [a, mut b, c] = devices(["Ana", "Ben", "Cleo"]).await;
+    pair(&a, &b).await;
+    // Restarting moves Ben to another port, so it returns only to those it
+    // dials. That stands in for a device that comes back after Ana left.
+    b.engine.shutdown().await;
+    pair(&a, &c).await;
+    a.engine.shutdown().await;
+    assert!(c.knows(&b), "Cleo hears about Ben from Ana");
+    b.engine = start("Ben", b.home.path()).await;
+    assert!(!b.knows(&c), "nobody told Ben");
+
+    // Cleo's copy of the address is stale, so it is brought up to date the
+    // way discovery would.
+    let mut state = c.state();
+    c.engine.shutdown().await;
+    let addr = address(&b).await;
+    for peer in state["peers"].as_array_mut().unwrap() {
+        if peer["id"] == json!(b.id()) {
+            peer["addr"] = json!(addr);
+        }
+    }
+    std::fs::write(c.data().join("state.json"), state.to_string()).unwrap();
+    let c = Device {
+        engine: start("Cleo", c.home.path()).await,
+        home: c.home,
+    };
+    c.reaches(&b, "Ana sent me").await;
+    assert!(b.knows(&c));
+    b.reaches(&c, "come in").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mesh_revocation_propagates_and_blocks_reintro() {
+    let [a, b, c] = mesh().await;
+    b.reaches(&c, "hi").await;
+    // Kept from before the removal, when it was valid.
+    let old = c.state();
+    let replay = json!({
+        "mesh_id": old["mesh_id"],
+        "vouches": old["vouches"],
+    });
+    let own = json!(c.id());
+    assert!(
+        old["vouches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["subject"] == own)
+    );
+
+    a.engine.unpair(c.id()).await;
+    assert!(!a.knows(&c));
+    eventually("Ben hears about it", || !b.knows(&c)).await;
+    assert!(b.knows(&a) && a.knows(&b));
+
+    // Cleo tries by itself, and learns that it is out.
+    if c.knows(&b) {
+        let _ = c.engine.send_text(b.id(), "still there?".into());
+        eventually("Cleo gives up", || !c.knows(&b)).await;
+    }
+    let key = c.key();
+    c.engine.shutdown().await;
+    let impostor = Impostor::new(key).await;
+    for device in [&a, &b] {
+        let reply = impostor.introduce(device, replay.clone()).await.unwrap();
+        assert_eq!(reply["type"], "mesh_sync", "{reply}");
+        assert_eq!(reply["revocations"][0]["target"], own);
+        assert_eq!(reply["members"], json!([]), "tells a stranger too much");
+        assert!(!impostor.can_link(device).await);
+        assert!(!device.knows(&c));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn revoked_device_can_rejoin_via_physical_qr_repair() {
+    let [a, b, c] = mesh().await;
+    a.engine.unpair(c.id()).await;
+    eventually("Ben hears about it", || !b.knows(&c)).await;
+    pair(&a, &c).await;
+    assert_eq!(c.state()["own_generation"], 2);
+    eventually("Ben accepts Cleo again", || b.knows(&c) && c.knows(&b)).await;
+    c.reaches(&b, "back again").await;
+    b.reaches(&c, "good").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn forged_or_foreign_vouch_is_rejected() {
+    let [a, b, x, y] = devices(["Ana", "Ben", "Xaver", "Yara"]).await;
+    pair(&a, &b).await;
+    pair(&x, &y).await;
+    let mesh_id = a.engine.mesh_id().unwrap();
+    let foreign = x.engine.mesh_id().unwrap();
+    assert_ne!(mesh_id, foreign);
+
+    let mallory = SecretKey::generate();
+    let me = mallory.public();
+    let impostor = Impostor::new(mallory.clone()).await;
+    // Ana's name under a signature by someone else.
+    let mut forged = vouch(&mallory, &mesh_id, me, 1);
+    forged["voucher"] = json!(a.id());
+    // Signed by Ana, but altered since.
+    let mut altered = vouch(&a.key(), &mesh_id, me, 1);
+    altered["generation"] = json!(2);
+    // Signed by Ana for someone else.
+    let borrowed = vouch(&a.key(), &mesh_id, SecretKey::generate().public(), 1);
+    // Fine by itself, from a device nobody here knows.
+    let stranger = vouch(&x.key(), &mesh_id, me, 1);
+    let own = vouch(&mallory, &mesh_id, me, 1);
+    // Signed by Ana for another mesh.
+    let elsewhere = vouch(&a.key(), &foreign, me, 1);
+    let mut relabelled = elsewhere.clone();
+    relabelled["mesh_id"] = json!(mesh_id);
+    for bad in [
+        forged, altered, borrowed, stranger, own, elsewhere, relabelled,
+    ] {
+        let mesh = json!({ "mesh_id": mesh_id, "vouches": [bad] });
+        assert_eq!(impostor.introduce(&b, mesh).await, None);
+        assert!(!impostor.can_link(&b).await);
+    }
+    let other = json!({ "mesh_id": foreign, "vouches": [vouch(&x.key(), &foreign, me, 1)] });
+    assert_eq!(impostor.introduce(&b, other).await, None);
+    assert_eq!(b.engine.peers().len(), 1);
+
+    // The same steps with a real vouch do work, so the refusals mean something.
+    let mesh = json!({ "mesh_id": mesh_id, "vouches": [vouch(&a.key(), &mesh_id, me, 1)] });
+    let reply = impostor.introduce(&b, mesh).await.unwrap();
+    assert_eq!(reply["type"], "paired");
+    assert!(impostor.can_link(&b).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn meshes_of_different_people_stay_apart() {
+    let [a, b, x, y] = devices(["Ana", "Ben", "Xaver", "Yara"]).await;
+    pair(&a, &b).await;
+    pair(&x, &y).await;
+    pair(&a, &x).await;
+    assert_ne!(a.engine.mesh_id(), x.engine.mesh_id());
+    a.reaches(&x, "between us").await;
+    tokio::time::sleep(QUIET).await;
+    assert!(a.knows(&x) && x.knows(&a));
+    assert!(!b.knows(&x) && !y.knows(&a) && !a.knows(&y));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn clipboard_syncs_without_echo_loops_and_respects_toggle() {
+    let [a, b, c] = mesh().await;
+    let [mut at_a, mut at_b, mut at_c] = [&a, &b, &c].map(|d| d.engine.events());
+    a.engine.set_clipboard("one".into(), None, false).unwrap();
+    for (device, events) in [(&b, &mut at_b), (&c, &mut at_c)] {
+        let got = until(events, |e| match e {
+            Event::Clipboard(c) => Some(c),
+            _ => None,
+        })
+        .await;
+        assert_eq!((got.peer, got.peer_name.as_str()), (a.id(), "Ana"));
+        assert_eq!(got.item.text, "one");
+        assert_eq!(device.engine.latest_clipboard(), Some(got));
+        // Its own clipboard watcher now reports the same text.
+        device
+            .engine
+            .set_clipboard("one".into(), None, false)
+            .unwrap();
+    }
+    for events in [&mut at_a, &mut at_b, &mut at_c] {
+        stays_quiet(events, is_clipboard).await;
+    }
+
+    for ignored in [String::new(), "x".repeat(256 * 1024 + 1)] {
+        a.engine.set_clipboard(ignored, None, true).unwrap();
+    }
+    assert_eq!(a.engine.latest_clipboard().unwrap().item.text, "one");
+
+    let off = Features {
+        clipboard: false,
+        ..Features::default()
+    };
+    b.engine.set_features(off);
+    assert_eq!(b.engine.features(), off);
+    until(&mut at_b, |e| {
+        matches!(e, Event::FeaturesChanged(f) if f == off).then_some(())
+    })
+    .await;
+    // Neither receives nor shares.
+    c.engine.set_clipboard("two".into(), None, false).unwrap();
+    let got = until(&mut at_a, |e| match e {
+        Event::Clipboard(c) => Some(c.item.text),
+        _ => None,
+    });
+    assert_eq!(got.await, "two");
+    b.engine.set_clipboard("three".into(), None, false).unwrap();
+    for events in [&mut at_a, &mut at_b, &mut at_c] {
+        stays_quiet(events, is_clipboard).await;
+    }
+    // Unless the user asks for it.
+    b.engine.set_clipboard("four".into(), None, true).unwrap();
+    let got = until(&mut at_c, |e| match e {
+        Event::Clipboard(c) => Some(c.item.text),
+        _ => None,
+    });
+    assert_eq!(got.await, "four");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_returning_device_catches_up_on_the_clipboard() {
+    let [a, mut b] = devices(["Ana", "Ben"]).await;
+    pair(&a, &b).await;
+    b.engine.shutdown().await;
+    a.engine
+        .set_clipboard("while you were out".into(), None, false)
+        .unwrap();
+    b.engine = start("Ben", b.home.path()).await;
+    assert_eq!(b.engine.latest_clipboard(), None);
+    b.engine.probe();
+    eventually("Ben catches up", || {
+        b.engine
+            .latest_clipboard()
+            .is_some_and(|c| c.item.text == "while you were out" && c.peer == a.id())
+    })
+    .await;
+}
+
+fn message(id: &str, text: &str) -> RemoteNotification {
+    RemoteNotification {
+        id: id.into(),
+        app: "Chat".into(),
+        title: "Dana".into(),
+        text: text.into(),
+        timestamp_ms: 1,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn notifications_mirror_and_dismiss_both_ways() {
+    let [a, b] = devices(["Ana", "Ben"]).await;
+    pair(&a, &b).await;
+    for (from, to) in [(&a, &b), (&b, &a)] {
+        let (mut at_from, mut at_to) = (from.engine.events(), to.engine.events());
+        from.engine
+            .push_notification(message("n1", &"é".repeat(5000)));
+        let got = until(&mut at_to, |e| match e {
+            Event::Notification(n) => Some(n),
+            _ => None,
+        })
+        .await;
+        assert_eq!((got.peer, got.notification.id.as_str()), (from.id(), "n1"));
+        assert_eq!(got.notification.text, "é".repeat(1000));
+        to.engine.dismiss_notification(got.peer, "n1".into());
+        let dismissed = until(&mut at_from, |e| match e {
+            Event::NotificationDismissed { peer, id } => Some((peer, id)),
+            _ => None,
+        });
+        assert_eq!(dismissed.await, (to.id(), "n1".to_owned()));
+    }
+
+    b.engine.set_features(Features {
+        notifications: false,
+        ..Features::default()
+    });
+    let mut at_b = b.engine.events();
+    a.engine.push_notification(message("n2", "hello"));
+    stays_quiet(&mut at_b, |e| matches!(e, Event::Notification(_))).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn call_alerts_ring_and_end() {
+    let [a, b] = devices(["Ana", "Ben"]).await;
+    pair(&a, &b).await;
+    let mut events = b.engine.events();
+    let call = |phase| CallAlert {
+        id: "call-1".into(),
+        caller: "Dana".into(),
+        app: "Phone".into(),
+        phase,
+        timestamp_ms: 1,
+    };
+    for phase in [CallPhase::Ringing, CallPhase::Ended] {
+        a.engine.push_call(call(phase));
+        let got = until(&mut events, |e| match e {
+            Event::Call(c) => Some(c),
+            _ => None,
+        })
+        .await;
+        assert_eq!((got.peer, got.peer_name.as_str()), (a.id(), "Ana"));
+        assert_eq!(got.call, call(phase));
+    }
+    // Late news of a call that is over.
+    a.engine.push_call(call(CallPhase::Ringing));
+    stays_quiet(&mut events, |e| matches!(e, Event::Call(_))).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn inline_wake_payload_round_trip_and_topic_isolation() {
+    let [a, b, stranger] = devices(["Ana", "Ben", "Mallory"]).await;
+    pair(&a, &b).await;
+    let from_name = || "Ana".to_owned();
+    let payloads = [
+        WakePayload::Clipboard {
+            from_name: from_name(),
+            item: Clipboard {
+                id: "c1".into(),
+                text: "copied".into(),
+                timestamp_ms: 1,
+                origin: a.id(),
+            },
+        },
+        WakePayload::Notification {
+            from_name: from_name(),
+            notification: message("n1", "hello"),
+        },
+        WakePayload::NotificationDismiss { id: "n2".into() },
+        WakePayload::Call {
+            from_name: from_name(),
+            call: CallAlert {
+                id: "call-1".into(),
+                caller: "Dana".into(),
+                app: "Phone".into(),
+                phase: CallPhase::Ringing,
+                timestamp_ms: 1,
+            },
+        },
+    ];
+    let topics = payloads.each_ref().map(WakePayload::topic);
+    assert_eq!(
+        topics,
+        ["selo-clip", "selo-note", "selo-dismiss", "selo-call"]
+    );
+
+    let body = |from: &Device, payload: &WakePayload| {
+        json!({ "from": { "id": from.id(), "addrs": [] }, "ready": true, "payload": payload })
+            .to_string()
+            .into_bytes()
+    };
+    let mut events = b.engine.events();
+    for payload in &payloads {
+        let bytes = body(&a, payload);
+        assert_eq!(decode_wake_payload(&bytes).as_ref(), Some(payload));
+        assert_eq!(wake_sender(&bytes), Some(a.id()));
+        assert!(!wake_is_ready_notice(&bytes));
+        assert!(b.engine.handle_wake(&body(&stranger, payload)).is_err());
+        b.engine.handle_wake(&bytes).unwrap();
+        let expected = payload.clone();
+        until(&mut events, move |e| {
+            let same = match (e, &expected) {
+                (Event::Clipboard(e), WakePayload::Clipboard { item, .. }) => e.item == *item,
+                (Event::Notification(e), WakePayload::Notification { notification, .. }) => {
+                    e.notification == *notification
+                }
+                (
+                    Event::NotificationDismissed { id, .. },
+                    WakePayload::NotificationDismiss { id: expected },
+                ) => id == *expected,
+                (Event::Call(e), WakePayload::Call { call, .. }) => e.call == *call,
+                _ => false,
+            };
+            same.then_some(())
+        })
+        .await;
+    }
+
+    let plain = json!({ "from": { "id": a.id(), "addrs": [] }, "ready": true }).to_string();
+    assert!(wake_is_ready_notice(plain.as_bytes()));
+    assert_eq!(decode_wake_payload(plain.as_bytes()), None);
+    assert_eq!(decode_wake_payload(b"nonsense"), None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn send_to_multiple_devices_delivers_to_all() {
+    let [a, b, c] = mesh().await;
+    let both = [b.id(), c.id()];
+    let path = a.file("photo.jpg", &[7; 100_000]);
+    let ids = a.engine.send_paths_many(&both, &[path]).unwrap();
+    assert_eq!(ids.len(), 2);
+    let texts = a.engine.send_text_many(&both, "hello".into()).unwrap();
+    for id in ids.iter().chain(&texts) {
+        a.until_transfer(|t| t.id == *id && t.phase == Phase::Done)
+            .await;
+    }
+    for device in [&b, &c] {
+        let photo = device.home.path().join("in/photo.jpg");
+        assert_eq!(std::fs::read(photo).unwrap(), [7; 100_000]);
+        device
+            .until_transfer(|t| t.text.as_deref() == Some("hello") && t.phase == Phase::Done)
+            .await;
+    }
+    // One wrong device, and nothing is sent at all.
+    let before = a.engine.transfers().len();
+    let mixed = [b.id(), SecretKey::generate().public()];
+    assert!(a.engine.send_text_many(&mixed, "no".into()).is_err());
+    assert_eq!(a.engine.transfers().len(), before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn state_from_an_older_version_still_loads() {
+    let [a, b] = devices(["Ana", "Ben"]).await;
+    pair(&a, &b).await;
+    a.engine.shutdown().await;
+    let mut state = a.state();
+    let new = [
+        "mesh_id",
+        "own_generation",
+        "vouches",
+        "revocations",
+        "features",
+    ];
+    for field in new {
+        state.as_object_mut().unwrap().remove(field);
+    }
+    let peer = state["peers"][0].as_object_mut().unwrap();
+    peer.remove("generation");
+    peer.remove("mesh_synced");
+    std::fs::write(a.data().join("state.json"), state.to_string()).unwrap();
+    assert!(!needs_sync(&a.data()), "an old pairing owes nobody news");
+    let a = Device {
+        engine: start("Ana", a.home.path()).await,
+        home: a.home,
+    };
+    assert!(a.knows(&b));
+    assert_eq!(a.engine.features(), Features::default());
+    a.reaches(&b, "still paired").await;
+}

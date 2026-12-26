@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "feature/**", "fix/**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  engine:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+        if: runner.os == 'Linux'
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+        if: runner.os == 'Linux'
+      - run: cargo test -p selo-engine
+      - run: cargo test -p selo
+        if: runner.os == 'Linux'
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release -p selo
+      - run: |
+          mkdir -p stage dist
+          install -m 755 target/release/selo stage/selo
+          cp -r linux/app linux/data linux/gnome-extension linux/nautilus linux/install.sh stage/
+          chmod 755 stage/app/selo-app stage/install.sh
+          tar -C stage -czf dist/selo-linux-x86_64.tar.gz .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: selo-linux-x86_64
+          path: dist/selo-linux-x86_64.tar.gz
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android, armv7-linux-androideabi, x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew assembleRelease lintRelease
+        working-directory: android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: selo-android
+          path: android/app/build/outputs/apk/release/*.apk

@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=io.github.fariszr.Selo
+Exec=/usr/bin/selo daemon
+SystemdService=selo.service

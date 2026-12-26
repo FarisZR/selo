@@ -1,0 +1,484 @@
+//! Clipboard, notifications and calls. Unlike a transfer, none of these is
+//! worth a queue: each device gets one attempt, over whatever costs it least.
+
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+use anyhow::{Context, Result, bail};
+use iroh::{EndpointId, endpoint::Connection};
+use ring::digest::{SHA256, digest};
+use tracing::debug;
+
+use crate::{
+    CallEvent, ClipboardEvent, Engine, Event, NotificationEvent,
+    engine::{DIAL_TIMEOUT, Inner, NotPaired, REPLY_TIMEOUT, new_id},
+    proto::{
+        self, CallAlert, CallPhase, Clipboard, Features, Msg, RemoteNotification, Wake,
+        WakePayload, clamp,
+    },
+    wake::Urgency,
+};
+
+const MAX_CLIPBOARD: usize = 256 * 1024;
+/// Push services take 4096 bytes, and encryption and headers need some.
+const MAX_INLINE: usize = 2400;
+/// Copying ten things in a row should not wake a phone ten times.
+const CLIPBOARD_PUSH_GAP: Duration = Duration::from_secs(3);
+
+#[derive(Default)]
+pub(crate) struct Continuity {
+    clipboard: Mutex<Option<LastClipboard>>,
+    clipboard_pushes: Mutex<HashMap<EndpointId, Instant>>,
+    ended_call: Mutex<Option<String>>,
+}
+
+struct LastClipboard {
+    event: ClipboardEvent,
+    /// Setting the system clipboard reports it as a new copy. Recognising the
+    /// text is what keeps two devices from sending it back and forth.
+    hash: [u8; 32],
+}
+
+/// The same news in both forms it can travel in.
+struct Parcel {
+    msg: Msg,
+    push: WakePayload,
+    urgency: Urgency,
+    /// Worth waking a phone and connecting to it if a push cannot hold it.
+    insist: bool,
+}
+
+impl Engine {
+    pub fn features(&self) -> Features {
+        self.inner.features()
+    }
+
+    pub fn set_features(&self, features: Features) {
+        {
+            let mut store = self.inner.store.lock().unwrap();
+            store.state.features = features;
+            store.save_logged();
+        }
+        self.inner.emit(Event::FeaturesChanged(features));
+    }
+
+    /// Shares copied text with `targets`, or with every device. `explicit`
+    /// means that the user asked for it, rather than just copied something.
+    pub fn set_clipboard(
+        &self,
+        text: String,
+        targets: Option<Vec<EndpointId>>,
+        explicit: bool,
+    ) -> Result<()> {
+        if !is_shareable(&text) || (!explicit && !self.features().clipboard) {
+            return Ok(());
+        }
+        let targets = match targets {
+            Some(ids) => {
+                self.inner.check_paired(&ids)?;
+                ids
+            }
+            None => self.inner.peer_ids(),
+        };
+        let from_name = self.name();
+        let hash = hash(&text);
+        let item = {
+            let mut last = self.inner.continuity.clipboard.lock().unwrap();
+            if !explicit && last.as_ref().is_some_and(|l| l.hash == hash) {
+                return Ok(());
+            }
+            // Later than what it replaces, even if another clock is ahead.
+            let after = last.as_ref().map_or(0, |l| l.event.item.timestamp_ms);
+            let item = Clipboard {
+                id: new_id(),
+                text,
+                timestamp_ms: now_ms().max(after.saturating_add(1)),
+                origin: self.id(),
+            };
+            *last = Some(LastClipboard {
+                event: ClipboardEvent {
+                    peer: self.id(),
+                    peer_name: from_name.clone(),
+                    item: item.clone(),
+                },
+                hash,
+            });
+            item
+        };
+        self.inner.fan_out(
+            targets,
+            Parcel {
+                msg: Msg::Clipboard(item.clone()),
+                push: WakePayload::Clipboard { from_name, item },
+                urgency: if explicit {
+                    Urgency::High
+                } else {
+                    Urgency::Normal
+                },
+                insist: explicit,
+            },
+        );
+        Ok(())
+    }
+
+    /// The last text copied here or received, whichever is newer.
+    pub fn latest_clipboard(&self) -> Option<ClipboardEvent> {
+        self.inner.latest_clipboard()
+    }
+
+    /// Shows a notification of this device on all others.
+    pub fn push_notification(&self, notification: RemoteNotification) {
+        if !self.features().notifications {
+            return;
+        }
+        let notification = notification.clamped();
+        self.inner.fan_out(
+            self.inner.peer_ids(),
+            Parcel {
+                msg: Msg::Notification(notification.clone()),
+                push: WakePayload::Notification {
+                    from_name: self.name(),
+                    notification,
+                },
+                urgency: Urgency::Normal,
+                insist: false,
+            },
+        );
+    }
+
+    /// Tells `peer` that its notification was dismissed here.
+    pub fn dismiss_notification(&self, peer: EndpointId, id: String) {
+        self.inner.fan_out(
+            vec![peer],
+            Parcel {
+                msg: Msg::NotificationDismiss { id: id.clone() },
+                push: WakePayload::NotificationDismiss { id },
+                urgency: Urgency::Normal,
+                insist: false,
+            },
+        );
+    }
+
+    /// Tells all other devices that this one is ringing, or stopped.
+    pub fn push_call(&self, call: CallAlert) {
+        if !self.features().calls {
+            return;
+        }
+        let call = call.clamped();
+        self.inner.fan_out(
+            self.inner.peer_ids(),
+            Parcel {
+                msg: Msg::Call(call.clone()),
+                push: WakePayload::Call {
+                    from_name: self.name(),
+                    call,
+                },
+                urgency: Urgency::High,
+                insist: false,
+            },
+        );
+    }
+}
+
+impl Inner {
+    fn features(&self) -> Features {
+        self.store.lock().unwrap().state.features
+    }
+
+    fn latest_clipboard(&self) -> Option<ClipboardEvent> {
+        let last = self.continuity.clipboard.lock().unwrap();
+        last.as_ref().map(|l| l.event.clone())
+    }
+
+    /// What a greeting carries for a device that was away.
+    pub fn clipboard_for_greeting(&self) -> Option<Clipboard> {
+        self.latest_clipboard()
+            .filter(|_| self.features().clipboard)
+            .map(|event| event.item)
+    }
+
+    // Sending
+
+    fn fan_out(self: &Arc<Self>, targets: Vec<EndpointId>, parcel: Parcel) {
+        let parcel = Arc::new(parcel);
+        for id in targets {
+            let (this, parcel, pending) = (self.clone(), parcel.clone(), self.pending());
+            tokio::spawn(async move {
+                let _pending = pending;
+                if let Err(e) = this.deliver(id, &parcel).await {
+                    debug!(peer = %id.fmt_short(), "not delivered: {e:#}");
+                }
+            });
+        }
+    }
+
+    async fn deliver(self: &Arc<Self>, id: EndpointId, parcel: &Parcel) -> Result<()> {
+        if let Some(conn) = self.live(&id) {
+            match self.request(&conn, &parcel.msg).await {
+                Ok(()) => return Ok(()),
+                Err(e) => debug!(peer = %id.fmt_short(), "old link failed: {e:#}"),
+            }
+        }
+        let can_wake = {
+            let store = self.store.lock().unwrap();
+            store.peer(&id).ok_or(NotPaired)?.wake.is_some()
+        };
+        if !can_wake {
+            let conn = tokio::time::timeout(DIAL_TIMEOUT, self.link(id, false)).await??;
+            return self.request(&conn, &parcel.msg).await;
+        }
+        if let Some(body) = self.inline(&parcel.push).await {
+            if parcel.insist || !self.pushed_clipboard_recently(id, &parcel.push) {
+                let topic = parcel.push.topic();
+                self.push_body(id, &body, parcel.urgency, topic).await;
+            }
+        } else if parcel.insist {
+            let conn = self.link(id, true).await?;
+            self.request(&conn, &parcel.msg).await?;
+        }
+        // Otherwise the phone gets it with the next greeting, or not at all.
+        Ok(())
+    }
+
+    /// Sends one message and waits until the peer has handled it.
+    pub async fn request(&self, conn: &Connection, msg: &Msg) -> Result<()> {
+        let work = async {
+            let (mut send, mut recv) = conn.open_bi().await?;
+            proto::write_msg(&mut send, msg).await?;
+            send.finish()?;
+            match proto::read_msg(&mut recv).await? {
+                Msg::Ack => Ok(()),
+                _ => bail!("unexpected message"),
+            }
+        };
+        match tokio::time::timeout(REPLY_TIMEOUT, work).await {
+            Ok(result) => result,
+            Err(_) => {
+                // A busy link may just be slow, and dropping it would interrupt
+                // a file.
+                if !self.is_transferring(&conn.remote_id()) {
+                    self.drop_link(conn);
+                }
+                bail!("no answer")
+            }
+        }
+    }
+
+    /// The push body that carries `payload`, if it fits in one.
+    async fn inline(&self, payload: &WakePayload) -> Option<Vec<u8>> {
+        let mut wake = Wake {
+            from: self.addr().await,
+            ready: false,
+            payload: Some(payload.clone()),
+        };
+        loop {
+            let body = serde_json::to_vec(&wake).expect("payloads always serialise");
+            if body.len() < MAX_INLINE {
+                return Some(body);
+            }
+            // The start of a long message is still worth showing.
+            match &mut wake.payload {
+                Some(WakePayload::Notification { notification, .. })
+                    if !notification.text.is_empty() =>
+                {
+                    let keep = notification.text.chars().count() * 3 / 4;
+                    clamp(&mut notification.text, keep);
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    fn pushed_clipboard_recently(&self, id: EndpointId, payload: &WakePayload) -> bool {
+        if !matches!(payload, WakePayload::Clipboard { .. }) {
+            return false;
+        }
+        let mut pushes = self.continuity.clipboard_pushes.lock().unwrap();
+        let recent = pushes
+            .get(&id)
+            .is_some_and(|at| at.elapsed() < CLIPBOARD_PUSH_GAP);
+        if !recent {
+            pushes.insert(id, Instant::now());
+        }
+        recent
+    }
+
+    // Receiving
+
+    pub fn on_payload(&self, from: EndpointId, payload: WakePayload) {
+        match payload {
+            WakePayload::Clipboard { item, .. } => self.on_clipboard(from, item),
+            WakePayload::Notification { notification, .. } => {
+                self.on_notification(from, notification);
+            }
+            WakePayload::NotificationDismiss { id } => self.on_dismiss(from, id),
+            WakePayload::Call { call, .. } => self.on_call(from, call),
+        }
+    }
+
+    pub fn on_clipboard(&self, from: EndpointId, item: Clipboard) {
+        if !self.features().clipboard || item.origin == self.id() || !is_shareable(&item.text) {
+            return;
+        }
+        // Name the device it was copied on, unless we do not know that one.
+        let origin = self.peer_name(&item.origin).map(|name| (item.origin, name));
+        let (peer, peer_name) =
+            origin.unwrap_or_else(|| (from, self.peer_name(&from).unwrap_or_default()));
+        let hash = hash(&item.text);
+        let event = ClipboardEvent {
+            peer,
+            peer_name,
+            item,
+        };
+        {
+            let mut last = self.continuity.clipboard.lock().unwrap();
+            if last.as_ref().is_some_and(|l| {
+                l.hash == hash || event.item.timestamp_ms < l.event.item.timestamp_ms
+            }) {
+                return;
+            }
+            *last = Some(LastClipboard {
+                event: event.clone(),
+                hash,
+            });
+        }
+        self.emit(Event::Clipboard(event));
+    }
+
+    pub fn on_notification(&self, from: EndpointId, notification: RemoteNotification) {
+        if self.features().notifications {
+            self.emit(Event::Notification(NotificationEvent {
+                peer: from,
+                peer_name: self.peer_name(&from).unwrap_or_default(),
+                notification: notification.clamped(),
+            }));
+        }
+    }
+
+    pub fn on_dismiss(&self, from: EndpointId, id: String) {
+        self.emit(Event::NotificationDismissed { peer: from, id });
+    }
+
+    pub fn on_call(&self, from: EndpointId, call: CallAlert) {
+        if !self.features().calls {
+            return;
+        }
+        {
+            // A short call can end before the news of it arrives. Ringing
+            // after that would never stop.
+            let mut ended = self.continuity.ended_call.lock().unwrap();
+            match call.phase {
+                CallPhase::Ended => *ended = Some(call.id.clone()),
+                CallPhase::Ringing if ended.as_ref() == Some(&call.id) => return,
+                CallPhase::Ringing => {}
+            }
+        }
+        self.emit(Event::Call(CallEvent {
+            peer: from,
+            peer_name: self.peer_name(&from).unwrap_or_default(),
+            call: call.clamped(),
+        }));
+    }
+
+    fn peer_name(&self, id: &EndpointId) -> Option<String> {
+        let store = self.store.lock().unwrap();
+        store.peer(id).map(|p| p.name.clone())
+    }
+
+    fn peer_ids(&self) -> Vec<EndpointId> {
+        let store = self.store.lock().unwrap();
+        store.state.peers.iter().map(|p| p.id).collect()
+    }
+
+    pub fn check_paired(&self, ids: &[EndpointId]) -> Result<()> {
+        let store = self.store.lock().unwrap();
+        for id in ids {
+            store.peer(id).context("this device is not paired")?;
+        }
+        Ok(())
+    }
+}
+
+/// What a push carries besides waking the device. Needs no engine, so a phone
+/// can show a notification without starting one.
+pub fn decode_wake_payload(body: &[u8]) -> Option<WakePayload> {
+    serde_json::from_slice::<Wake>(body).ok()?.payload
+}
+
+/// Who sent a push.
+pub fn wake_sender(body: &[u8]) -> Option<EndpointId> {
+    Some(serde_json::from_slice::<Wake>(body).ok()?.from.id)
+}
+
+fn is_shareable(text: &str) -> bool {
+    !text.is_empty() && text.len() <= MAX_CLIPBOARD
+}
+
+fn hash(text: &str) -> [u8; 32] {
+    digest(&SHA256, text.as_bytes())
+        .as_ref()
+        .try_into()
+        .expect("SHA-256 is 32 bytes")
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Config, DeviceKind, Network};
+
+    #[tokio::test]
+    async fn pushes_stay_small() {
+        let home = tempfile::tempdir().unwrap();
+        let engine = Engine::start(Config {
+            data_dir: home.path().join("data"),
+            download_dir: home.path().join("in"),
+            default_name: "Ana".into(),
+            kind: DeviceKind::Laptop,
+            network: Network::Local,
+            resident: true,
+        })
+        .await
+        .unwrap();
+        let copied = |len| WakePayload::Clipboard {
+            from_name: "Ana".into(),
+            item: Clipboard {
+                id: "c1".into(),
+                text: "x".repeat(len),
+                timestamp_ms: 1,
+                origin: engine.id(),
+            },
+        };
+        // Half a copied text is worse than none.
+        let whole = engine.inner.inline(&copied(1000)).await.unwrap();
+        assert_eq!(decode_wake_payload(&whole), Some(copied(1000)));
+        assert_eq!(engine.inner.inline(&copied(MAX_INLINE)).await, None);
+
+        let long = WakePayload::Notification {
+            from_name: "Ana".into(),
+            notification: RemoteNotification {
+                id: "n1".into(),
+                app: "Chat".into(),
+                title: "Dana".into(),
+                text: "語".repeat(1000),
+                timestamp_ms: 1,
+            },
+        };
+        let body = engine.inner.inline(&long).await.unwrap();
+        assert!(body.len() < MAX_INLINE);
+        let Some(WakePayload::Notification { notification, .. }) = decode_wake_payload(&body)
+        else {
+            panic!("not a notification");
+        };
+        assert!(notification.text.chars().count() > 300);
+        engine.shutdown().await;
+    }
+}

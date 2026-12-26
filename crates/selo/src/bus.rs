@@ -1,0 +1,401 @@
+//! The D-Bus interface between the daemon and everything with a face: the
+//! command line, the app window, the GNOME Shell extension and the file
+//! manager menu.
+
+use std::{collections::HashMap, path::PathBuf};
+
+use selo_engine::{
+    CallPhase, DeviceKind, Direction, EndpointId, Engine, Features, Phase, Transfer,
+};
+use zbus::{OwnedVariant, Variant, fdo, interface, object_server::SignalEmitter};
+
+pub const NAME: &str = "io.github.fariszr.Selo";
+pub const PATH: &str = "/io/github/fariszr/Selo";
+
+pub type Dict = HashMap<String, OwnedVariant>;
+/// Id, name, kind, connected.
+pub type DeviceRow = (String, String, String, bool);
+
+/// The engine silently skips longer texts, which is right for something that
+/// was merely copied but not for something the user asked to send.
+const MAX_CLIPBOARD: usize = 256 * 1024;
+
+pub struct Service {
+    pub engine: Engine,
+}
+
+fn failed(e: anyhow::Error) -> fdo::Error {
+    fdo::Error::Failed(e.to_string())
+}
+
+fn device(id: &str) -> fdo::Result<EndpointId> {
+    id.parse()
+        .map_err(|_| fdo::Error::InvalidArgs("unknown device".into()))
+}
+
+fn devices(ids: &[String]) -> fdo::Result<Vec<EndpointId>> {
+    ids.iter().map(|id| device(id)).collect()
+}
+
+fn local_paths(files: &[String]) -> fdo::Result<Vec<PathBuf>> {
+    files
+        .iter()
+        .map(|f| to_path(f))
+        .collect::<Option<_>>()
+        .ok_or_else(|| fdo::Error::InvalidArgs("only local files can be sent".into()))
+}
+
+/// Walking a large folder must not hold up the bus.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
+) -> fdo::Result<T> {
+    let handle = tokio::runtime::Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let _guard = handle.enter();
+        work()
+    })
+    .await
+    .map_err(|e| fdo::Error::Failed(e.to_string()))?
+    .map_err(failed)
+}
+
+fn check_clipboard(text: &str) -> fdo::Result<()> {
+    if text.is_empty() {
+        return Err(fdo::Error::InvalidArgs("there is no text to send".into()));
+    }
+    if text.len() > MAX_CLIPBOARD {
+        return Err(fdo::Error::InvalidArgs(
+            "this text is too long, send it as a file".into(),
+        ));
+    }
+    Ok(())
+}
+
+#[interface(name = "io.github.fariszr.Selo1")]
+impl Service {
+    fn list_devices(&self) -> Vec<DeviceRow> {
+        self.engine
+            .peers()
+            .into_iter()
+            .map(|p| (p.id.to_string(), p.name, kind(p.kind).into(), p.connected))
+            .collect()
+    }
+
+    fn list_transfers(&self) -> Vec<Dict> {
+        self.engine
+            .transfers()
+            .iter()
+            .map(|t| describe(t))
+            .collect()
+    }
+
+    /// Sends files and folders, given as `file://` addresses or paths.
+    async fn send(&self, device_id: &str, files: Vec<String>) -> fdo::Result<String> {
+        let id = device(device_id)?;
+        let paths = local_paths(&files)?;
+        let engine = self.engine.clone();
+        blocking(move || engine.send_paths(id, &paths)).await
+    }
+
+    /// Like `Send`, with one transfer for each device, in the same order.
+    async fn send_many(
+        &self,
+        device_ids: Vec<String>,
+        files: Vec<String>,
+    ) -> fdo::Result<Vec<String>> {
+        let ids = devices(&device_ids)?;
+        let paths = local_paths(&files)?;
+        let engine = self.engine.clone();
+        blocking(move || engine.send_paths_many(&ids, &paths)).await
+    }
+
+    fn send_text(&self, device_id: &str, text: String) -> fdo::Result<String> {
+        self.engine
+            .send_text(device(device_id)?, text)
+            .map_err(failed)
+    }
+
+    fn send_text_many(&self, device_ids: Vec<String>, text: String) -> fdo::Result<Vec<String>> {
+        self.engine
+            .send_text_many(&devices(&device_ids)?, text)
+            .map_err(failed)
+    }
+
+    /// Shares copied text with all devices. `explicit` means that the user
+    /// asked for it, so it is sent even while the shared clipboard is off.
+    fn push_clipboard(&self, text: String, explicit: bool) -> fdo::Result<()> {
+        if explicit {
+            check_clipboard(&text)?;
+        }
+        self.engine
+            .set_clipboard(text, None, explicit)
+            .map_err(failed)
+    }
+
+    fn push_clipboard_to(&self, device_ids: Vec<String>, text: String) -> fdo::Result<()> {
+        check_clipboard(&text)?;
+        self.engine
+            .set_clipboard(text, Some(devices(&device_ids)?), true)
+            .map_err(failed)
+    }
+
+    /// The newest shared text, the device it was copied on, and when, in
+    /// milliseconds since the Unix epoch.
+    fn get_clipboard(&self) -> (String, String, u64) {
+        self.engine
+            .latest_clipboard()
+            .map(|e| (e.item.text, e.peer_name, e.item.timestamp_ms))
+            .unwrap_or_default()
+    }
+
+    /// Dismisses a notification on the device it came from.
+    fn dismiss_notification(&self, device_id: String, notification_id: String) -> fdo::Result<()> {
+        self.engine
+            .dismiss_notification(device(&device_id)?, notification_id);
+        Ok(())
+    }
+
+    fn cancel(&self, transfer: &str) {
+        self.engine.cancel(transfer);
+    }
+
+    fn clear_finished(&self) {
+        self.engine.clear_finished();
+    }
+
+    /// Returns the pairing link, and the same as a QR code: its width and one
+    /// byte per module, 1 for dark.
+    async fn start_pairing(&self) -> fdo::Result<(String, u32, Vec<u8>)> {
+        let link = self.engine.start_pairing().await.map_err(failed)?;
+        let code = qrcode::QrCode::with_error_correction_level(&link, qrcode::EcLevel::L)
+            .map_err(|e| fdo::Error::Failed(e.to_string()))?;
+        let modules = code
+            .to_colors()
+            .iter()
+            .map(|c| u8::from(*c == qrcode::Color::Dark))
+            .collect();
+        Ok((link, code.width() as u32, modules))
+    }
+
+    fn stop_pairing(&self) {
+        self.engine.stop_pairing();
+    }
+
+    /// Pairs with the device showing `link` and returns its name.
+    async fn pair(&self, link: &str) -> fdo::Result<String> {
+        self.engine.pair(link).await.map(|p| p.name).map_err(failed)
+    }
+
+    async fn unpair(&self, device_id: &str) -> fdo::Result<()> {
+        self.engine.unpair(device(device_id)?).await;
+        Ok(())
+    }
+
+    #[zbus(property)]
+    fn device_name(&self) -> String {
+        self.engine.name()
+    }
+
+    #[zbus(property)]
+    fn set_device_name(&mut self, name: String) {
+        self.engine.set_name(&name);
+    }
+
+    #[zbus(property)]
+    fn download_folder(&self) -> String {
+        self.engine.download_dir().to_string_lossy().into_owned()
+    }
+
+    #[zbus(property)]
+    fn mesh_id(&self) -> String {
+        self.engine.mesh_id().unwrap_or_default()
+    }
+
+    #[zbus(property)]
+    fn clipboard_sync(&self) -> bool {
+        self.engine.features().clipboard
+    }
+
+    #[zbus(property)]
+    fn set_clipboard_sync(&mut self, enabled: bool) {
+        self.engine.set_features(Features {
+            clipboard: enabled,
+            ..self.engine.features()
+        });
+    }
+
+    #[zbus(property)]
+    fn notification_sync(&self) -> bool {
+        self.engine.features().notifications
+    }
+
+    #[zbus(property)]
+    fn set_notification_sync(&mut self, enabled: bool) {
+        self.engine.set_features(Features {
+            notifications: enabled,
+            ..self.engine.features()
+        });
+    }
+
+    #[zbus(property)]
+    fn call_alerts(&self) -> bool {
+        self.engine.features().calls
+    }
+
+    #[zbus(property)]
+    fn set_call_alerts(&mut self, enabled: bool) {
+        self.engine.set_features(Features {
+            calls: enabled,
+            ..self.engine.features()
+        });
+    }
+
+    #[zbus(signal)]
+    pub async fn devices_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    pub async fn paired(emitter: &SignalEmitter<'_>, name: &str) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    pub async fn transfer_changed(emitter: &SignalEmitter<'_>, transfer: Dict) -> zbus::Result<()>;
+
+    /// The user chose "Copy" on a received text. Only the shell may set the
+    /// clipboard at any time, so the extension answers this.
+    #[zbus(signal)]
+    pub async fn copy_requested(emitter: &SignalEmitter<'_>, text: &str) -> zbus::Result<()>;
+
+    /// Text was copied on another device.
+    #[zbus(signal)]
+    pub async fn clipboard_received(
+        emitter: &SignalEmitter<'_>,
+        device_id: &str,
+        device_name: &str,
+        text: &str,
+        timestamp_ms: u64,
+    ) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    pub async fn notification_received(
+        emitter: &SignalEmitter<'_>,
+        device_id: &str,
+        device_name: &str,
+        id: &str,
+        app: &str,
+        title: &str,
+        text: &str,
+    ) -> zbus::Result<()>;
+
+    /// `phase` is "ringing" or "ended".
+    #[zbus(signal)]
+    pub async fn call_received(
+        emitter: &SignalEmitter<'_>,
+        device_id: &str,
+        device_name: &str,
+        caller: &str,
+        app: &str,
+        phase: &str,
+    ) -> zbus::Result<()>;
+}
+
+pub fn kind(kind: DeviceKind) -> &'static str {
+    match kind {
+        DeviceKind::Phone => "phone",
+        DeviceKind::Tablet => "tablet",
+        DeviceKind::Laptop => "laptop",
+        DeviceKind::Desktop => "desktop",
+    }
+}
+
+fn phase(phase: Phase) -> &'static str {
+    match phase {
+        Phase::Connecting => "connecting",
+        Phase::Waiting => "waiting",
+        Phase::Active => "active",
+        Phase::Done => "done",
+        Phase::Failed => "failed",
+        Phase::Cancelled => "cancelled",
+    }
+}
+
+pub fn call_phase(phase: CallPhase) -> &'static str {
+    match phase {
+        CallPhase::Ringing => "ringing",
+        CallPhase::Ended => "ended",
+    }
+}
+
+pub fn describe(t: &Transfer) -> Dict {
+    let saved: Vec<String> = t
+        .saved
+        .iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    let fields: [(&str, Variant<'_>); 12] = [
+        ("id", t.id.as_str().into()),
+        ("device", t.peer.to_string().into()),
+        ("device-name", t.peer_name.as_str().into()),
+        ("incoming", (t.direction == Direction::Receive).into()),
+        ("phase", phase(t.phase).into()),
+        ("title", title(t).into()),
+        ("text", t.text.clone().unwrap_or_default().into()),
+        ("done", t.bytes_done.into()),
+        ("total", t.bytes_total.into()),
+        ("direct", t.direct.into()),
+        ("saved", saved.into()),
+        ("error", t.error.clone().unwrap_or_default().into()),
+    ];
+    fields
+        .into_iter()
+        .map(|(k, v)| {
+            (
+                k.to_owned(),
+                v.try_into().expect("plain values contain no descriptors"),
+            )
+        })
+        .collect()
+}
+
+/// "photo.jpg", "3 files", "Text".
+pub fn title(t: &Transfer) -> String {
+    match (t.names.as_slice(), &t.text) {
+        ([], Some(_)) => "Text".into(),
+        ([one], _) => one.clone(),
+        (many, _) => format!("{} files", many.len()),
+    }
+}
+
+fn to_path(file: &str) -> Option<PathBuf> {
+    let Some(rest) = file.strip_prefix("file://") else {
+        return file.starts_with('/').then(|| PathBuf::from(file));
+    };
+    let rest = &rest[rest.find('/')?..];
+    let mut bytes = Vec::with_capacity(rest.len());
+    let mut input = rest.bytes();
+    while let Some(b) = input.next() {
+        if b == b'%' {
+            let hex = [input.next()?, input.next()?];
+            bytes.push(u8::from_str_radix(std::str::from_utf8(&hex).ok()?, 16).ok()?);
+        } else {
+            bytes.push(b);
+        }
+    }
+    Some(PathBuf::from(
+        <std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(bytes),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::to_path;
+
+    #[test]
+    fn understands_file_addresses() {
+        let path = |s: &str| to_path(s).map(|p| p.to_string_lossy().into_owned());
+        assert_eq!(path("file:///a/b%20c%C3%BC.txt").unwrap(), "/a/b cü.txt");
+        assert_eq!(path("file://host/a").unwrap(), "/a");
+        assert_eq!(path("/a/100%.txt").unwrap(), "/a/100%.txt");
+        assert!(path("smb://nas/a").is_none());
+        assert!(path("a.txt").is_none());
+        assert!(path("file:///bad%2").is_none());
+    }
+}

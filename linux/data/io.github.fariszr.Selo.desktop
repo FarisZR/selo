@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Selo
+Comment=Send files to your paired devices
+Icon=io.github.fariszr.Selo
+Exec=selo-app %u
+Terminal=false
+Categories=Network;FileTransfer;GTK;
+MimeType=x-scheme-handler/selo;
+StartupNotify=true
+StartupWMClass=io.github.fariszr.Selo
