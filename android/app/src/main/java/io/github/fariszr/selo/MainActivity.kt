@@ -231,6 +231,18 @@ class MainActivity : ComponentActivity() {
                                 Toast.LENGTH_SHORT,
                             ).show()
                         },
+                        onDeviceFeaturesChange = { device, updated ->
+                            scope.launch {
+                                runCatching { core.setDeviceFeatures(device.id, updated) }
+                                    .onFailure {
+                                        Toast.makeText(
+                                            this@MainActivity,
+                                            it.message ?: "Could not update sharing settings",
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                            }
+                        },
                         onRemoveDevice = { device ->
                             scope.launch {
                                 runCatching { core.unpair(device.id) }

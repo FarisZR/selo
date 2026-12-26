@@ -56,6 +56,7 @@ pub struct Peer {
     pub name: String,
     pub kind: DeviceKind,
     pub connected: bool,
+    pub share: Features,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

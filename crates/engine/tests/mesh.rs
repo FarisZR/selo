@@ -715,3 +715,134 @@ async fn state_from_an_older_version_still_loads() {
     assert_eq!(a.engine.features(), Features::default());
     a.reaches(&b, "still paired").await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn per_device_sharing_filters_continuity_targets() {
+    let [phone, laptop, server] = mesh().await;
+    let mut laptop_events = laptop.engine.events();
+    let mut server_events = server.engine.events();
+
+    phone
+        .engine
+        .set_peer_features(
+            server.id(),
+            Features {
+                clipboard: false,
+                notifications: false,
+                calls: false,
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        phone.engine.peer_features(server.id()).unwrap(),
+        Features {
+            clipboard: false,
+            notifications: false,
+            calls: false,
+        }
+    );
+
+    phone
+        .engine
+        .set_clipboard("secret".into(), None, false)
+        .unwrap();
+    phone.engine.push_notification(RemoteNotification {
+        id: "n1".into(),
+        app: "Chat".into(),
+        title: "Dana".into(),
+        text: "Hi".into(),
+        timestamp_ms: 1,
+    });
+    phone.engine.push_call(CallAlert {
+        id: "c1".into(),
+        caller: "Dana".into(),
+        app: "Phone".into(),
+        phase: CallPhase::Ringing,
+        timestamp_ms: 1,
+    });
+
+    until(&mut laptop_events, |e| {
+        matches!(e, Event::Clipboard(c) if c.item.text == "secret").then_some(())
+    })
+    .await;
+    until(&mut laptop_events, |e| {
+        matches!(e, Event::Notification(n) if n.notification.id == "n1").then_some(())
+    })
+    .await;
+    until(&mut laptop_events, |e| {
+        matches!(e, Event::Call(c) if c.call.id == "c1").then_some(())
+    })
+    .await;
+
+    let leaked = tokio::time::timeout(Duration::from_millis(400), async {
+        loop {
+            match server_events.recv().await {
+                Ok(Event::Clipboard(_) | Event::Notification(_) | Event::Call(_)) => return true,
+                Ok(_) => {}
+                Err(_) => return false,
+            }
+        }
+    })
+    .await;
+    assert_ne!(
+        leaked,
+        Ok(true),
+        "server should not receive disabled events"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn receiver_feature_advertisement_stops_sender() {
+    let [phone, server] = devices(["Phone", "Server"]).await;
+    pair(&phone, &server).await;
+
+    // Ensure a live connection exists so set_features propagates via Hello.
+    phone.reaches(&server, "warm").await;
+    server.engine.set_features(Features {
+        clipboard: true,
+        notifications: false,
+        calls: false,
+    });
+    // Wait briefly for the greeting to arrive on phone.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    let mut server_events = server.engine.events();
+    phone.engine.push_notification(RemoteNotification {
+        id: "n2".into(),
+        app: "Chat".into(),
+        title: "Dana".into(),
+        text: "No".into(),
+        timestamp_ms: 2,
+    });
+    phone.engine.push_call(CallAlert {
+        id: "c2".into(),
+        caller: "Dana".into(),
+        app: "Phone".into(),
+        phase: CallPhase::Ringing,
+        timestamp_ms: 2,
+    });
+    phone
+        .engine
+        .set_clipboard("yes".into(), None, false)
+        .unwrap();
+
+    until(&mut server_events, |e| {
+        matches!(e, Event::Clipboard(c) if c.item.text == "yes").then_some(())
+    })
+    .await;
+    let leaked = tokio::time::timeout(Duration::from_millis(400), async {
+        loop {
+            match server_events.recv().await {
+                Ok(Event::Notification(_) | Event::Call(_)) => return true,
+                Ok(_) => {}
+                Err(_) => return false,
+            }
+        }
+    })
+    .await;
+    assert_ne!(
+        leaked,
+        Ok(true),
+        "server advertised no calls or notifications"
+    );
+}

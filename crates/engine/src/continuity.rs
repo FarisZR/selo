@@ -63,6 +63,27 @@ impl Engine {
             store.save_logged();
         }
         self.inner.emit(Event::FeaturesChanged(features));
+        self.inner.greet_linked();
+    }
+
+    /// What this device shares automatically with `id`.
+    pub fn peer_features(&self, id: EndpointId) -> Result<Features> {
+        let store = self.inner.store.lock().unwrap();
+        Ok(store.peer(&id).context("this device is not paired")?.share)
+    }
+
+    /// Sets what this device shares automatically with `id`.
+    pub fn set_peer_features(&self, id: EndpointId, share: Features) -> Result<()> {
+        {
+            let mut store = self.inner.store.lock().unwrap();
+            store
+                .peer_mut(&id)
+                .context("this device is not paired")?
+                .share = share;
+            store.save_logged();
+        }
+        self.inner.emit(Event::PeersChanged);
+        Ok(())
     }
 
     /// Shares copied text with `targets`, or with every device. `explicit`
@@ -81,8 +102,12 @@ impl Engine {
                 self.inner.check_paired(&ids)?;
                 ids
             }
-            None => self.inner.peer_ids(),
+            None if explicit => self.inner.peer_ids(),
+            None => self.inner.targets_for(|f| f.clipboard),
         };
+        if targets.is_empty() && !explicit {
+            return Ok(());
+        }
         let from_name = self.name();
         let hash = hash(&text);
         let item = {
@@ -134,9 +159,13 @@ impl Engine {
         if !self.features().notifications {
             return;
         }
+        let targets = self.inner.targets_for(|f| f.notifications);
+        if targets.is_empty() {
+            return;
+        }
         let notification = notification.clamped();
         self.inner.fan_out(
-            self.inner.peer_ids(),
+            targets,
             Parcel {
                 msg: Msg::Notification(notification.clone()),
                 push: WakePayload::Notification {
@@ -167,9 +196,13 @@ impl Engine {
         if !self.features().calls {
             return;
         }
+        let targets = self.inner.targets_for(|f| f.calls);
+        if targets.is_empty() {
+            return;
+        }
         let call = call.clamped();
         self.inner.fan_out(
-            self.inner.peer_ids(),
+            targets,
             Parcel {
                 msg: Msg::Call(call.clone()),
                 push: WakePayload::Call {
@@ -194,9 +227,9 @@ impl Inner {
     }
 
     /// What a greeting carries for a device that was away.
-    pub fn clipboard_for_greeting(&self) -> Option<Clipboard> {
+    pub fn clipboard_for_greeting(&self, peer: &EndpointId) -> Option<Clipboard> {
         self.latest_clipboard()
-            .filter(|_| self.features().clipboard)
+            .filter(|_| self.features().clipboard && self.allows_peer(peer, |f| f.clipboard))
             .map(|event| event.item)
     }
 
@@ -391,6 +424,24 @@ impl Inner {
     fn peer_ids(&self) -> Vec<EndpointId> {
         let store = self.store.lock().unwrap();
         store.state.peers.iter().map(|p| p.id).collect()
+    }
+
+    fn targets_for(&self, allowed: impl Fn(Features) -> bool) -> Vec<EndpointId> {
+        let store = self.store.lock().unwrap();
+        store
+            .state
+            .peers
+            .iter()
+            .filter(|p| allowed(p.share) && allowed(p.accepts))
+            .map(|p| p.id)
+            .collect()
+    }
+
+    fn allows_peer(&self, id: &EndpointId, allowed: impl Fn(Features) -> bool) -> bool {
+        let store = self.store.lock().unwrap();
+        store
+            .peer(id)
+            .is_some_and(|p| allowed(p.share) && allowed(p.accepts))
     }
 
     pub fn check_paired(&self, ids: &[EndpointId]) -> Result<()> {

@@ -565,6 +565,7 @@ mod tests {
                 kind: DeviceKind::Laptop,
                 addr: self.id().into(),
                 wake: None,
+                accepts: None,
             }
         }
 

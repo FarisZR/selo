@@ -36,6 +36,12 @@ pub struct PeerRecord {
     /// This peer knows everything we know about the mesh.
     #[serde(default)]
     pub mesh_synced: bool,
+    /// What we send to this peer automatically.
+    #[serde(default)]
+    pub share: Features,
+    /// What this peer told us it wants to receive.
+    #[serde(default)]
+    pub accepts: Features,
 }
 
 fn first_generation() -> u64 {
@@ -56,6 +62,8 @@ impl PeerRecord {
             informed: true,
             generation,
             mesh_synced: false,
+            share: Features::default(),
+            accepts: device.accepts.unwrap_or_default(),
         }
     }
 
@@ -65,6 +73,7 @@ impl PeerRecord {
             kind: self.kind,
             addr: self.addr.clone(),
             wake: self.wake.clone(),
+            accepts: Some(self.accepts),
         }
     }
 }
@@ -187,12 +196,17 @@ impl Store {
 
     /// Adds a peer, or replaces what we knew about it.
     pub fn put_peer(&mut self, id: EndpointId, device: DeviceInfo) -> Peer {
-        let record = self.state.record(id, device);
+        let existing_share = self.peer(&id).map(|p| p.share);
+        let mut record = self.state.record(id, device);
+        if let Some(share) = existing_share {
+            record.share = share;
+        }
         let peer = Peer {
             id,
             name: record.name.clone(),
             kind: record.kind,
             connected: false,
+            share: record.share,
         };
         self.state.peers.retain(|p| p.id != id);
         self.state.peers.push(record);

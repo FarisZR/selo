@@ -13,6 +13,7 @@ import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import io.github.fariszr.selo.engine.Device
 import io.github.fariszr.selo.engine.DeviceKind
+import io.github.fariszr.selo.engine.Features
 
 private const val SHORTCUTS_TAG = "SeloShortcuts"
 
@@ -105,6 +106,7 @@ object Shortcuts {
                 name = sc.shortLabel.toString(),
                 kind = DeviceKind.PHONE,
                 connected = false,
+                share = Features(clipboard = true, notifications = true, calls = true),
             )
         }
     }

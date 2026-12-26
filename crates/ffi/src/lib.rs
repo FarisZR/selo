@@ -39,6 +39,7 @@ pub struct Device {
     pub name: String,
     pub kind: DeviceKind,
     pub connected: bool,
+    pub share: Features,
 }
 
 #[derive(Clone, Copy, uniffi::Enum)]
@@ -279,6 +280,19 @@ impl Selo {
         });
     }
 
+    pub fn set_device_features(&self, device: String, features: Features) -> Result<()> {
+        let id = parse_id(&device)?;
+        self.engine.set_peer_features(
+            id,
+            engine::Features {
+                clipboard: features.clipboard,
+                notifications: features.notifications,
+                calls: features.calls,
+            },
+        )?;
+        Ok(())
+    }
+
     pub fn devices(&self) -> Vec<Device> {
         self.engine.peers().into_iter().map(Into::into).collect()
     }
@@ -514,6 +528,7 @@ impl From<engine::Peer> for Device {
                 engine::DeviceKind::Desktop => DeviceKind::Desktop,
             },
             connected: p.connected,
+            share: p.share.into(),
         }
     }
 }
@@ -632,7 +647,7 @@ fn init_logging() {
         let filter = if cfg!(debug_assertions) {
             "warn,iroh=error,selo_engine=debug"
         } else {
-            "error,selo_engine=info"
+            "warn,iroh=warn,selo_engine=info"
         };
         let _ = tracing_subscriber::registry()
             .with(tracing_subscriber::EnvFilter::new(filter))

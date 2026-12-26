@@ -60,6 +60,10 @@ pub struct DeviceInfo {
     pub addr: EndpointAddr,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wake: Option<WakeTarget>,
+    /// What continuity events this device wants to receive.
+    /// Absent from older devices, which means everything is accepted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepts: Option<Features>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

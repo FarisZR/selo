@@ -232,6 +232,7 @@ impl Engine {
                 name: p.name.clone(),
                 kind: p.kind,
                 connected: links.contains_key(&p.id),
+                share: p.share,
             })
             .collect()
     }
@@ -281,14 +282,42 @@ impl Engine {
         if link.addr.id == self.id() {
             bail!("This is the code of this device. Scan the one on the other device");
         }
-        let conn = tokio::time::timeout(
-            LINK_TIMEOUT,
-            self.inner.endpoint.connect(link.addr, ALPN_PAIR),
-        )
-        .await
-        .ok()
-        .and_then(Result::ok)
-        .context("Could not reach the other device. Keep its code on screen and check that both devices are online")?;
+        let deadline = tokio::time::Instant::now() + LINK_TIMEOUT;
+        let conn = loop {
+            match tokio::time::timeout_at(
+                deadline,
+                self.inner.endpoint.connect(link.addr.clone(), ALPN_PAIR),
+            )
+            .await
+            {
+                Ok(Ok(conn)) => break conn,
+                Ok(Err(e)) => {
+                    warn!(
+                        peer = %link.addr.id.fmt_short(),
+                        addrs = ?link.addr.addrs,
+                        "pairing connect failed: {e:#}"
+                    );
+                    if deadline.saturating_duration_since(tokio::time::Instant::now())
+                        <= Duration::from_secs(1)
+                    {
+                        bail!(
+                            "Could not reach the other device. Keep its code on screen and check that both devices are online"
+                        );
+                    }
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+                Err(_) => {
+                    warn!(
+                        peer = %link.addr.id.fmt_short(),
+                        addrs = ?link.addr.addrs,
+                        "pairing connect timed out"
+                    );
+                    bail!(
+                        "Could not reach the other device. Keep its code on screen and check that both devices are online"
+                    );
+                }
+            }
+        };
         let host = conn.remote_id();
         let exchange = async {
             let (mut send, mut recv) = conn.open_bi().await?;
@@ -628,12 +657,16 @@ impl Inner {
 
     fn device_info(&self, addr: EndpointAddr) -> DeviceInfo {
         let name = self.name();
-        let wake = self.store.lock().unwrap().state.wake.clone();
+        let (wake, accepts) = {
+            let store = self.store.lock().unwrap();
+            (store.state.wake.clone(), Some(store.state.features))
+        };
         DeviceInfo {
             name,
             kind: self.config.kind,
             addr,
             wake,
+            accepts,
         }
     }
 
@@ -929,11 +962,13 @@ impl Inner {
                 device.addr.addrs.extend(relay.map(TransportAddr::Relay));
             }
             let name = clean_name(&device.name);
+            let accepts = device.accepts.unwrap_or_default();
             let renamed = peer.name != name || peer.kind != device.kind;
             let changed = renamed
                 || peer.addr.addrs != device.addr.addrs
                 || peer.wake != device.wake
-                || peer.informed != informed;
+                || peer.informed != informed
+                || peer.accepts != accepts;
             if !changed {
                 return;
             }
@@ -945,6 +980,7 @@ impl Inner {
             };
             peer.wake = device.wake;
             peer.informed = informed;
+            peer.accepts = accepts;
             store.save_logged();
             renamed
         };
@@ -962,7 +998,7 @@ impl Inner {
                 let Ok(conn) = incoming.await else { return };
                 if conn.alpn() == ALPN_PAIR {
                     if let Err(e) = this.host_pairing(&conn).await {
-                        debug!("pairing refused: {e:#}");
+                        warn!(peer = %conn.remote_id().fmt_short(), "pairing refused: {e:#}");
                         conn.close(proto::CLOSE_NOT_PAIRED, b"refused");
                     }
                 } else if conn.alpn() == ALPN_INTRO {
@@ -1119,7 +1155,7 @@ impl Inner {
                 let hello = Msg::Hello {
                     device: me,
                     mesh: ours.clone(),
-                    clipboard: self.clipboard_for_greeting(),
+                    clipboard: self.clipboard_for_greeting(&id),
                 };
                 proto::write_msg(&mut send, &hello).await?;
                 send.finish()?;
@@ -1305,7 +1341,7 @@ impl Inner {
             let hello = Msg::Hello {
                 device: me,
                 mesh: ours.clone(),
-                clipboard: self.clipboard_for_greeting(),
+                clipboard: self.clipboard_for_greeting(&id),
             };
             let (mut send, mut recv) = conn.open_bi().await?;
             proto::write_msg(&mut send, &hello).await?;
@@ -1336,7 +1372,7 @@ impl Inner {
         tokio::time::timeout(REPLY_TIMEOUT, work).await?
     }
 
-    fn greet_linked(self: &Arc<Self>) {
+    pub(crate) fn greet_linked(self: &Arc<Self>) {
         for conn in self.links.lock().unwrap().values() {
             let (this, conn) = (self.clone(), conn.clone());
             tokio::spawn(async move {
@@ -1599,17 +1635,107 @@ async fn acknowledge(send: &mut SendStream) -> Result<()> {
 /// Few enough addresses for a QR code and a push message, best ones first.
 fn compact(addr: EndpointAddr) -> EndpointAddr {
     let mut ips: Vec<_> = addr.ip_addrs().copied().collect();
-    ips.sort_by_key(|a| match a.ip() {
-        std::net::IpAddr::V4(ip) if ip.is_loopback() => 3,
-        std::net::IpAddr::V4(_) => 0,
-        std::net::IpAddr::V6(ip) if ip.is_loopback() => 3,
-        std::net::IpAddr::V6(_) => 1,
-    });
+    ips.sort_by_key(|a| ip_priority(a.ip()));
     let relay = addr.relay_urls().next().cloned().map(TransportAddr::Relay);
     EndpointAddr::from_parts(
         addr.id,
         relay
             .into_iter()
-            .chain(ips.into_iter().take(5).map(TransportAddr::Ip)),
+            .chain(ips.into_iter().take(8).map(TransportAddr::Ip)),
     )
+}
+
+fn ip_priority(ip: std::net::IpAddr) -> u8 {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let octets = v4.octets();
+            if v4.is_loopback() || v4.is_unspecified() {
+                7
+            } else if v4.is_link_local() {
+                6
+            } else if v4.is_private() {
+                // Docker and VM bridges typically occupy .1 on private subnets.
+                if octets[3] == 1 {
+                    4
+                } else if octets[0] == 192 && octets[1] == 168 {
+                    0
+                } else {
+                    1
+                }
+            } else if octets[0] == 100 && (octets[1] & 0b1100_0000) == 64 {
+                if octets[3] == 1 { 5 } else { 3 }
+            } else {
+                2
+            }
+        }
+        std::net::IpAddr::V6(v6) => {
+            let seg0 = v6.segments()[0];
+            if v6.is_loopback() || v6.is_unspecified() {
+                7
+            } else if (seg0 & 0xffc0) == 0xfe80 {
+                6
+            } else if (seg0 & 0xfe00) == 0xfc00 {
+                5
+            } else {
+                3
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::{IpAddr, SocketAddr};
+
+    use super::*;
+
+    #[test]
+    fn compact_prioritizes_lan_ips_and_caps_at_eight() {
+        let id = SecretKey::from_bytes(&[7; 32]).public();
+        let relay: iroh::RelayUrl = "https://use1-1.relay.n0.iroh.link./".parse().unwrap();
+        let addrs = [
+            "127.0.0.1:43328",
+            "10.200.0.1:43328",
+            "100.64.0.1:43328",
+            "100.64.1.1:43328",
+            "100.64.2.1:43328",
+            "100.64.3.1:43328",
+            "100.64.4.1:43328",
+            "100.64.5.1:43328",
+            "100.122.239.108:43328",
+            "31.166.114.115:43328",
+            "172.18.6.135:43328",
+            "192.168.77.47:43328",
+        ]
+        .into_iter()
+        .map(|s| TransportAddr::Ip(s.parse::<SocketAddr>().unwrap()));
+        let full = EndpointAddr::from_parts(
+            id,
+            std::iter::once(TransportAddr::Relay(relay.clone())).chain(addrs),
+        );
+        let compacted = compact(full);
+        assert_eq!(compacted.relay_urls().next(), Some(&relay));
+        // EndpointAddr stores addresses in a BTreeSet, so verify both that
+        // priority ordering picks the right 8 addresses and how they rank.
+        let p = |s: &str| ip_priority(s.parse::<IpAddr>().unwrap());
+        assert!(p("192.168.77.47") < p("172.18.6.135"));
+        assert!(p("172.18.6.135") < p("31.166.114.115"));
+        assert!(p("31.166.114.115") < p("100.122.239.108"));
+        assert!(p("100.122.239.108") < p("10.200.0.1"));
+        assert!(p("10.200.0.1") < p("100.64.0.1"));
+        assert!(p("100.64.0.1") < p("127.0.0.1"));
+
+        let ips: Vec<IpAddr> = compacted.ip_addrs().map(|a| a.ip()).collect();
+        assert_eq!(ips.len(), 8);
+        for expected in [
+            "192.168.77.47",
+            "172.18.6.135",
+            "31.166.114.115",
+            "100.122.239.108",
+            "10.200.0.1",
+        ] {
+            assert!(ips.contains(&expected.parse::<IpAddr>().unwrap()));
+        }
+        assert!(!ips.contains(&"127.0.0.1".parse::<IpAddr>().unwrap()));
+    }
 }

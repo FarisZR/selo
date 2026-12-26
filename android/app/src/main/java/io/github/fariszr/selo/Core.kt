@@ -652,6 +652,13 @@ class Core(context: Context) {
         }
     }
 
+    suspend fun setDeviceFeatures(deviceId: String, features: Features) {
+        withEngine("set-device-features") { selo ->
+            selo.setDeviceFeatures(deviceId, features)
+            publishDevices(selo.devices())
+        }
+    }
+
     fun cancelTransfer(transferId: String) {
         scope.launch(Dispatchers.IO) {
             try {
@@ -774,20 +781,57 @@ class Core(context: Context) {
     private fun registerNetworkCallback() {
         runCatching {
             val cm = appContext.getSystemService(ConnectivityManager::class.java) ?: return
-            val seenInitial = AtomicBoolean(false)
+            val stateLock = Any()
+            var currentNetwork: Network? = null
+            var currentLinks: List<String>? = null
             val callback = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
-                    if (seenInitial.compareAndSet(false, true)) return
-                    scheduleNetworkChanged()
+                    val notify = synchronized(stateLock) {
+                        if (currentNetwork == null) {
+                            currentNetwork = network
+                            false
+                        } else if (currentNetwork != network) {
+                            currentNetwork = network
+                            currentLinks = null
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    if (notify) scheduleNetworkChanged()
                 }
 
                 override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-                    if (!seenInitial.get()) return
-                    scheduleNetworkChanged()
+                    val snapshot = listOfNotNull(linkProperties.interfaceName) +
+                        linkProperties.linkAddresses.map { it.toString() }.sorted()
+                    val notify = synchronized(stateLock) {
+                        if (currentNetwork == null) {
+                            currentNetwork = network
+                        }
+                        if (currentLinks == null) {
+                            currentLinks = snapshot
+                            false
+                        } else if (snapshot != currentLinks) {
+                            currentLinks = snapshot
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    if (notify) scheduleNetworkChanged()
                 }
 
                 override fun onLost(network: Network) {
-                    scheduleNetworkChanged()
+                    val notify = synchronized(stateLock) {
+                        if (currentNetwork == network) {
+                            currentNetwork = null
+                            currentLinks = null
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    if (notify) scheduleNetworkChanged()
                 }
             }
             cm.registerDefaultNetworkCallback(callback)
@@ -883,6 +927,11 @@ class Core(context: Context) {
                                 name = obj.getString("name"),
                                 kind = kind,
                                 connected = false,
+                                share = Features(
+                                    clipboard = obj.optBoolean("shareClipboard", true),
+                                    notifications = obj.optBoolean("shareNotifications", true),
+                                    calls = obj.optBoolean("shareCalls", true),
+                                ),
                             )
                         )
                     }
@@ -898,6 +947,9 @@ class Core(context: Context) {
                         put("id", device.id)
                         put("name", device.name)
                         put("kind", device.kind.name)
+                        put("shareClipboard", device.share.clipboard)
+                        put("shareNotifications", device.share.notifications)
+                        put("shareCalls", device.share.calls)
                     }
                 )
             }

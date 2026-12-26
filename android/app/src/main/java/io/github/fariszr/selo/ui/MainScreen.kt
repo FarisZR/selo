@@ -35,6 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
@@ -55,6 +56,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.fariszr.selo.R
 import io.github.fariszr.selo.engine.Device
+import io.github.fariszr.selo.engine.Features
 import io.github.fariszr.selo.engine.Phase
 import io.github.fariszr.selo.engine.Transfer
 import io.github.fariszr.selo.isFinal
@@ -68,6 +70,7 @@ fun MainScreen(
     onSendText: (Device, String) -> Unit,
     onSendClipboard: (Device) -> Unit,
     onSendClipboardToAll: () -> Unit,
+    onDeviceFeaturesChange: (Device, Features) -> Unit,
     onRemoveDevice: (Device) -> Unit,
     onCancelTransfer: (Transfer) -> Unit,
     onClearFinished: () -> Unit,
@@ -78,6 +81,7 @@ fun MainScreen(
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     var sendTextTarget by remember { mutableStateOf<Device?>(null) }
+    var sharingTargetId by remember { mutableStateOf<String?>(null) }
     var removeTarget by remember { mutableStateOf<Device?>(null) }
 
     Scaffold(
@@ -148,6 +152,7 @@ fun MainScreen(
                                     onClick = { onDeviceClick(device) },
                                     onSendTextClick = { sendTextTarget = device },
                                     onSendClipboardClick = { onSendClipboard(device) },
+                                    onSharingClick = { sharingTargetId = device.id },
                                     onRemoveClick = { removeTarget = device },
                                 )
                             }
@@ -214,6 +219,7 @@ fun MainScreen(
                                     onClick = { onDeviceClick(device) },
                                     onSendTextClick = { sendTextTarget = device },
                                     onSendClipboardClick = { onSendClipboard(device) },
+                                    onSharingClick = { sharingTargetId = device.id },
                                     onRemoveClick = { removeTarget = device },
                                 )
                                 Spacer(Modifier.height(10.dp))
@@ -280,6 +286,49 @@ fun MainScreen(
                 }
             },
         )
+    }
+
+    sharingTargetId?.let { id ->
+        val target = devices.firstOrNull { it.id == id }
+        if (target == null) {
+            sharingTargetId = null
+        } else {
+            val share = target.share
+            AlertDialog(
+                onDismissRequest = { sharingTargetId = null },
+                title = { Text("Share with ${target.name}") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SharingSwitchRow(
+                            title = "Shared clipboard",
+                            checked = share.clipboard,
+                            onCheckedChange = {
+                                onDeviceFeaturesChange(target, share.copy(clipboard = it))
+                            },
+                        )
+                        SharingSwitchRow(
+                            title = "Mirror notifications",
+                            checked = share.notifications,
+                            onCheckedChange = {
+                                onDeviceFeaturesChange(target, share.copy(notifications = it))
+                            },
+                        )
+                        SharingSwitchRow(
+                            title = "Call alerts",
+                            checked = share.calls,
+                            onCheckedChange = {
+                                onDeviceFeaturesChange(target, share.copy(calls = it))
+                            },
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { sharingTargetId = null }) {
+                        Text("Done")
+                    }
+                },
+            )
+        }
     }
 
     removeTarget?.let { target ->
@@ -397,6 +446,7 @@ internal fun DeviceTile(
     onClick: () -> Unit,
     onSendTextClick: (() -> Unit)? = null,
     onSendClipboardClick: (() -> Unit)? = null,
+    onSharingClick: (() -> Unit)? = null,
     onRemoveClick: (() -> Unit)? = null,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
@@ -489,6 +539,15 @@ internal fun DeviceTile(
                                 onSendClipboardClick()
                             },
                         )
+                        if (onSharingClick != null) {
+                            DropdownMenuItem(
+                                text = { Text("Sharing") },
+                                onClick = {
+                                    menuOpen = false
+                                    onSharingClick()
+                                },
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text("Remove") },
                             onClick = {
@@ -666,5 +725,31 @@ private fun segmentedItemShape(index: Int, count: Int): RoundedCornerShape {
         0 -> RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 6.dp, bottomEnd = 6.dp)
         count - 1 -> RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 20.dp, bottomEnd = 20.dp)
         else -> RoundedCornerShape(6.dp)
+    }
+}
+
+@Composable
+private fun SharingSwitchRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Switch) { onCheckedChange(!checked) }
+            .padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.weight(1f),
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+        )
     }
 }
