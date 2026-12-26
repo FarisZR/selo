@@ -94,24 +94,60 @@ is back.
 - **Per-device toggles:** turn clipboard sync, notification mirroring, or call
   alerts on or off in Settings (Android), Preferences (Linux), or `selo config`.
 
-## Install on Linux (GNOME)
+## Install on Linux
 
-### Via Homebrew (recommended)
+The CLI/daemon and the desktop integration are separate packages, so you can
+run Selo on headless servers and agents without installing GNOME, GTK, or any
+desktop files.
 
-Requires [Homebrew](https://brew.sh) 6+ on Linux (x86_64 or ARM64) and GNOME
-Shell 48–51:
+### 1. CLI & background service (any Linux / headless servers)
+
+Requires [Homebrew](https://brew.sh) 6+ on Linux (x86_64 or ARM64):
 
 ```sh
 brew tap fariszr/tap
 brew trust fariszr/tap
-brew install --cask selo
+brew install --cask selo-cli
 ```
 
-Then enable the background service and GNOME Shell extension once:
+Enable the background service once:
 
 ```sh
 systemctl --user daemon-reload
 systemctl --user enable --now selo.service
+```
+
+On a headless server (so the daemon stays up after logout and agents can call
+`selo` anytime):
+
+```sh
+loginctl enable-linger "$USER"
+selo config --name "Dev Server" --notifications off --calls off
+selo pair                   # shows a QR code + link; or `selo pair "selo://pair/..."`
+```
+
+Pairing with any one device already in your network introduces this machine to
+all of them. Then scripts and agents can send files straight to your phone or
+laptop:
+
+```sh
+selo devices
+selo send -d Phone report.pdf
+selo send --background -d Phone build.apk
+selo send --all release-notes.txt
+selo text -d Phone "Build finished"
+selo clip "https://example.com"
+```
+
+### 2. GNOME desktop integration (optional)
+
+Adds the GNOME Shell 48–51 Quick Settings extension, the GTK4/Libadwaita app
+window, and the Files ("Send to") right-click menu. It talks to the daemon over
+D-Bus (`io.github.fariszr.Selo1`), so KDE or other desktop UIs can stay
+separate from the CLI too.
+
+```sh
+brew install --cask selo-gnome
 gnome-extensions enable selo@fariszr.github.io   # log out/in first if needed
 ```
 
@@ -123,21 +159,20 @@ restart Files (`nautilus -q`).
 To update later:
 
 ```sh
-brew update && brew upgrade selo
+brew update && brew upgrade selo-cli selo-gnome
 ```
 
 ### From source
 
 ```sh
-./linux/install.sh          # builds and installs into ~/.local
+./linux/install.sh --cli    # builds and installs only the CLI and daemon
+./linux/install.sh --gnome  # installs only the GNOME integration
+./linux/install.sh          # installs both
 selo pair                   # shows a QR code
 ```
 
-This sets up the background service, the Selo window, the GNOME Shell
-extension and the "Send to" entry in Files. Everything also works from a
-terminal: `selo send photo.jpg`, `selo send --all photo.jpg`,
-`selo text "hello"`, `selo clip`, `selo config`, `selo devices`, and
-`selo pair`. `./linux/install.sh --uninstall` removes it.
+Pass `--uninstall` with `--cli`, `--gnome`, or neither to remove the matching
+components (your paired devices and keys are kept).
 
 ## Install on Android
 
@@ -158,12 +193,13 @@ cd android
 
 ## Cutting a release
 
-Push a version tag to build signed Android APKs and Linux x86_64/ARM64 tarballs
-and publish a GitHub Release:
+Push a version tag to build separate Linux CLI (`x86_64`/`arm64`), portable
+GNOME integration, and signed Android APK artifacts and publish a GitHub
+Release:
 
 ```sh
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.2.0
+git push origin v0.2.0
 ```
 
 ## Good to know

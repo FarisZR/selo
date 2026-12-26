@@ -8,7 +8,7 @@ use tokio::{
     sync::broadcast::error::RecvError,
 };
 use tracing::{info, warn};
-use zbus::{Connection, connection, object_server::InterfaceRef, proxy};
+use zbus::{Connection, object_server::InterfaceRef, proxy};
 
 use crate::{
     bus::{self, Service},
@@ -40,7 +40,7 @@ pub async fn run() -> Result<()> {
         resident: true,
     })
     .await?;
-    let bus = connection::Builder::session()
+    let bus = bus::session_builder()
         .serve_at(
             bus::PATH,
             Service {

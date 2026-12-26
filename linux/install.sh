@@ -23,10 +23,15 @@ NAUTILUS_DST="${DATA_HOME}/nautilus-python/extensions/selo-nautilus.py"
 
 usage() {
     cat <<EOF
-Usage: $(basename "$0") [--binary PATH | PATH]
-       $(basename "$0") --uninstall
+Usage: $(basename "$0") [--cli | --gnome] [--binary PATH | PATH]
+       $(basename "$0") [--cli | --gnome] --uninstall
 
-Install or remove Selo desktop integration for the current user in ~/.local.
+Install or remove Selo for the current user in ~/.local.
+  --cli          Install or remove only the headless CLI and background service.
+  --gnome        Install or remove only the GNOME desktop integration.
+  --binary PATH  Use a prebuilt selo binary instead of building with cargo.
+  --uninstall    Remove the selected components (keys and devices are kept).
+Without --cli or --gnome, both are installed or removed.
 EOF
 }
 
@@ -76,36 +81,7 @@ refresh_caches() {
     fi
 }
 
-do_uninstall() {
-    if command -v systemctl >/dev/null 2>&1; then
-        systemctl --user disable --now selo.service >/dev/null 2>&1 || true
-    fi
-    if command -v gnome-extensions >/dev/null 2>&1; then
-        gnome-extensions disable "${EXT_UUID}" >/dev/null 2>&1 || true
-    fi
-
-    rm -f \
-        "${BIN_DIR}/selo" \
-        "${BIN_DIR}/selo-app" \
-        "${DESKTOP_DST}" \
-        "${METAINFO_DST}" \
-        "${ICON_FULL_DST}" \
-        "${ICON_SYMB_DST}" \
-        "${DBUS_SVC_DST}" \
-        "${SYSTEMD_DST}" \
-        "${NAUTILUS_DST}"
-
-    rm -rf "${APP_DATA_DIR}" "${EXT_DST}"
-
-    if command -v systemctl >/dev/null 2>&1; then
-        systemctl --user daemon-reload >/dev/null 2>&1 || true
-    fi
-
-    refresh_caches
-    printf 'Removed Selo. Your paired devices and keys in %s/selo were kept.\n' "${DATA_HOME}"
-}
-
-do_install() {
+install_cli() {
     bin_path="$1"
 
     if [ -z "$bin_path" ]; then
@@ -124,17 +100,60 @@ do_install() {
 
     mkdir -p \
         "${BIN_DIR}" \
+        "${DATA_HOME}/dbus-1/services" \
+        "${CONFIG_HOME}/systemd/user"
+
+    install -m 755 "$bin_path" "${BIN_DIR}/selo"
+
+    bin_esc=$(escape_sed "${BIN_DIR}")
+    sed "s|/usr/bin/selo|${bin_esc}/selo|g" \
+        "${SCRIPT_DIR}/data/${APP_ID}.service" > "${DBUS_SVC_DST}"
+    chmod 644 "${DBUS_SVC_DST}"
+
+    sed "s|/usr/bin/selo|${bin_esc}/selo|g" \
+        "${SCRIPT_DIR}/data/selo.service" > "${SYSTEMD_DST}"
+    chmod 644 "${SYSTEMD_DST}"
+
+    if command -v systemctl >/dev/null 2>&1; then
+        systemctl --user daemon-reload >/dev/null 2>&1 || true
+        if ! systemctl --user enable --now selo.service >/dev/null 2>&1; then
+            systemctl --user enable selo.service >/dev/null 2>&1 || true
+        fi
+    fi
+
+    printf 'Installed Selo CLI and background service.\n'
+    printf 'Run `selo pair` to join your device network.\n'
+    printf 'On a headless server, run `loginctl enable-linger "$USER"` so the service stays running after logout.\n'
+}
+
+uninstall_cli() {
+    if command -v systemctl >/dev/null 2>&1; then
+        systemctl --user disable --now selo.service >/dev/null 2>&1 || true
+    fi
+
+    rm -f \
+        "${BIN_DIR}/selo" \
+        "${DBUS_SVC_DST}" \
+        "${SYSTEMD_DST}"
+
+    if command -v systemctl >/dev/null 2>&1; then
+        systemctl --user daemon-reload >/dev/null 2>&1 || true
+    fi
+
+    printf 'Removed Selo CLI and background service. Your paired devices and keys in %s/selo were kept.\n' "${DATA_HOME}"
+}
+
+install_gnome() {
+    mkdir -p \
+        "${BIN_DIR}" \
         "${APP_DATA_DIR}" \
         "${DATA_HOME}/applications" \
         "${DATA_HOME}/metainfo" \
         "${DATA_HOME}/icons/hicolor/scalable/apps" \
         "${DATA_HOME}/icons/hicolor/symbolic/apps" \
-        "${DATA_HOME}/dbus-1/services" \
-        "${CONFIG_HOME}/systemd/user" \
         "${EXT_DST}/icons" \
         "${DATA_HOME}/nautilus-python/extensions"
 
-    install -m 755 "$bin_path" "${BIN_DIR}/selo"
     install -m 755 "${SCRIPT_DIR}/app/selo-app" "${BIN_DIR}/selo-app"
     for js in main.js bus.js window.js qr.js; do
         install -m 644 "${SCRIPT_DIR}/app/${js}" "${APP_DATA_DIR}/${js}"
@@ -148,14 +167,6 @@ do_install() {
     install -m 644 "${SCRIPT_DIR}/data/${APP_ID}.metainfo.xml" "${METAINFO_DST}"
     install -m 644 "${SCRIPT_DIR}/data/icons/hicolor/scalable/apps/${APP_ID}.svg" "${ICON_FULL_DST}"
     install -m 644 "${SCRIPT_DIR}/data/icons/hicolor/symbolic/apps/${APP_ID}-symbolic.svg" "${ICON_SYMB_DST}"
-
-    sed "s|/usr/bin/selo|${bin_esc}/selo|g" \
-        "${SCRIPT_DIR}/data/${APP_ID}.service" > "${DBUS_SVC_DST}"
-    chmod 644 "${DBUS_SVC_DST}"
-
-    sed "s|/usr/bin/selo|${bin_esc}/selo|g" \
-        "${SCRIPT_DIR}/data/selo.service" > "${SYSTEMD_DST}"
-    chmod 644 "${SYSTEMD_DST}"
 
     install -m 644 "${SCRIPT_DIR}/gnome-extension/metadata.json" "${EXT_DST}/metadata.json"
     install -m 644 "${SCRIPT_DIR}/gnome-extension/extension.js" "${EXT_DST}/extension.js"
@@ -171,29 +182,54 @@ do_install() {
         xdg-mime default "${APP_ID}.desktop" x-scheme-handler/selo >/dev/null 2>&1 || true
     fi
 
-    if command -v systemctl >/dev/null 2>&1; then
-        systemctl --user daemon-reload >/dev/null 2>&1 || true
-        if ! systemctl --user enable --now selo.service >/dev/null 2>&1; then
-            systemctl --user enable selo.service >/dev/null 2>&1 || true
-        fi
-    fi
-
     if command -v gnome-extensions >/dev/null 2>&1; then
         gnome-extensions enable "${EXT_UUID}" >/dev/null 2>&1 || true
     fi
 
-    printf 'Installed Selo. Log out and back in once to load the GNOME Shell extension.\n'
+    printf 'Installed Selo GNOME integration. Log out and back in once to load the GNOME Shell extension.\n'
     if ! has_nautilus_python; then
         pkg=$(nautilus_python_package)
         printf 'For the Files context menu, install %s and restart Files.\n' "$pkg"
     fi
+    if ! command -v selo >/dev/null 2>&1 && [ ! -x "${BIN_DIR}/selo" ]; then
+        printf 'Install the CLI separately with `./linux/install.sh --cli` or `brew install --cask fariszr/tap/selo-cli`.\n'
+    fi
+}
+
+uninstall_gnome() {
+    if command -v gnome-extensions >/dev/null 2>&1; then
+        gnome-extensions disable "${EXT_UUID}" >/dev/null 2>&1 || true
+    fi
+
+    rm -f \
+        "${BIN_DIR}/selo-app" \
+        "${DESKTOP_DST}" \
+        "${METAINFO_DST}" \
+        "${ICON_FULL_DST}" \
+        "${ICON_SYMB_DST}" \
+        "${NAUTILUS_DST}"
+
+    rm -rf "${APP_DATA_DIR}" "${EXT_DST}"
+
+    refresh_caches
+    printf 'Removed Selo GNOME integration.\n'
 }
 
 MODE="install"
+DO_CLI=0
+DO_GNOME=0
 BINARY=""
 
 while [ $# -gt 0 ]; do
     case "$1" in
+        --cli)
+            DO_CLI=1
+            shift
+            ;;
+        --gnome)
+            DO_GNOME=1
+            shift
+            ;;
         --uninstall)
             MODE="uninstall"
             shift
@@ -223,8 +259,29 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+if [ "$DO_CLI" -eq 0 ] && [ "$DO_GNOME" -eq 0 ]; then
+    DO_CLI=1
+    DO_GNOME=1
+fi
+
+if [ "$DO_CLI" -eq 0 ] && [ -n "$BINARY" ]; then
+    printf '--binary cannot be used with --gnome alone.\n' >&2
+    usage >&2
+    exit 1
+fi
+
 if [ "$MODE" = "uninstall" ]; then
-    do_uninstall
+    if [ "$DO_GNOME" -eq 1 ]; then
+        uninstall_gnome
+    fi
+    if [ "$DO_CLI" -eq 1 ]; then
+        uninstall_cli
+    fi
 else
-    do_install "$BINARY"
+    if [ "$DO_CLI" -eq 1 ]; then
+        install_cli "$BINARY"
+    fi
+    if [ "$DO_GNOME" -eq 1 ]; then
+        install_gnome
+    fi
 fi

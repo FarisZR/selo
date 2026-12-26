@@ -5,13 +5,13 @@ use std::{
     process::ExitCode,
 };
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use futures_util::StreamExt;
 use zbus::{DBusError, proxy};
 
 use crate::{
-    bus::{DeviceRow, Dict},
+    bus::{self, DeviceRow, Dict},
     daemon,
 };
 
@@ -34,6 +34,12 @@ trait Selo {
     fn stop_pairing(&self) -> zbus::Result<()>;
     fn pair(&self, link: &str) -> zbus::Result<String>;
     fn unpair(&self, device: &str) -> zbus::Result<()>;
+    #[zbus(property)]
+    fn device_name(&self) -> zbus::Result<String>;
+    #[zbus(property)]
+    fn set_device_name(&self, name: &str) -> zbus::Result<()>;
+    #[zbus(property)]
+    fn download_folder(&self) -> zbus::Result<String>;
     #[zbus(property)]
     fn clipboard_sync(&self) -> zbus::Result<bool>;
     #[zbus(property)]
@@ -88,8 +94,11 @@ enum Command {
         all: bool,
         text: Option<String>,
     },
-    /// Show or change what is shared between your devices
+    /// Show or change settings for this device
     Config {
+        /// Name shown to your other devices
+        #[arg(long)]
+        name: Option<String>,
         /// Sync copied text
         #[arg(long)]
         clipboard: Option<Switch>,
@@ -160,9 +169,7 @@ async fn run(command: Command) -> Result<()> {
     if let Command::Daemon = command {
         return daemon::run().await;
     }
-    let bus = zbus::Connection::session()
-        .await
-        .context("there is no desktop session")?;
+    let bus = bus::session_connection().await?;
     let selo = SeloProxy::new(&bus).await?;
     match command {
         Command::Daemon => unreachable!(),
@@ -230,10 +237,14 @@ async fn run(command: Command) -> Result<()> {
             Ok(())
         }
         Command::Config {
+            name,
             clipboard,
             notifications,
             calls,
         } => {
+            if let Some(name) = name {
+                selo.set_device_name(&name).await?;
+            }
             if let Some(s) = clipboard {
                 selo.set_clipboard_sync(s == Switch::On).await?;
             }
@@ -244,6 +255,8 @@ async fn run(command: Command) -> Result<()> {
                 selo.set_call_alerts(s == Switch::On).await?;
             }
             let state = |on| if on { "on" } else { "off" };
+            println!("Device: {}", selo.device_name().await?);
+            println!("Download folder: {}", selo.download_folder().await?);
             println!("Clipboard: {}", state(selo.clipboard_sync().await?));
             println!("Notifications: {}", state(selo.notification_sync().await?));
             println!("Calls: {}", state(selo.call_alerts().await?));
@@ -433,7 +446,11 @@ async fn follow(mut changes: TransferChangedStream, transfer: &str, device: &str
             "connecting" if !waiting => status(format!("Connecting to {device}…")),
             "waiting" if !waiting => {
                 waiting = true;
-                status(format!("Waiting for {device}. Ctrl+C leaves it queued"));
+                if live {
+                    status(format!("Waiting for {device}. Ctrl+C leaves it queued"));
+                } else {
+                    eprintln!("Waiting for {device} (queued)");
+                }
             }
             "active" => {
                 let (done, total) = (number("done"), number("total").max(1));

@@ -2,15 +2,71 @@
 //! command line, the app window, the GNOME Shell extension and the file
 //! manager menu.
 
-use std::{collections::HashMap, path::PathBuf};
+use std::{
+    collections::HashMap,
+    ffi::OsStr,
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+};
 
+use anyhow::{Context, Result};
 use selo_engine::{
     CallPhase, DeviceKind, Direction, EndpointId, Engine, Features, Phase, Transfer,
 };
-use zbus::{OwnedVariant, Variant, fdo, interface, object_server::SignalEmitter};
+use zbus::{
+    Connection, OwnedVariant, Variant, connection, fdo, interface, object_server::SignalEmitter,
+};
 
 pub const NAME: &str = "io.github.fariszr.Selo";
 pub const PATH: &str = "/io/github/fariszr/Selo";
+
+const BUS_ERROR: &str =
+    "Could not connect to the user D-Bus session (is dbus-user-session running?)";
+
+fn resolve_fallback_bus_address(
+    dbus_env: Option<&OsStr>,
+    xdg_env: Option<&OsStr>,
+    runtime_bus_path: &Path,
+) -> Option<String> {
+    let unset = |v: Option<&OsStr>| v.is_none_or(OsStr::is_empty);
+    if unset(dbus_env) && unset(xdg_env) && runtime_bus_path.exists() {
+        return Some(format!("unix:path={}", runtime_bus_path.display()));
+    }
+    None
+}
+
+fn fallback_bus_address() -> Option<String> {
+    let uid = std::fs::metadata("/proc/self").ok()?.uid();
+    let runtime_bus = PathBuf::from(format!("/run/user/{uid}/bus"));
+    resolve_fallback_bus_address(
+        std::env::var_os("DBUS_SESSION_BUS_ADDRESS").as_deref(),
+        std::env::var_os("XDG_RUNTIME_DIR").as_deref(),
+        &runtime_bus,
+    )
+}
+
+pub fn session_builder() -> connection::Builder<'static> {
+    match fallback_bus_address() {
+        Some(addr) => connection::Builder::address(addr.as_str()),
+        None => connection::Builder::session(),
+    }
+}
+
+pub async fn session_connection() -> Result<Connection> {
+    match Connection::session().await {
+        Ok(conn) => Ok(conn),
+        Err(err) => {
+            if let Some(addr) = fallback_bus_address() {
+                connection::Builder::address(addr.as_str())
+                    .build()
+                    .await
+                    .context(BUS_ERROR)
+            } else {
+                Err(err).context(BUS_ERROR)
+            }
+        }
+    }
+}
 
 pub type Dict = HashMap<String, OwnedVariant>;
 /// Id, name, kind, connected.
@@ -386,7 +442,10 @@ fn to_path(file: &str) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::to_path;
+    use std::ffi::OsStr;
+    use std::path::Path;
+
+    use super::{resolve_fallback_bus_address, to_path};
 
     #[test]
     fn understands_file_addresses() {
@@ -397,5 +456,27 @@ mod tests {
         assert!(path("smb://nas/a").is_none());
         assert!(path("a.txt").is_none());
         assert!(path("file:///bad%2").is_none());
+    }
+
+    #[test]
+    fn resolves_fallback_bus_only_when_env_is_unset_and_socket_exists() {
+        let existing = Path::new("/proc/self");
+        let missing = Path::new("/nonexistent/selo-test-bus");
+        let empty = OsStr::new("");
+        let set = OsStr::new("unix:path=/tmp/custom");
+
+        assert_eq!(
+            resolve_fallback_bus_address(None, None, existing).as_deref(),
+            Some("unix:path=/proc/self")
+        );
+        assert_eq!(
+            resolve_fallback_bus_address(Some(empty), Some(empty), existing).as_deref(),
+            Some("unix:path=/proc/self")
+        );
+        assert!(resolve_fallback_bus_address(Some(set), None, existing).is_none());
+        assert!(
+            resolve_fallback_bus_address(None, Some(OsStr::new("/run/user/1")), existing).is_none()
+        );
+        assert!(resolve_fallback_bus_address(None, None, missing).is_none());
     }
 }

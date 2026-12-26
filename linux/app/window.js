@@ -1135,7 +1135,7 @@ class SeloWindow extends Adw.ApplicationWindow {
         const about = new Adw.AboutDialog({
             application_name: 'Selo',
             application_icon: 'io.github.fariszr.Selo',
-            version: '0.1.0',
+            version: '0.2.0',
             developer_name: 'FarisZR',
             website: 'https://github.com/FarisZR/selo',
             issue_url: 'https://github.com/FarisZR/selo/issues',
