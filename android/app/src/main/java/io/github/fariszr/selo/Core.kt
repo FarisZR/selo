@@ -1183,7 +1183,7 @@ class Core(context: Context) {
             else -> "Could not start transfer"
         }
 
-        private fun queryDisplayName(context: Context, uri: Uri): String {
+        internal fun queryDisplayName(context: Context, uri: Uri): String {
             val resolver = context.contentResolver
             try {
                 resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
