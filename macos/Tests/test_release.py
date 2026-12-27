@@ -1,8 +1,10 @@
 import plistlib
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import call, patch
 
 MAC = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(MAC))
@@ -44,6 +46,44 @@ class ReleaseTests(unittest.TestCase):
                 feed.write_text(xml.replace(field, "invalid"))
                 with self.assertRaises(ValueError):
                     release.validate_feed(feed, url, "1.2.3", 100)
+
+    def test_resume_only_uploads_missing_assets_and_rejects_mismatches(self):
+        tag = "v1.0.0"
+        dmg, feed = Path(release.DMG), Path(release.FEED)
+        hashes = {dmg.name: "sha256:abc", feed.name: "sha256:def"}
+        for first, missing in [(dmg, feed), (feed, dmg)]:
+            current = {first.name: dict(name=first.name, state="uploaded", digest=hashes[first.name])}
+            items = [stable(tag, first.name), stable(release.CHANNEL, prerelease=True)]
+            with patch.object(release, "releases", return_value=items), patch.object(release, "assets", return_value=current), \
+                    patch.object(release, "upload") as upload, patch.object(release, "update_channel") as promote:
+                release.publish(tag, "head", dmg, feed, hashes, True)
+                upload.assert_called_once_with(tag, missing, hashes[missing.name])
+                promote.assert_called_once_with(feed, hashes[feed.name])
+                current[first.name]["digest"] = "sha256:different"
+                with self.assertRaises(ValueError):
+                    release.publish(tag, "head", dmg, feed, hashes, True)
+                self.assertEqual(upload.call_count, 1)
+                self.assertEqual(promote.call_count, 1)
+
+    def test_failed_staging_keeps_live_feed_and_failed_switch_restores_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            feed = Path(directory) / release.FEED
+            feed.write_bytes(b"signed feed")
+            expected = release.digest(feed)
+            live = dict(id=1, name=release.FEED, digest="sha256:old", state="uploaded")
+            staged = dict(id=2, name=f"appcast-{expected[7:]}.xml", digest="sha256:wrong", state="uploaded")
+            current = {a["name"]: a for a in [live, staged]}
+            with patch.object(release, "assets", return_value=current), patch.object(release, "rename") as rename:
+                with self.assertRaises(ValueError):
+                    release.update_channel(feed, expected)
+                rename.assert_not_called()
+                staged["digest"] = expected
+                rename.side_effect = [None, subprocess.CalledProcessError(1, "gh"), None]
+                with self.assertRaises(subprocess.CalledProcessError):
+                    release.update_channel(feed, expected)
+                self.assertEqual(rename.call_args_list, [
+                    call(live, "previous-1.xml"), call(staged, release.FEED), call(live, release.FEED)
+                ])
 
     def test_agent_label_and_path(self):
         info = plistlib.loads((MAC / "Info.plist").read_bytes())

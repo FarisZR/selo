@@ -2,10 +2,12 @@
 """Build the current stable release locally. Upload only with --publish."""
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import xml.etree.ElementTree as xml
@@ -29,7 +31,7 @@ def releases():
     return [release for page in json.loads(result) for release in page]
 
 
-def validate_release(tag, releases):
+def validate_release(tag, releases, resume=False):
     stable = [r for r in releases if not r["draft"] and not r["prerelease"]
               and re.fullmatch(r"v\d+\.\d+\.\d+", r["tag_name"])]
     if tag not in {r["tag_name"] for r in stable}:
@@ -40,8 +42,8 @@ def validate_release(tag, releases):
         assets = {a["name"] for a in release["assets"]}
         if DMG in assets and tuple(map(int, other[1:].split("."))) > version:
             raise ValueError(f"Would roll back the Mac feed from {other}")
-        if other == tag and assets.intersection({DMG, FEED}):
-            raise ValueError("Mac assets already exist. Never replace a versioned download.")
+        if not resume and other == tag and assets.intersection({DMG, FEED}):
+            raise ValueError("Mac assets already exist. Use --publish --resume with the original signed build.")
     for release in releases:
         if release["tag_name"] == CHANNEL:
             if release["draft"] or not release["prerelease"]:
@@ -87,11 +89,86 @@ def package(tag):
     return dmg, feed
 
 
+def digest(path):
+    sha = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            sha.update(chunk)
+    return "sha256:" + sha.hexdigest()
+
+
+def assets(tag):
+    return {a["name"]: a for a in api(f"releases/tags/{tag}")["assets"]}
+
+
+def verify(asset, expected):
+    if asset["state"] != "uploaded" or asset.get("digest") != expected:
+        raise ValueError(f"GitHub asset {asset['name']} does not match the signed build")
+
+
+def upload(tag, path, expected):
+    subprocess.check_call(["gh", "release", "upload", tag, path, "--repo", REPO])
+    asset = assets(tag)[path.name]
+    verify(asset, expected)
+    return asset
+
+
+def rename(asset, name):
+    read("gh", "api", "-X", "PATCH", f"repos/{REPO}/releases/assets/{asset['id']}", "-f", f"name={name}")
+
+
+def update_channel(feed, expected):
+    current = assets(CHANNEL)
+    live = current.get(FEED)
+    if live and live.get("digest") == expected and live["state"] == "uploaded":
+        return
+
+    # Upload and verify before touching the public URL. A retry can reuse the staged feed.
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / f"appcast-{expected[7:]}.xml"
+        staged = current.get(path.name)
+        if staged:
+            verify(staged, expected)
+        else:
+            shutil.copyfile(feed, path)
+            staged = upload(CHANNEL, path, expected)
+
+    if live:
+        rename(live, f"previous-{live['id']}.xml")
+    try:
+        rename(staged, FEED)
+    except (subprocess.CalledProcessError, KeyboardInterrupt):
+        if live:
+            rename(live, FEED)
+        raise
+    if live:
+        read("gh", "api", "-X", "DELETE", f"repos/{REPO}/releases/assets/{live['id']}")
+
+
+def publish(tag, head, dmg, feed, hashes, resume):
+    # Recheck after notarization. Never replace a versioned download.
+    exists = validate_release(tag, releases(), resume)
+    current = assets(tag)
+    for path in (dmg, feed):
+        if path.name in current:
+            verify(current[path.name], hashes[path.name])
+    for path in (dmg, feed):
+        if path.name not in current:
+            upload(tag, path, hashes[path.name])
+    if not exists:
+        subprocess.check_call(["gh", "release", "create", CHANNEL, "--repo", REPO, "--target", head,
+                               "--prerelease", "--title", "Mac update feed", "--notes", "Signed Sparkle feed for Selo."])
+    update_channel(feed, hashes[FEED])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("tag")
     parser.add_argument("--publish", action="store_true")
+    parser.add_argument("--resume", action="store_true", help="Publish the original signed files after an interrupted upload")
     args = parser.parse_args()
+    if args.resume and not args.publish:
+        parser.error("--resume requires --publish")
     os.chdir(Path(__file__).resolve().parent)
     tag = args.tag
     if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
@@ -101,21 +178,24 @@ def main():
     if (tag != "v" + version or read("git", "status", "--porcelain")
             or head != api(f"commits/{tag}")["sha"]):
         parser.error("Use a clean checkout of the GitHub tag with the same Cargo version")
-    validate_release(tag, releases())
-    dmg, feed = package(tag)
-    if not args.publish:
-        print(f"Built {dmg} and {feed}. No uploads requested.")
-        return
-
-    # Recheck after notarization. Only the channel alias is replaceable.
-    exists = validate_release(tag, releases())
-    gh = ["gh", "release", "--repo", REPO]
-    subprocess.check_call([*gh, "upload", tag, dmg, feed])
-    if exists:
-        subprocess.check_call([*gh, "upload", CHANNEL, feed, "--clobber"])
+    validate_release(tag, releases(), args.resume)
+    directory = Path("build") / tag
+    manifest = directory / "digests.json"
+    if args.resume:
+        dmg, feed = directory / DMG, directory / FEED
     else:
-        subprocess.check_call([*gh, "create", CHANNEL, "--target", head, "--prerelease",
-                               "--title", "Mac update feed", "--notes", "Signed Sparkle feed for Selo.", feed])
+        dmg, feed = package(tag)
+    hashes = {path.name: digest(path) for path in (dmg, feed)}
+    if args.resume:
+        if hashes != json.loads(manifest.read_text()):
+            parser.error("Restore the original signed disk image and feed before resuming")
+        validate_feed(feed, f"https://github.com/{REPO}/releases/download/{tag}/{DMG}", tag[1:], dmg.stat().st_size)
+    else:
+        manifest.write_text(json.dumps(hashes))
+    if args.publish:
+        publish(tag, head, dmg, feed, hashes, args.resume)
+    else:
+        print(f"Built {dmg} and {feed}. No uploads requested.")
 
 
 if __name__ == "__main__":

@@ -119,9 +119,12 @@ staples the disk image, and uses Sparkle to sign the final image and feed.
 It uploads `Selo-macOS.dmg` and `appcast.xml` to the versioned GitHub release.
 It also publishes a copy of the signed feed at the fixed `macos-updates`
 prerelease. This keeps the feed available when another platform ships alone.
-If only that last upload fails, restore the channel feed from the versioned
-release's exact signed `appcast.xml`. Never edit a signed feed or replace a
-versioned download.
+Keep the original signed files and `digests.json` in `macos/build/vX.Y.Z`.
+After an interrupted upload, rerun `macos/release.py vX.Y.Z --publish --resume`.
+This verifies the original pair and the GitHub checksums, uploads missing files
+and stages the new feed before switching the public URL. If the switch fails,
+the script attempts to restore the old feed. Never edit a signed feed or
+replace a versioned download.
 
 The [tap](https://github.com/FarisZR/homebrew-tap) reads GitHub Releases on
 its usual schedule and pins the newest complete Mac image by SHA-256. Before
