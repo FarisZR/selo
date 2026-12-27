@@ -621,7 +621,7 @@ internal fun QrScannerView(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = if (oneTime) "Scan a one-time transfer code" else "Point the camera at the pairing QR code",
+                text = if (oneTime) "Scan their one-time code to send" else "Point the camera at the pairing QR code",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
