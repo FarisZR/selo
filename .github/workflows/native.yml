@@ -83,12 +83,15 @@ jobs:
 
   macos:
     needs: changes
-    if: fromJSON(needs.changes.outputs.checks).engine || fromJSON(needs.changes.outputs.checks).mac
+    if: fromJSON(needs.changes.outputs.checks).mac
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - run: macos/check.sh --quick
-        if: fromJSON(needs.changes.outputs.checks).mac
+      - name: Check Swift, scripts and release tests
+        run: |
+          python3 -B -m unittest discover -s macos/Tests -p 'test_*.py'
+          for script in macos/*.sh; do bash -n "$script"; done
+          swiftc -frontend -parse -D SPARKLE macos/*.swift macos/App/*.swift
       - uses: dtolnay/rust-toolchain@stable
         if: fromJSON(needs.changes.outputs.checks).engine
       - uses: Swatinem/rust-cache@v2

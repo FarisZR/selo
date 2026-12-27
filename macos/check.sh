@@ -7,7 +7,6 @@ for script in macos/*.sh; do bash -n "$script"; done
 swiftc -frontend -parse -D SPARKLE macos/*.swift macos/App/*.swift
 
 case "$(uname -s):${1:-}" in
-    *:--quick) exit 0 ;;
     Linux:)
         cargo fmt --check
         cargo clippy --locked --workspace --all-targets -- -D warnings
@@ -18,7 +17,7 @@ case "$(uname -s):${1:-}" in
         echo "Engine and Swift checks passed. AppKit and screenshots require macOS."
         exit 0 ;;
     Darwin:|Darwin:--launch) ;;
-    *) echo 'Usage: macos/check.sh [--quick | --launch (macOS only)]' >&2; exit 2 ;;
+    *) echo 'Usage: macos/check.sh [--launch (macOS only)]' >&2; exit 2 ;;
 esac
 
 cargo test --locked -p selo-engine

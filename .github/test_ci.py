@@ -57,6 +57,11 @@ class Selection(unittest.TestCase):
         api.side_effect = subprocess.CalledProcessError(1, "gh")
         self.assertEqual(affected(event), original)
 
+    def test_windows_and_shared_engine_skip_macos(self):
+        result = checks(["Cargo.lock", "crates/engine/src/files.rs", "windows/native/src/lib.rs"])
+        self.assertTrue(result["win_engine"] and result["win_native"])
+        self.assertFalse(result["mac"])
+
     def test_mixed_paths_and_full_run(self):
         result = checks(["windows/app/Engine.cs", "android/app/Main.kt", "windows/updates/UpdateFeed.cs"])
         self.assertTrue(result["win_bridge"] and result["win_updates"] and result["android"])
