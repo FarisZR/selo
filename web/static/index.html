@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en" data-type="software">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#0c1424">
+    <meta name="page-type" content="software">
+    <meta name="site-kind" content="software">
+    <meta name="description" content="Scan a one-time QR code in Selo to send files to this browser without pairing.">
+    <meta name="referrer" content="no-referrer">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; base-uri 'none'; object-src 'none'; form-action 'none'">
+    <title>Receive files · Selo</title>
+    <link rel="icon" href="./selo.svg">
+    <link rel="stylesheet" href="./style.css">
+    <script type="module" src="./app.js"></script>
+</head>
+<body>
+    <header>
+        <div class="brand"><img src="./selo.svg" width="48" height="48" alt="">Selo</div>
+        <nav>
+            <button id="help"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M9.4 9a2.7 2.7 0 1 1 4.1 2.3C12.4 12 12 12.3 12 13.5m0 3h.01"/></svg>How it works</button>
+            <a href="https://github.com/FarisZR/selo" target="_blank" rel="noopener">GitHub <svg viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+        </nav>
+    </header>
+    <main>
+        <section id="invite">
+            <div class="intro">
+                <div id="status" role="status">Connecting…</div>
+                <h1>Receive files</h1>
+                <p>Open Selo on your phone and go to <strong>One-time transfer</strong>. Tap <strong>Scan code</strong>, then choose your files.</p>
+                <button id="copy" class="primary" disabled>
+                    <svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7L11.8 5M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.5"/></svg>
+                    <span aria-live="polite">Copy one-time link</span>
+                </button>
+                <label id="manual" hidden>Copy this link<input readonly></label>
+            </div>
+            <div class="code">
+                <div class="paper">
+                    <canvas aria-label="One-time Selo transfer code" role="img" hidden></canvas>
+                    <div id="loading"><span class="spinner"></span></div>
+                    <div class="expiry">
+                        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M12 6.5V12l3.5 2"/></svg>
+                        <span id="timer">Creating code…</span>
+                        <button id="refresh" disabled title="Get a new code" aria-label="Get a new code">
+                            <svg viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1 6M20 4v6h-6"/></svg>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </section>
+        <section id="transfer" hidden>
+            <svg class="symbol" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M3 15v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4"/></svg>
+            <h1 id="title" role="status"></h1>
+            <p id="detail"></p>
+            <progress aria-label="Transfer progress" max="1"></progress>
+            <div id="downloads"></div>
+            <div class="actions">
+                <button id="retry" class="primary">Try again</button>
+                <button id="clear">Cancel transfer</button>
+            </div>
+        </section>
+        <noscript>Turn on JavaScript to receive files in this browser.</noscript>
+    </main>
+    <footer>
+        <svg viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v1"/></svg>
+        End-to-end encrypted<span></span>No pairing required
+    </footer>
+    <dialog aria-labelledby="help-title">
+        <button id="close" aria-label="Close help"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+        <h2 id="help-title">How it works</h2>
+        <h3>Sending from a phone</h3>
+        <p>In Selo, open <strong>One-time transfer</strong> and tap <strong>Scan code</strong>. Scan the code on this screen and choose your files.</p>
+        <h3>Sending from a computer</h3>
+        <p>Copy the one-time link and send it to the other computer. Paste it into <strong>One-time transfer</strong> in Selo and choose files to send.</p>
+        <h3>Receiving here</h3>
+        <p>Keep this tab open, then download your files. Use <strong>Clear files</strong> to remove the browser copy, especially on a shared computer. Otherwise Selo clears it the next time you visit after 24 hours.</p>
+        <p>Anyone with the code can send one transfer. It expires after 10 minutes.</p>
+        <p>Files travel through a relay, even on the same Wi-Fi. Both devices need internet access.</p>
+    </dialog>
+</body>
+</html>
