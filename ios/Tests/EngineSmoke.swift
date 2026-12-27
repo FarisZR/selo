@@ -44,7 +44,10 @@ struct EngineSmoke {
         let state = try await app.snapshot()
         precondition(state.features == sharing && state.devices.first?.share == sharing)
 
-        let box = Outbox(root: home)
+        let box = try Outbox(root: home)
+        let abandoned = try Outbox(root: home).folder
+        Outbox.removeAbandoned(in: home)
+        precondition(!fm.fileExists(atPath: abandoned.path) && fm.fileExists(atPath: box.folder.path))
         let source = root.appendingPathComponent("example.txt")
         try "sample".write(to: source, atomically: true, encoding: .utf8)
         try box.copy(source)
@@ -58,7 +61,16 @@ struct EngineSmoke {
         precondition(ids.isEmpty && pending.count == 1)
         let handedOff = try await start(share)
         precondition(handedOff)
-        try await share.drain()
+        let stale = try Outbox(root: home)
+        try stale.publish(to: ["removed"], text: "Resend me")
+        do {
+            try await share.drain()
+            preconditionFailure("A removed device must need a new recipient")
+        } catch is SeloError {}
+        let remaining = try Outbox.pending(in: home)
+        precondition(remaining.count == 1 && remaining[0].1.devices.isEmpty)
+        precondition(received.wait(timeout: .now() + 20) == .success)
+        try await share.drain(to: [peer.id])
         let drained = try Outbox.pending(in: home)
         precondition(drained.isEmpty)
         precondition(received.wait(timeout: .now() + 20) == .success)
@@ -67,7 +79,7 @@ struct EngineSmoke {
         var history = History(root: root, documents: documents)
         try fm.moveItem(at: root.appendingPathComponent("b/downloads"), to: history.inbox)
         try "keep".write(to: documents.appendingPathComponent("example.txt"), atomically: true, encoding: .utf8)
-        _ = try history.update(b.transfers(), export: false)
+        _ = try history.update(b.transfers().filter { $0.text == nil }, export: false)
         history = History(root: root, documents: documents)
         try history.recover()
         let restored = try history.update([], export: true)

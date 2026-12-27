@@ -76,19 +76,23 @@ final class Client: ObservableObject {
                 }
                 let tablet = UIDevice.current.userInterfaceIdiom == .pad
                 for _ in 0..<60 {
+                    try Task.checkCancellation()
                     if try await session.start(tablet: tablet, events: listener) {
+                        try Task.checkCancellation()
                         do { try await session.drain() } catch { report(error) }
                         try await refresh()
+                        try Task.checkCancellation()
                         ready = true
                         return true
                     }
                     try await Task.sleep(for: .milliseconds(250))
                 }
                 throw Problem("Finish sharing and try again.")
-            } catch { report(error); return false }
+            } catch is CancellationError { return false }
+            catch { report(error); return false }
         }
         opening = task
-        defer { opening = nil }
+        defer { if !task.isCancelled { opening = nil } }
         return await task.value
     }
 
@@ -158,6 +162,8 @@ final class Client: ObservableObject {
             return
         }
         sendTime.finish(false)
+        opening?.cancel()
+        opening = nil
         ready = false
         calls.observe(false)
         if await session.stop() { Storage.scheduleRetry() }
@@ -182,6 +188,7 @@ final class Client: ObservableObject {
 
     func refresh() async throws {
         let snapshot = try await session.snapshot()
+        try Task.checkCancellation()
         state = snapshot
         UIApplication.shared.shortcutItems = snapshot.devices.prefix(4).map {
             UIApplicationShortcutItem(type: $0.id, localizedTitle: "Send to \($0.name)",
@@ -226,7 +233,10 @@ final class Client: ObservableObject {
             guard foreground, state.features.clipboard,
                   state.devices.first(where: { $0.id == item.deviceId })?.share.clipboard == true else { return }
             let defaults = UserDefaults.standard
-            guard item.timestampMs > UInt64(defaults.double(forKey: "clipTime")) else { return }
+            // The engine clamps live events from slow clocks to the same time.
+            guard item.timestampMs >= UInt64(defaults.double(forKey: "clipTime")),
+                  item.id != defaults.string(forKey: "clipID") else { return }
+            defaults.set(item.id, forKey: "clipID")
             defaults.set(Double(item.timestampMs), forKey: "clipTime")
             copy(item.text)
             message("Copied from \(item.deviceName)")
@@ -285,7 +295,11 @@ final class Client: ObservableObject {
 
     func setFeatures(_ features: Features, device: Device?) {
         if let device {
-            perform { try $0.setDeviceFeatures(device: device.id, features: features) }
+            let ending = features.calls ? [] : calls.alerts
+            perform { client in
+                for id in ending { try client.endCallOn(device: device.id, id: id) }
+                try client.setDeviceFeatures(device: device.id, features: features)
+            }
         } else {
             state.features = features
             calls.observe(features.calls && !state.devices.isEmpty)
@@ -338,7 +352,7 @@ final class Client: ObservableObject {
         Task {
             defer { importing = false }
             do {
-                let box = Outbox(root: try Storage.directory())
+                let box = try Outbox(root: Storage.directory())
                 let ids: [String]
                 do {
                     try await load(box)
@@ -353,16 +367,16 @@ final class Client: ObservableObject {
     }
 
     func readShares() async {
-        do {
-            try await session.drain()
-            try await refresh()
-        } catch { report(error) }
+        do { try await session.drain() } catch { report(error) }
+        do { try await refresh() } catch { report(error) }
     }
 
     func discardPending() {
         Task {
             do {
-                for (box, _) in try Outbox.pending(in: Storage.directory()) { box.discard() }
+                for (box, request) in try Outbox.pending(in: Storage.directory()) where request.devices.isEmpty {
+                    box.discard()
+                }
                 try await refresh()
             } catch { report(error) }
         }

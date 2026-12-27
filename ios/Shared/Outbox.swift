@@ -26,9 +26,38 @@ struct Destination: Codable, Identifiable {
 // Publish the request only after every file is safely inside the App Group.
 struct Outbox {
     let folder: URL
+    private let writer: FileHandle?
 
-    init(root: URL) {
+    init(root: URL) throws {
         folder = root.appendingPathComponent("Outbox").appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        guard let lock = Self.lock(folder, create: true) else { throw Problem("Couldn’t prepare this share.") }
+        writer = lock
+    }
+
+    private static func lock(_ folder: URL, create: Bool) -> FileHandle? {
+        let path = folder.appendingPathComponent(".importing").path
+        let fd = open(path, create ? O_CREAT | O_RDWR : O_RDWR, 0o600)
+        guard fd >= 0 else { return nil }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0, FileManager.default.fileExists(atPath: path) else {
+            close(fd)
+            return nil
+        }
+        return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    }
+
+    // A killed extension releases its lock even when it never gets to discard.
+    static func removeAbandoned(in root: URL) {
+        let fm = FileManager.default
+        let base = root.appendingPathComponent("Outbox")
+        guard let folders = try? fm.contentsOfDirectory(at: base, includingPropertiesForKeys: nil) else { return }
+        for dir in folders where UUID(uuidString: dir.lastPathComponent) != nil {
+            guard let lock = lock(dir, create: false) else { continue }
+            defer { try? lock.close() }
+            if !fm.fileExists(atPath: dir.appendingPathComponent("request.json").path) {
+                try? fm.removeItem(at: dir)
+            }
+        }
     }
 
     func copy(_ url: URL, name: String? = nil) throws {
@@ -69,7 +98,7 @@ struct Outbox {
         try data.write(to: folder.appendingPathComponent("request.json"), options: .atomic)
     }
 
-    private init(folder: URL) { self.folder = folder }
+    private init(folder: URL) { self.folder = folder; writer = nil }
 
     static func pending(in root: URL) throws -> [(Outbox, Request)] {
         let fm = FileManager.default

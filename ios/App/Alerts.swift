@@ -94,7 +94,8 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
 @MainActor
 final class PhoneCalls: NSObject, CXCallObserverDelegate {
     private var observer: CXCallObserver?
-    private var active = Set<String>()
+    private var active: [UUID: String] = [:]
+    var alerts: [String] { Array(active.values) }
 
     func observe(_ enabled: Bool) {
         if enabled && observer == nil {
@@ -105,7 +106,7 @@ final class PhoneCalls: NSObject, CXCallObserverDelegate {
         } else if !enabled {
             observer?.setDelegate(nil, queue: nil)
             observer = nil
-            for id in active { send(id, .ended) }
+            for id in alerts { send(id, .ended) }
             active.removeAll()
         }
     }
@@ -115,11 +116,13 @@ final class PhoneCalls: NSObject, CXCallObserverDelegate {
     }
 
     private func update(_ call: CXCall) {
-        let id = call.uuid.uuidString
         if call.hasEnded {
-            if active.remove(id) != nil { send(id, .ended) }
+            if let id = active.removeValue(forKey: call.uuid) { send(id, .ended) }
         } else {
-            active.insert(id)
+            // Peers ignore late ringing after an ended alert. Resuming
+            // observation of the same phone call needs a fresh alert ID.
+            let id = active[call.uuid] ?? UUID().uuidString
+            active[call.uuid] = id
             send(id, call.isOutgoing || call.hasConnected ? .talking : .ringing)
         }
     }

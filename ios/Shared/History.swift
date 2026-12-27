@@ -42,7 +42,7 @@ struct Receipt: Codable {
     let text: String?
     let bytes: UInt64
     var files: [String]
-    var inInbox: Bool
+    var sources: [String]?
 
     init(_ item: Transfer) {
         id = item.id
@@ -54,14 +54,15 @@ struct Receipt: Codable {
         text = item.text
         bytes = item.bytesTotal
         files = item.saved.map { URL(fileURLWithPath: $0).lastPathComponent }
-        inInbox = !files.isEmpty
+        sources = files.isEmpty ? nil : files
     }
 
     func transfer(in inbox: URL, documents: URL) -> Transfer {
-        let location = inInbox ? inbox : documents
+        let location = sources == nil ? documents : inbox
+        let paths = sources ?? files
         return Transfer(id: id, deviceId: peer, deviceName: name, incoming: incoming, phase: .done,
                         names: names, fileCount: count, text: text, bytesDone: bytes, bytesTotal: bytes,
-                        direct: false, saved: files.map { location.appendingPathComponent($0).path }, error: nil)
+                        direct: false, saved: paths.map { location.appendingPathComponent($0).path }, error: nil)
     }
 }
 
@@ -78,7 +79,7 @@ struct History {
         items = (try? JSONDecoder().decode([Receipt].self, from: Data(contentsOf: path))) ?? []
     }
 
-    private func exportFile(_ source: URL) throws -> String {
+    private func destination(for source: URL) -> URL {
         let fm = FileManager.default
         var target = documents.appendingPathComponent(source.lastPathComponent)
         var n = 2
@@ -89,8 +90,7 @@ struct History {
             target = documents.appendingPathComponent(name)
             n += 1
         }
-        try fm.moveItem(at: source, to: target)
-        return target.lastPathComponent
+        return target
     }
 
     // A process can be killed after the engine commits a file and before its
@@ -101,7 +101,7 @@ struct History {
         guard fm.fileExists(atPath: inbox.path) else { return }
         for url in try fm.contentsOfDirectory(at: inbox, includingPropertiesForKeys: nil)
             where url.lastPathComponent != ".selo-partial" {
-            _ = try exportFile(url)
+            try fm.moveItem(at: url, to: destination(for: url))
         }
     }
 
@@ -115,13 +115,19 @@ struct History {
         if export {
             // Only the containing app can put downloads in its Files folder.
             let fm = FileManager.default
-            for index in items.indices where items[index].inInbox {
-                for i in items[index].files.indices {
-                    let source = inbox.appendingPathComponent(items[index].files[i])
+            for index in items.indices {
+                guard let sources = items[index].sources else { continue }
+                for (i, name) in sources.enumerated() {
+                    let source = inbox.appendingPathComponent(name)
                     guard fm.fileExists(atPath: source.path) else { continue }
-                    items[index].files[i] = try exportFile(source)
+                    let target = destination(for: source)
+                    items[index].files[i] = target.lastPathComponent
+                    // Save the chosen name before the move. If iOS stops us
+                    // here, recovery can distinguish the two same-name files.
+                    try JSONEncoder().encode(items).write(to: path, options: .atomic)
+                    try fm.moveItem(at: source, to: target)
                 }
-                items[index].inInbox = false
+                items[index].sources = nil
                 changed = true
             }
         }

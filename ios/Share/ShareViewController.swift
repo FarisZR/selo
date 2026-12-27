@@ -70,7 +70,7 @@ private struct SendSheet: View {
             if let data = try? Data(contentsOf: root.appendingPathComponent("Devices.json")) {
                 devices = try JSONDecoder().decode([Destination].self, from: data)
             }
-            let staging = Outbox(root: root)
+            let staging = try Outbox(root: root)
             do {
                 let items = context.inputItems.compactMap { $0 as? NSExtensionItem }
                 var parts: [String] = []

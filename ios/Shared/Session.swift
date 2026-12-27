@@ -19,6 +19,7 @@ actor Session {
     init(exporting: Bool) { self.exporting = exporting }
 
     func start(root: URL, documents: URL, tablet: Bool, events: Events) throws -> Bool {
+        try Task.checkCancellation()
         if engine != nil { return true }
         let fd = open(root.appendingPathComponent("session.lock").path, O_CREAT | O_RDWR, 0o600)
         guard fd >= 0 else { throw Problem("Couldn’t open Selo’s storage.") }
@@ -27,6 +28,7 @@ actor Session {
             return false
         }
         do {
+            Outbox.removeAbandoned(in: root)
             var log = History(root: root, documents: documents)
             if exporting { try log.recover() }
             let client = try Selo.start(dataDir: root.path, downloadDir: log.inbox.path,
@@ -55,8 +57,9 @@ actor Session {
         let cache = root.appendingPathComponent("Devices.json")
         let data = try JSONEncoder().encode(devices.map(Destination.init))
         if (try? Data(contentsOf: cache)) != data { try data.write(to: cache, options: .atomic) }
+        let unaddressed = try Outbox.pending(in: root).contains { $0.1.devices.isEmpty }
         return Snapshot(name: engine.name(), devices: devices, transfers: try transfers(),
-                        features: engine.features(), pendingShare: try !Outbox.pending(in: root).isEmpty)
+                        features: engine.features(), pendingShare: unaddressed)
     }
 
     func transfers() throws -> [Transfer] {
@@ -96,11 +99,19 @@ actor Session {
 
     func drain(to chosen: [String]? = nil) throws {
         guard let root = history?.root else { return }
+        var firstError: Error?
         for (box, request) in try Outbox.pending(in: root) {
             let targets = request.devices.isEmpty ? (chosen ?? []) : request.devices
             guard !targets.isEmpty else { continue }
-            try submit(box, devices: targets, text: request.text)
+            do { try submit(box, devices: targets, text: request.text) }
+            catch {
+                // A recipient may have been removed since the extension ran.
+                // Keep this share for the picker and send the independent ones.
+                if !request.devices.isEmpty { try? box.publish(to: [], text: request.text) }
+                if firstError == nil { firstError = error }
+            }
         }
+        if let firstError { throw firstError }
     }
 
     func busy() -> Bool { engine?.isBusy() ?? false }
