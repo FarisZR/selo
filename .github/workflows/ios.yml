@@ -1,7 +1,8 @@
 name: iOS
 on:
   push:
-    branches: ["bb/build-a-native-ios-app-matching-android-features-thr_u7mp6g53g5"]
+    branches: [main]
+    paths: ["ios/**", "crates/engine/**", "crates/ffi/**", "Cargo.*", ".github/workflows/ios.yml"]
   pull_request:
     paths: ["ios/**", "crates/engine/**", "crates/ffi/**", "Cargo.*", ".github/workflows/ios.yml"]
   workflow_dispatch:
@@ -9,23 +10,35 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  swift:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: ios/test.sh
+
   simulator:
     runs-on: macos-26
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios-sim
       - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.event_name == 'push' }}
-          cache-on-failure: true
       - run: ios/native.sh simulator
       - run: brew install xcodegen
-      - name: Build app and share extension, launch and capture screens
-        run: ios/simulator.sh
+      - name: Build app and share extension
+        run: ios/simulator.sh build
+      - name: Capture screens and check engine startup
+        timeout-minutes: 12
+        run: ios/simulator.sh capture
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -2,12 +2,15 @@
 # Use a disposable simulator so a walkthrough never changes a personal device.
 set -euo pipefail
 cd "$(dirname "$0")"
-xcodegen generate
-xcodebuild -project Selo.xcodeproj -scheme Selo -configuration Debug \
-  -destination 'generic/platform=iOS Simulator' -derivedDataPath build/Derived \
-  ARCHS="$(uname -m)" CODE_SIGNING_ALLOWED=NO build
+if [[ ${1:-all} != capture ]]; then
+  xcodegen generate
+  xcodebuild -project Selo.xcodeproj -scheme Selo -configuration Debug \
+    -destination 'generic/platform=iOS Simulator' -derivedDataPath build/Derived \
+    ARCHS="$(uname -m)" CODE_SIGNING_ALLOWED=NO build
+fi
 app=build/Derived/Build/Products/Debug-iphonesimulator/Selo.app
 test -d "$app/PlugIns/SeloShare.appex"
+if [[ ${1:-all} == build ]]; then exit 0; fi
 runtime=$(xcrun simctl list runtimes -j | python3 -c '
 import json, sys
 print(next(r["identifier"] for r in reversed(json.load(sys.stdin)["runtimes"])
@@ -16,7 +19,7 @@ id=$(xcrun simctl create Selo com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pr
 trap 'xcrun simctl delete "$id"' EXIT
 xcrun simctl bootstatus "$id" -b
 xcrun simctl install "$id" "$app"
-bundle=io.github.fariszr.selo
+bundle=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$app/Info.plist")
 mkdir -p Screenshots
 xcrun simctl status_bar "$id" override --time 9:41 --batteryState charged --batteryLevel 100
 for screen in Welcome Devices Pair Settings Sharing Guide Dark; do
