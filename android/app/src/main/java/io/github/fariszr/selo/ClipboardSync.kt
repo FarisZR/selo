@@ -68,7 +68,7 @@ object ClipboardSync {
 
     /**
      * Shares the clipboard with every device. Only works while the app has window focus.
-     * Returns whether there was anything to send.
+     * Returns whether a send was started.
      */
     @Synchronized
     fun readAndPush(
@@ -76,7 +76,16 @@ object ClipboardSync {
         core: Core,
         explicit: Boolean,
         deviceIds: List<String>? = null,
-    ): Boolean = readAndPushStatus(context, core, explicit, deviceIds) == ReadStatus.Sent
+        keepAliveService: Boolean = false,
+        onDelivered: ((Boolean) -> Unit)? = null,
+    ): Boolean = readAndPushStatus(
+        context,
+        core,
+        explicit,
+        deviceIds,
+        keepAliveService,
+        onDelivered,
+    ) == ReadStatus.Sent
 
     /** Like [readAndPush], distinguishing sensitive and oversized clips for user feedback. */
     @Synchronized
@@ -85,6 +94,8 @@ object ClipboardSync {
         core: Core,
         explicit: Boolean,
         deviceIds: List<String>? = null,
+        keepAliveService: Boolean = false,
+        onDelivered: ((Boolean) -> Unit)? = null,
     ): ReadStatus {
         val text = when (val result = readShareable(context)) {
             is ReadResult.Text -> result.value
@@ -92,7 +103,7 @@ object ClipboardSync {
             ReadResult.Sensitive -> return ReadStatus.Sensitive
             ReadResult.TooLarge -> return ReadStatus.TooLarge
         }
-        return pushText(context, core, text, explicit, deviceIds)
+        return pushText(context, core, text, explicit, deviceIds, keepAliveService, onDelivered)
     }
 
     /** Shares explicitly provided text (for example from the text selection menu). */
@@ -103,13 +114,27 @@ object ClipboardSync {
         text: String,
         explicit: Boolean,
         deviceIds: List<String>? = null,
+        keepAliveService: Boolean = false,
+        onDelivered: ((Boolean) -> Unit)? = null,
     ): ReadStatus {
         if (text.isBlank()) return ReadStatus.Empty
         if (text.toByteArray().size > MAX_BYTES) return ReadStatus.TooLarge
         val hash = hash(text)
         if (!explicit && hash == last(context).hash) return ReadStatus.Empty
-        remember(context, hash, System.currentTimeMillis())
-        core.pushClipboard(text, explicit, deviceIds)
+        val appContext = context.applicationContext
+        core.pushClipboard(
+            text,
+            explicit,
+            deviceIds,
+            keepAliveService = keepAliveService,
+        ) { delivered ->
+            if (delivered) {
+                synchronized(this@ClipboardSync) {
+                    remember(appContext, hash, System.currentTimeMillis())
+                }
+            }
+            onDelivered?.invoke(delivered)
+        }
         return ReadStatus.Sent
     }
 
@@ -128,10 +153,14 @@ object ClipboardSync {
             ReadResult.Empty
         } else if (isSensitive(description)) {
             ReadResult.Sensitive
-        } else if (!description.hasMimeType("text/*")) {
+        } else if (isBinaryOnly(description)) {
             ReadResult.Empty
         } else {
-            val text = manager.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
+            val text = manager.primaryClip
+                ?.takeIf { it.itemCount > 0 }
+                ?.getItemAt(0)
+                ?.coerceToText(context)
+                ?.toString()
             when {
                 text.isNullOrBlank() -> ReadResult.Empty
                 text.toByteArray().size > MAX_BYTES -> ReadResult.TooLarge
@@ -141,6 +170,22 @@ object ClipboardSync {
     } catch (e: RuntimeException) {
         Log.w(TAG, "Could not read the clipboard", e)
         ReadResult.Empty
+    }
+
+    private fun isBinaryOnly(description: ClipDescription): Boolean {
+        val hasText = description.hasMimeType("text/*") ||
+            description.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) ||
+            description.hasMimeType(ClipDescription.MIMETYPE_TEXT_HTML) ||
+            description.hasMimeType(ClipDescription.MIMETYPE_TEXT_URILIST) ||
+            description.hasMimeType(ClipDescription.MIMETYPE_TEXT_INTENT)
+        if (hasText) return false
+        for (i in 0 until description.mimeTypeCount) {
+            val mime = description.getMimeType(i)
+            if (mime.startsWith("image/") || mime.startsWith("video/") || mime.startsWith("audio/")) {
+                return true
+            }
+        }
+        return false
     }
 
     private fun isSensitive(description: ClipDescription): Boolean =

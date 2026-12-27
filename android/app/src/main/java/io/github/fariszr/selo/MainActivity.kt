@@ -1,12 +1,8 @@
 package io.github.fariszr.selo
 
-import android.Manifest
 import android.content.ClipboardManager
-import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -26,14 +22,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.lifecycleScope
 import io.github.fariszr.selo.engine.Device
 import io.github.fariszr.selo.ui.MainScreen
 import io.github.fariszr.selo.ui.PairingScreen
 import io.github.fariszr.selo.ui.SettingsSheet
 import io.github.fariszr.selo.ui.SeloTheme
+import io.github.fariszr.selo.ui.SetupSheet
+import io.github.fariszr.selo.ui.inspectSetupState
+import io.github.fariszr.selo.ui.isSetupShown
+import io.github.fariszr.selo.ui.markSetupShown
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -53,6 +54,7 @@ class MainActivity : ComponentActivity() {
 
     private var showPairing by mutableStateOf(false)
     private var showSettings by mutableStateOf(false)
+    private var showSetup by mutableStateOf(false)
     private var pendingDeepLink by mutableStateOf<String?>(null)
     private var pendingShortcutDeviceId by mutableStateOf<String?>(null)
     private var pendingShare by mutableStateOf<PendingShare?>(null)
@@ -78,23 +80,18 @@ class MainActivity : ComponentActivity() {
                 var pickTargetDevice by remember { mutableStateOf<Device?>(null) }
                 var deepLinkPairing by remember { mutableStateOf(false) }
                 var deepLinkError by remember { mutableStateOf<String?>(null) }
+                var setupDismissed by remember { mutableStateOf(false) }
+                var setupState by remember { mutableStateOf(inspectSetupState(this@MainActivity)) }
 
-                val notificationPermissionLauncher = rememberLauncherForActivityResult(
-                    ActivityResultContracts.RequestPermission(),
-                ) { /* User choice respected */ }
+                LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+                    setupState = inspectSetupState(this@MainActivity)
+                }
 
-                fun maybeAskNotificationsAfterPairing() {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        val prefs = getSharedPreferences("selo_prompts", Context.MODE_PRIVATE)
-                        if (prefs.getBoolean("notifications_asked", false)) return
-                        val granted = ContextCompat.checkSelfPermission(
-                            this@MainActivity,
-                            Manifest.permission.POST_NOTIFICATIONS,
-                        ) == PackageManager.PERMISSION_GRANTED
-                        if (!granted) {
-                            prefs.edit().putBoolean("notifications_asked", true).apply()
-                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        }
+                fun maybeShowSetup() {
+                    val current = inspectSetupState(this@MainActivity)
+                    setupState = current
+                    if (current.needsAttention(features)) {
+                        showSetup = true
                     }
                 }
 
@@ -162,7 +159,9 @@ class MainActivity : ComponentActivity() {
                 // Register for push when the app is opened with at least one paired device.
                 LaunchedEffect(devices.isNotEmpty()) {
                     if (devices.isNotEmpty()) {
-                        maybeAskNotificationsAfterPairing()
+                        if (!isSetupShown(this@MainActivity)) {
+                            maybeShowSetup()
+                        }
                         Push.ensureRegistered(this@MainActivity, this@MainActivity, core)
                         core.probe()
                     }
@@ -187,7 +186,7 @@ class MainActivity : ComponentActivity() {
                             showPairing = false
                             sendPendingShareIfAny(device)
                             if (wasFirst) {
-                                maybeAskNotificationsAfterPairing()
+                                maybeShowSetup()
                             }
                         },
                         onClose = {
@@ -196,9 +195,20 @@ class MainActivity : ComponentActivity() {
                         },
                     )
                 } else {
+                    val missingItems = setupState.missingItems(features)
                     MainScreen(
                         devices = devices,
                         transfers = transfers,
+                        missingPermissionsSummary = if (!setupDismissed && missingItems.isNotEmpty()) {
+                            missingItems.joinToString(", ")
+                        } else {
+                            null
+                        },
+                        onOpenSetup = { showSetup = true },
+                        onDismissSetupBanner = {
+                            setupDismissed = true
+                            markSetupShown(this@MainActivity)
+                        },
                         onDeviceClick = { device ->
                             pickTargetDevice = device
                             pickingFilesForDevice = true
@@ -218,9 +228,19 @@ class MainActivity : ComponentActivity() {
                                 core,
                                 explicit = true,
                                 deviceIds = listOf(device.id),
+                                keepAliveService = true,
+                                onDelivered = { ok ->
+                                    runOnUiThread {
+                                        Toast.makeText(
+                                            this@MainActivity,
+                                            if (ok) "Clipboard sent to ${device.name}" else "Could not send clipboard",
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                },
                             )
                             val msg = when (status) {
-                                ClipboardSync.ReadStatus.Sent -> "Clipboard sent to ${device.name}"
+                                ClipboardSync.ReadStatus.Sent -> "Sending clipboard to ${device.name}..."
                                 ClipboardSync.ReadStatus.Empty -> "Clipboard is empty"
                                 ClipboardSync.ReadStatus.Sensitive -> "Private clipboard not sent"
                                 ClipboardSync.ReadStatus.TooLarge -> "Clipboard text is too long"
@@ -232,9 +252,19 @@ class MainActivity : ComponentActivity() {
                                 this@MainActivity,
                                 core,
                                 explicit = true,
+                                keepAliveService = true,
+                                onDelivered = { ok ->
+                                    runOnUiThread {
+                                        Toast.makeText(
+                                            this@MainActivity,
+                                            if (ok) "Clipboard sent" else "Could not send clipboard",
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                },
                             )
                             val msg = when (status) {
-                                ClipboardSync.ReadStatus.Sent -> "Clipboard sent"
+                                ClipboardSync.ReadStatus.Sent -> "Sending clipboard..."
                                 ClipboardSync.ReadStatus.Empty -> "Clipboard is empty"
                                 ClipboardSync.ReadStatus.Sensitive -> "Private clipboard not sent"
                                 ClipboardSync.ReadStatus.TooLarge -> "Clipboard text is too long"
@@ -293,7 +323,18 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         },
+                        onOpenSetup = { showSetup = true },
                         onDismiss = { showSettings = false },
+                    )
+                }
+
+                if (showSetup) {
+                    SetupSheet(
+                        features = features,
+                        onDismiss = {
+                            showSetup = false
+                            setupState = inspectSetupState(this@MainActivity)
+                        },
                     )
                 }
 
@@ -337,7 +378,7 @@ class MainActivity : ComponentActivity() {
                                                         Toast.LENGTH_SHORT,
                                                     ).show()
                                                     if (hadNone) {
-                                                        maybeAskNotificationsAfterPairing()
+                                                        maybeShowSetup()
                                                     }
                                                 }
                                                 .onFailure { err ->
@@ -373,9 +414,10 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         seloCore.setForeground(true)
         lease = seloCore.acquire("MainActivity")
-        runCatching {
+        try {
             getSystemService(ClipboardManager::class.java)
                 ?.addPrimaryClipChangedListener(clipChangedListener)
+        } catch (_: Throwable) {
         }
         if (!pickingFilesForDevice) {
             lifecycleScope.launch {
@@ -400,9 +442,10 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        runCatching {
+        try {
             getSystemService(ClipboardManager::class.java)
                 ?.removePrimaryClipChangedListener(clipChangedListener)
+        } catch (_: Throwable) {
         }
         seloCore.setForeground(false)
         lease?.close()

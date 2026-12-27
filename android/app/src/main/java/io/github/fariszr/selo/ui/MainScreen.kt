@@ -66,6 +66,9 @@ import io.github.fariszr.selo.isFinal
 fun MainScreen(
     devices: List<Device>,
     transfers: List<Transfer>,
+    missingPermissionsSummary: String? = null,
+    onOpenSetup: () -> Unit = {},
+    onDismissSetupBanner: () -> Unit = {},
     onDeviceClick: (Device) -> Unit,
     onSendText: (Device, String) -> Unit,
     onSendClipboard: (Device) -> Unit,
@@ -141,9 +144,23 @@ fun MainScreen(
                             contentPadding = PaddingValues(top = 12.dp, bottom = 96.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
+                            if (devices.isNotEmpty() && !missingPermissionsSummary.isNullOrBlank()) {
+                                item(key = "setup-banner") {
+                                    SetupBannerCard(
+                                        missingSummary = missingPermissionsSummary,
+                                        onOpenSetup = onOpenSetup,
+                                        onDismiss = onDismissSetupBanner,
+                                    )
+                                }
+                            }
                             item(key = "devices-header") {
                                 DevicesHeader(
-                                    onSendClipboard = onSendClipboardToAll.takeIf { devices.size > 1 },
+                                    clipboardLabel = if (devices.size > 1) {
+                                        "Send clipboard to all"
+                                    } else {
+                                        "Send clipboard"
+                                    },
+                                    onSendClipboard = onSendClipboardToAll.takeIf { devices.isNotEmpty() },
                                 )
                             }
                             items(devices, key = { it.id }) { device ->
@@ -207,9 +224,24 @@ fun MainScreen(
                         ),
                     ) {
                         if (devices.isNotEmpty()) {
+                            if (!missingPermissionsSummary.isNullOrBlank()) {
+                                item(key = "setup-banner") {
+                                    SetupBannerCard(
+                                        missingSummary = missingPermissionsSummary,
+                                        onOpenSetup = onOpenSetup,
+                                        onDismiss = onDismissSetupBanner,
+                                    )
+                                    Spacer(Modifier.height(12.dp))
+                                }
+                            }
                             item(key = "devices-header") {
                                 DevicesHeader(
-                                    onSendClipboard = onSendClipboardToAll.takeIf { devices.size > 1 },
+                                    clipboardLabel = if (devices.size > 1) {
+                                        "Send clipboard to all"
+                                    } else {
+                                        "Send clipboard"
+                                    },
+                                    onSendClipboard = onSendClipboardToAll,
                                 )
                                 Spacer(Modifier.height(8.dp))
                             }
@@ -392,7 +424,49 @@ private fun EmptyDevicesState(
 }
 
 @Composable
-private fun DevicesHeader(onSendClipboard: (() -> Unit)?) {
+private fun SetupBannerCard(
+    missingSummary: String,
+    onOpenSetup: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "Finish setup",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            Text(
+                text = "Missing: $missingSummary",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onOpenSetup) {
+                    Text("Set up")
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Later")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DevicesHeader(
+    clipboardLabel: String = "Send clipboard",
+    onSendClipboard: (() -> Unit)?,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -408,7 +482,7 @@ private fun DevicesHeader(onSendClipboard: (() -> Unit)?) {
         )
         if (onSendClipboard != null) {
             TextButton(onClick = onSendClipboard) {
-                Text("Send clipboard to all")
+                Text(clipboardLabel)
             }
         }
     }

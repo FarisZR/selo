@@ -137,7 +137,7 @@ object Notifications {
 
         val title = when {
             primary == null && transfers.any { it.phase == Phase.DONE } -> "Finishing transfer"
-            primary == null -> "Checking for transfers"
+            primary == null -> "Syncing with devices"
             primary.phase == Phase.CONNECTING && !primary.incoming ->
                 "Connecting to ${primary.deviceName}"
             primary.phase == Phase.WAITING && !primary.incoming ->

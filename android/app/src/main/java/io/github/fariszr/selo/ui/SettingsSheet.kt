@@ -2,20 +2,16 @@ package io.github.fariszr.selo.ui
 
 import android.Manifest
 import android.app.ActivityManager
-import android.app.StatusBarManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -58,9 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import io.github.fariszr.selo.BuildConfig
-import io.github.fariszr.selo.ClipboardTileService
 import io.github.fariszr.selo.Notifications
-import io.github.fariszr.selo.R
 import io.github.fariszr.selo.SeloNotificationListener
 import io.github.fariszr.selo.engine.Features
 
@@ -71,6 +65,7 @@ fun SettingsSheet(
     features: Features,
     onFeaturesChange: (Features) -> Unit,
     onRename: (String) -> Unit,
+    onOpenSetup: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -132,6 +127,15 @@ fun SettingsSheet(
                 title = "Device name",
                 subtitle = deviceName,
                 onClick = { showRenameDialog = true },
+            )
+
+            SettingsRow(
+                title = "Setup guide",
+                subtitle = "Review permissions and clipboard tile",
+                onClick = {
+                    onDismiss()
+                    onOpenSetup()
+                },
             )
 
             if (!canPostNotifications) {
@@ -206,7 +210,7 @@ fun SettingsSheet(
                 SettingsRow(
                     title = "Quick Settings clipboard tile",
                     subtitle = "Send the clipboard from any app",
-                    onClick = { requestClipboardTile(context) },
+                    onClick = { requestClipboardTileTracked(context) },
                 )
             }
 
@@ -402,14 +406,14 @@ private fun LicenceItem(name: String, licence: String) {
     }
 }
 
-private data class BatteryStatus(
+internal data class BatteryStatus(
     val backgroundRestricted: Boolean,
     val ignoringOptimizations: Boolean,
 ) {
     val needsAttention: Boolean get() = backgroundRestricted || !ignoringOptimizations
 }
 
-private fun inspectBatteryStatus(context: Context): BatteryStatus {
+internal fun inspectBatteryStatus(context: Context): BatteryStatus {
     val am = context.getSystemService(ActivityManager::class.java)
     val pm = context.getSystemService(PowerManager::class.java)
     val restricted = am?.isBackgroundRestricted == true
@@ -417,14 +421,14 @@ private fun inspectBatteryStatus(context: Context): BatteryStatus {
     return BatteryStatus(restricted, ignoring)
 }
 
-private fun openNotificationAccess(context: Context) {
+internal fun openNotificationAccess(context: Context) {
     try {
         context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
     } catch (_: Throwable) {
     }
 }
 
-private fun openAppNotificationSettings(context: Context) {
+internal fun openAppNotificationSettings(context: Context) {
     try {
         context.startActivity(
             Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
@@ -435,22 +439,7 @@ private fun openAppNotificationSettings(context: Context) {
     }
 }
 
-@RequiresApi(Build.VERSION_CODES.TIRAMISU)
-private fun requestClipboardTile(context: Context) {
-    val statusBar = context.getSystemService(StatusBarManager::class.java) ?: return
-    statusBar.requestAddTileService(
-        ComponentName(context, ClipboardTileService::class.java),
-        context.getString(R.string.tile_clipboard),
-        Icon.createWithResource(context, R.drawable.ic_paste),
-        context.mainExecutor,
-    ) { result ->
-        if (result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED) {
-            Toast.makeText(context, "The tile is already there", Toast.LENGTH_SHORT).show()
-        }
-    }
-}
-
-private fun openBatterySettings(context: Context, restricted: Boolean) {
+internal fun openBatterySettings(context: Context, restricted: Boolean) {
     val appDetails = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
         data = Uri.fromParts("package", context.packageName, null)
     }

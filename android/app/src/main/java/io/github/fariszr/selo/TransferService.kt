@@ -36,6 +36,8 @@ class TransferService : Service() {
     private var lastNotifyAt = 0L
     // Main-thread owned so onStartCommand and stopSelfResult never interleave.
     private var latestStartId = 0
+    @Volatile
+    private var burstOnly = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -53,6 +55,16 @@ class TransferService : Service() {
         acquireWakeLock()
         if (lease == null) {
             lease = core.acquire("TransferService")
+        }
+
+        if (intent?.action == ACTION_BURST) {
+            if (activeInstance === this && !core.hasPendingWork) {
+                burstOnly = true
+            } else if (core.transfers.value.none { !it.phase.isFinal() }) {
+                burstOnly = true
+            }
+        } else {
+            burstOnly = false
         }
 
         if (intent?.action == ACTION_WAKE) {
@@ -110,12 +122,20 @@ class TransferService : Service() {
                 delay(POLL_INTERVAL_MS)
                 while (isActive) {
                     refreshWakeLock()
-                    val busy = core.hasPendingWork || core.isBusyNow()
+                    val busy = if (burstOnly) {
+                        core.hasPendingWork || core.isPendingNow()
+                    } else {
+                        core.hasPendingWork || core.isBusyNow()
+                    }
                     if (!busy) {
                         val candidateStartId = withContext(Dispatchers.Main) { latestStartId }
                         handleUnfinishedBeforeStop(core)
                         // Re-check busy and call stopSelfResult on Main so onStartCommand cannot race.
-                        val stillBusy = core.hasPendingWork || core.isBusyNow()
+                        val stillBusy = if (burstOnly) {
+                            core.hasPendingWork || core.isPendingNow()
+                        } else {
+                            core.hasPendingWork || core.isBusyNow()
+                        }
                         val stopped = if (stillBusy) {
                             false
                         } else {
@@ -200,6 +220,7 @@ class TransferService : Service() {
     companion object {
         private const val ACTION_START = "io.github.fariszr.selo.action.START_TRANSFER"
         private const val ACTION_WAKE = "io.github.fariszr.selo.action.WAKE_TRANSFER"
+        private const val ACTION_BURST = "io.github.fariszr.selo.action.BURST"
         private const val EXTRA_WAKE_BODY = "wake_body"
 
         @Volatile
@@ -219,6 +240,13 @@ class TransferService : Service() {
             val intent = Intent(context.applicationContext, TransferService::class.java).apply {
                 action = ACTION_WAKE
                 putExtra(EXTRA_WAKE_BODY, body)
+            }
+            ContextCompat.startForegroundService(context.applicationContext, intent)
+        }
+
+        fun startForBurst(context: Context) {
+            val intent = Intent(context.applicationContext, TransferService::class.java).apply {
+                action = ACTION_BURST
             }
             ContextCompat.startForegroundService(context.applicationContext, intent)
         }

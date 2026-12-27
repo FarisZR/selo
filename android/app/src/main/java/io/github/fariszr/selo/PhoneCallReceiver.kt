@@ -36,7 +36,10 @@ class PhoneCallReceiver : BroadcastReceiver() {
                     .putString(KEY_CALL_ID, callId)
                     .apply()
                 if (!SeloNotificationListener.isConnected()) {
-                    core.pushCall(CallAlert(callId, "", "Phone", CallPhase.RINGING, now.toULong()))
+                    val pending = goAsync()
+                    core.pushCall(CallAlert(callId, "", "Phone", CallPhase.RINGING, now.toULong())) {
+                        pending.finish()
+                    }
                 }
             }
             TelephonyManager.EXTRA_STATE_OFFHOOK -> {
@@ -45,7 +48,10 @@ class PhoneCallReceiver : BroadcastReceiver() {
                     .putString(KEY_STATE, state)
                     .putString(KEY_CALL_ID, callId)
                     .apply()
-                core.pushCall(CallAlert(callId, "", "Phone", CallPhase.TALKING, now.toULong()))
+                val pending = goAsync()
+                core.pushCall(CallAlert(callId, "", "Phone", CallPhase.TALKING, now.toULong())) {
+                    pending.finish()
+                }
             }
             TelephonyManager.EXTRA_STATE_IDLE -> {
                 prefs.edit()
@@ -53,7 +59,10 @@ class PhoneCallReceiver : BroadcastReceiver() {
                     .remove(KEY_CALL_ID)
                     .apply()
                 if (activeCallId != null) {
-                    core.pushCall(CallAlert(activeCallId, "", "Phone", CallPhase.ENDED, now.toULong()))
+                    val pending = goAsync()
+                    core.pushCall(CallAlert(activeCallId, "", "Phone", CallPhase.ENDED, now.toULong())) {
+                        pending.finish()
+                    }
                 }
             }
         }

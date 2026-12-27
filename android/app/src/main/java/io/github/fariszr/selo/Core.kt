@@ -523,14 +523,40 @@ class Core(context: Context) {
         burstWakeLock.acquire(BURST_MAX_MS + STOP_GRACE_MS)
     }
 
-    /** Shares [text] with [deviceIds], or with every device. */
-    fun pushClipboard(text: String, explicit: Boolean, deviceIds: List<String>? = null) {
-        sendEventBurst(
-            "clipboard",
-            onFailure = {
-                if (explicit) Notifications.showSendFailed(appContext, null, readableError(it))
-            },
-        ) { it.setClipboard(text, deviceIds, explicit) }
+    /** Shares [text] with [deviceIds], or with every device, reporting whether at least one peer received it. */
+    fun pushClipboard(
+        text: String,
+        explicit: Boolean,
+        deviceIds: List<String>? = null,
+        keepAliveService: Boolean = false,
+        onResult: (Boolean) -> Unit = {},
+    ) {
+        pendingWork.incrementAndGet()
+        if (keepAliveService) {
+            runCatching { TransferService.startForBurst(appContext) }
+                .onFailure { Log.w(TAG, "Could not start TransferService for clipboard", it) }
+        }
+        markBurst()
+        val lease = acquire("clipboard")
+        scope.launch {
+            var delivered = false
+            try {
+                withEngine("clipboard") { selo ->
+                    markBurst()
+                    delivered = selo.pushClipboardNow(text, deviceIds, explicit) > 0u
+                }
+                if (explicit && !delivered) {
+                    Notifications.showSendFailed(appContext, null, "Could not reach your devices")
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "clipboard failed", t)
+                if (explicit) Notifications.showSendFailed(appContext, null, readableError(t))
+            } finally {
+                pendingWork.decrementAndGet()
+                lease.close()
+                onResult(delivered)
+            }
+        }
     }
 
     fun pushNotification(notification: RemoteNotification) {
@@ -549,8 +575,12 @@ class Core(context: Context) {
         sendEventBurst("dismiss-remote", onDone = onDone) { it.dismissNotification(deviceId, id) }
     }
 
-    fun pushCall(call: CallAlert) {
-        sendEventBurst("call") { it.pushCall(call) }
+    fun pushCall(call: CallAlert, onDone: () -> Unit = {}) {
+        if (!isForeground()) {
+            runCatching { TransferService.startForBurst(appContext) }
+                .onFailure { Log.w(TAG, "Could not start TransferService for call", it) }
+        }
+        sendEventBurst("call", onDone = onDone) { it.pushCall(call) }
     }
 
     fun setFeatures(newFeatures: Features) {
@@ -719,6 +749,10 @@ class Core(context: Context) {
 
     suspend fun isBusyNow(): Boolean {
         return pendingWork.get() > 0 || isEngineBusy()
+    }
+
+    suspend fun isPendingNow(): Boolean {
+        return pendingWork.get() > 0 || isEnginePending()
     }
 
     private suspend fun isEngineBusy(): Boolean {
