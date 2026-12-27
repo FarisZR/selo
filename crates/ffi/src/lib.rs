@@ -219,7 +219,7 @@ impl Selo {
                 DeviceKind::Desktop => engine::DeviceKind::Desktop,
             },
             network: Network::Internet { relays: Vec::new() },
-            resident: false,
+            resident: cfg!(target_os = "macos"),
         }))?;
         let mut events = engine.events();
         runtime.spawn(async move {
@@ -265,6 +265,7 @@ impl Selo {
     }
 
     pub fn set_features(&self, features: Features) {
+        let _guard = self.runtime.enter();
         self.engine.set_features(features.into());
     }
 
@@ -464,6 +465,59 @@ impl Selo {
 
     pub fn network_changed(&self) {
         self.runtime.block_on(self.engine.network_changed());
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct NotificationApp {
+    pub id: String,
+    pub name: String,
+    pub enabled: bool,
+}
+
+#[derive(uniffi::Record)]
+pub struct NotificationApps {
+    pub block_new: bool,
+    pub apps: Vec<NotificationApp>,
+}
+
+#[uniffi::export]
+impl Selo {
+    /// Desktop paths can be reopened after a restart, including folder contents.
+    pub fn send_paths_many(&self, devices: Vec<String>, paths: Vec<String>) -> Result<Vec<String>> {
+        let ids = parse_ids(&devices)?;
+        let paths = paths.into_iter().map(PathBuf::from).collect::<Vec<_>>();
+        let _guard = self.runtime.enter();
+        Ok(self.engine.send_paths_many(&ids, &paths)?)
+    }
+
+    pub fn send_paths_once(&self, code: String, paths: Vec<String>) -> Result<String> {
+        let paths = paths.into_iter().map(PathBuf::from).collect::<Vec<_>>();
+        let _guard = self.runtime.enter();
+        Ok(self.engine.send_paths_once(&code, &paths)?)
+    }
+
+    pub fn notification_apps(&self, device: String) -> Result<NotificationApps> {
+        let filter = self.engine.notification_apps(parse_id(&device)?)?;
+        Ok(NotificationApps {
+            block_new: filter.block_new,
+            apps: filter
+                .apps
+                .into_iter()
+                .map(|(id, (name, enabled))| NotificationApp { id, name, enabled })
+                .collect(),
+        })
+    }
+
+    pub fn set_notification_app(
+        &self,
+        device: String,
+        app: Option<String>,
+        enabled: bool,
+    ) -> Result<()> {
+        Ok(self
+            .engine
+            .set_notification_app(parse_id(&device)?, app.as_deref(), enabled)?)
     }
 }
 

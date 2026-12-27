@@ -1,0 +1,20 @@
+name: macOS
+
+on:
+  push:
+    branches: [main, "bb/build-a-native-macos-client-for-cello-thr_26x4wf2d4p"]
+  pull_request:
+    paths: ["macos/**", "crates/engine/**", "crates/ffi/**", "Cargo.*", ".github/workflows/macos.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: macos/native.sh
+      - run: swiftc -I macos/build -typecheck macos/build/SeloEngine.swift
