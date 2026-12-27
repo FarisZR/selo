@@ -1,6 +1,9 @@
 //! What this computer is called, what it is, and where things go.
 
-use std::{env, fs, path::PathBuf};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+};
 
 use selo_engine::DeviceKind;
 
@@ -25,8 +28,28 @@ pub fn config_dir() -> PathBuf {
     xdg_config_home().join("selo")
 }
 
+pub fn xdg_data_home() -> PathBuf {
+    xdg("XDG_DATA_HOME", ".local/share")
+}
+
+pub fn set_marker(path: &Path, present: bool) -> std::io::Result<()> {
+    if present {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(path, b"")?;
+    } else {
+        match fs::remove_file(path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
 pub fn data_dir() -> PathBuf {
-    xdg("XDG_DATA_HOME", ".local/share").join("selo")
+    xdg_data_home().join("selo")
 }
 
 pub fn download_dir() -> PathBuf {

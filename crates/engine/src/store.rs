@@ -1,7 +1,7 @@
 //! What a device remembers: its key, its peers, and transfers still to deliver.
 
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     io::Write,
     path::{Path, PathBuf},
 };
@@ -19,11 +19,58 @@ use crate::{
 
 const REMEMBER_COMPLETED: usize = 256;
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PeerVersion {
+    #[default]
+    Unknown,
+    Legacy,
+    Release(String),
+    Incompatible,
+}
+
+impl PeerVersion {
+    pub fn from_greeting(version: Option<&str>) -> Self {
+        match version {
+            None => Self::Legacy,
+            Some(v)
+                if !v.is_empty()
+                    && v.len() <= 48
+                    && v.bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b".+-".contains(&c)) =>
+            {
+                Self::Release(v.to_owned())
+            }
+            _ => Self::Unknown,
+        }
+    }
+
+    pub fn note(&self) -> String {
+        let local = env!("CARGO_PKG_VERSION");
+        match self {
+            Self::Release(v) if v != local => format!("Selo {v} · This device has {local}"),
+            Self::Legacy => "Older version of Selo".into(),
+            Self::Incompatible => "Update Selo on both devices to reconnect".into(),
+            _ => String::new(),
+        }
+    }
+}
+
+/// Only app identities are kept, never notification contents.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct NotificationApps {
+    pub block_new: bool,
+    pub apps: BTreeMap<String, (String, bool)>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PeerRecord {
     pub id: EndpointId,
     pub name: String,
     pub kind: DeviceKind,
+    #[serde(default)]
+    pub version: PeerVersion,
+    #[serde(default)]
+    pub private_clipboard: bool,
     pub addr: EndpointAddr,
     #[serde(default)]
     pub wake: Option<WakeTarget>,
@@ -42,6 +89,8 @@ pub struct PeerRecord {
     /// What this peer told us it wants to receive.
     #[serde(default)]
     pub accepts: Features,
+    #[serde(default)]
+    pub notification_apps: NotificationApps,
 }
 
 fn first_generation() -> u64 {
@@ -54,6 +103,9 @@ impl PeerRecord {
             id,
             name: clean_name(&device.name),
             kind: device.kind,
+            // An introduction from a third device is not a direct greeting.
+            version: PeerVersion::Unknown,
+            private_clipboard: false,
             addr: EndpointAddr {
                 id,
                 addrs: device.addr.addrs,
@@ -64,6 +116,7 @@ impl PeerRecord {
             mesh_synced: false,
             share: Features::default(),
             accepts: device.accepts.unwrap_or_default(),
+            notification_apps: NotificationApps::default(),
         }
     }
 
@@ -71,6 +124,8 @@ impl PeerRecord {
         DeviceInfo {
             name: self.name.clone(),
             kind: self.kind,
+            version: None,
+            private_clipboard: false,
             addr: self.addr.clone(),
             wake: self.wake.clone(),
             accepts: Some(self.accepts),
@@ -87,9 +142,22 @@ pub fn clean_name(name: &str) -> String {
         .to_owned()
 }
 
+/// Keep file failures visible without retaining content or retrying the send.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FailedSend {
+    pub id: String,
+    pub peer: EndpointId,
+    pub peer_name: String,
+    pub names: Vec<String>,
+    pub file_count: usize,
+    pub error: String,
+}
+
 /// An outgoing transfer that survives a restart.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Queued {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub once: Option<crate::once::Destination>,
     pub id: String,
     pub peer: EndpointId,
     #[serde(default)]
@@ -100,12 +168,16 @@ pub struct Queued {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QueuedFile {
+    #[serde(default)]
+    pub version: Option<crate::files::FileVersion>,
     pub path: PathBuf,
     pub name: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct State {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay: Option<iroh::RelayUrl>,
     /// Set when the user picks a name; otherwise the system name is used.
     #[serde(default)]
     pub name: Option<String>,
@@ -113,6 +185,10 @@ pub struct State {
     pub peers: Vec<PeerRecord>,
     #[serde(default)]
     pub queue: Vec<Queued>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failed_sends: Vec<FailedSend>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub claims: Vec<crate::once::Claim>,
     /// Ids of received transfers, so a sender that missed our confirmation
     /// does not deliver twice.
     #[serde(default)]
@@ -196,16 +272,21 @@ impl Store {
 
     /// Adds a peer, or replaces what we knew about it.
     pub fn put_peer(&mut self, id: EndpointId, device: DeviceInfo) -> Peer {
-        let existing_share = self.peer(&id).map(|p| p.share);
+        let version = PeerVersion::from_greeting(device.version.as_deref());
+        let private_clipboard = device.private_clipboard;
         let mut record = self.state.record(id, device);
-        if let Some(share) = existing_share {
-            record.share = share;
+        record.private_clipboard = private_clipboard;
+        record.version = version;
+        if let Some(old) = self.peer(&id) {
+            record.share = old.share;
+            record.notification_apps = old.notification_apps.clone();
         }
         let peer = Peer {
             id,
             name: record.name.clone(),
             kind: record.kind,
             connected: false,
+            version_note: record.version.note(),
             share: record.share,
         };
         self.state.peers.retain(|p| p.id != id);

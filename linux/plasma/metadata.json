@@ -1,0 +1,16 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Id": "io.github.fariszr.Selo",
+        "Name": "Selo",
+        "Description": "Send files and clipboard text to paired devices",
+        "Icon": "io.github.fariszr.Selo",
+        "Category": "File Transfers",
+        "License": "MIT",
+        "EnabledByDefault": true
+    },
+    "X-Plasma-API-Minimum-Version": "6.4",
+    "X-Plasma-NotificationArea": true,
+    "X-Plasma-NotificationAreaCategory": "ApplicationStatus",
+    "X-Plasma-DBusActivationService": "io.github.fariszr.Selo"
+}

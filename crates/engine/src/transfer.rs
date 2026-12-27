@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -22,10 +22,10 @@ use tracing::{debug, info};
 
 use crate::{
     Direction, Event, Phase, Source, Transfer,
-    engine::{Inner, NotPaired, is_not_paired, queued_file, spool_dir},
+    engine::{Inner, NotPaired, is_not_paired, spool_dir},
     files,
     proto::{self, Msg, Offer, OfferFile, RESET_CANCELLED},
-    store::Queued,
+    store::{FailedSend, Queued, QueuedFile},
 };
 
 const CHUNK: usize = 256 * 1024;
@@ -51,8 +51,8 @@ pub(crate) struct Job {
     last_emit: Mutex<Instant>,
     last_progress: Mutex<Instant>,
     outgoing: bool,
+    once: Option<crate::once::Destination>,
     sources: Mutex<Arc<Vec<Source>>>,
-    spooled: AtomicBool,
 }
 
 /// Why an attempt ended.
@@ -71,20 +71,26 @@ impl From<anyhow::Error> for Stop {
 }
 
 impl Job {
-    fn new(id: String, peer: EndpointId, info: Transfer, sources: Vec<Source>) -> Arc<Self> {
+    fn new(
+        id: String,
+        peer: EndpointId,
+        info: Transfer,
+        sources: Vec<Source>,
+        once: Option<crate::once::Destination>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             id,
             peer,
             cancel: CancellationToken::new(),
             attempt: Default::default(),
             running: Default::default(),
+            once,
             outgoing: info.direction == Direction::Send,
             info: Mutex::new(info),
             moved: AtomicU64::new(0),
             last_emit: Mutex::new(Instant::now()),
             last_progress: Mutex::new(Instant::now()),
             sources: Mutex::new(Arc::new(sources)),
-            spooled: AtomicBool::new(false),
         })
     }
 
@@ -94,6 +100,7 @@ impl Job {
         peer_name: String,
         sources: Vec<Source>,
         text: Option<String>,
+        once: Option<crate::once::Destination>,
     ) -> Arc<Self> {
         let info = Transfer {
             id: id.clone(),
@@ -110,7 +117,7 @@ impl Job {
             saved: Vec::new(),
             error: None,
         };
-        Self::new(id, peer, info, sources)
+        Self::new(id, peer, info, sources, once)
     }
 
     fn incoming(peer: EndpointId, peer_name: String, offer: &Offer) -> Arc<Self> {
@@ -133,7 +140,7 @@ impl Job {
             saved: Vec::new(),
             error: None,
         };
-        Self::new(offer.id.clone(), peer, info, Vec::new())
+        Self::new(offer.id.clone(), peer, info, Vec::new(), None)
     }
 
     pub fn snapshot(&self) -> Arc<Transfer> {
@@ -153,7 +160,14 @@ impl Job {
     }
 
     fn update(&self, inner: &Inner, change: impl FnOnce(&mut Transfer)) {
-        change(&mut self.info.lock().unwrap());
+        {
+            let mut info = self.info.lock().unwrap();
+            // A failed parking attempt cancels the sender. Keep the original error.
+            if self.outgoing && info.phase.is_final() {
+                return;
+            }
+            change(&mut info);
+        }
         inner.touch();
         inner.emit(Event::Transfer(self.snapshot()));
     }
@@ -210,22 +224,58 @@ impl Job {
     }
 
     /// The part that must survive a restart, if this job still has work.
-    pub fn queued(&self) -> Option<Queued> {
+    pub fn queued(&self, failures: &mut Vec<FailedSend>) -> Option<Queued> {
         let info = self.info.lock().unwrap();
+        if self.outgoing && info.phase == Phase::Failed && info.file_count > 0 {
+            failures.push(FailedSend {
+                id: self.id.clone(),
+                peer: self.peer,
+                peer_name: info.peer_name.clone(),
+                names: info.names.clone(),
+                file_count: info.file_count,
+                error: info.error.clone()?,
+            });
+        }
         if !self.outgoing || info.phase.is_final() {
             return None;
         }
         let sources = self.sources.lock().unwrap().clone();
         let files = sources
             .iter()
-            .map(|s| s.path.as_deref().map(|p| queued_file(p, &s.name)))
+            .map(|s| {
+                Some(QueuedFile {
+                    version: Some(s.version.clone()),
+                    path: s.path.clone()?,
+                    name: s.name.clone(),
+                })
+            })
             .collect::<Option<Vec<_>>>()?;
         Some(Queued {
+            once: self.once.clone(),
             id: self.id.clone(),
             peer: self.peer,
             files,
             text: info.text.clone(),
         })
+    }
+
+    pub fn from_failure(failure: FailedSend) -> Arc<Self> {
+        let job = Self::outgoing(
+            failure.id,
+            failure.peer,
+            failure.peer_name,
+            vec![],
+            None,
+            None,
+        );
+        {
+            let mut info = job.info.lock().unwrap();
+            info.phase = Phase::Failed;
+            info.error = Some(failure.error);
+            info.names = failure.names;
+            info.file_count = failure.file_count;
+        }
+        job
     }
 
     pub fn park(&self, spool: &Path) -> Result<()> {
@@ -237,12 +287,12 @@ impl Job {
             return Ok(());
         }
         let dir = spool.join(&self.id);
-        self.spooled.store(true, Ordering::Relaxed);
         let parked = sources
             .iter()
             .map(|s| match &s.path {
-                Some(path) => Source::open(path, s.name.clone()),
+                Some(_) => s.try_clone(),
                 None => {
+                    s.check_version()?;
                     let path = files::spool(
                         &mut Positioned {
                             file: &s.file,
@@ -251,6 +301,7 @@ impl Job {
                         &dir,
                         &s.name,
                     )?;
+                    s.check_version()?;
                     if let Some(mtime) = s.mtime {
                         let time = std::time::UNIX_EPOCH + Duration::from_secs(mtime);
                         File::options()
@@ -288,7 +339,7 @@ impl std::io::Read for Positioned<'_> {
     }
 }
 
-fn top_level<'a>(names: impl Iterator<Item = &'a str>) -> Vec<String> {
+pub(crate) fn top_level<'a>(names: impl Iterator<Item = &'a str>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for name in names {
         let top = name.split('/').next().unwrap_or(name);
@@ -373,6 +424,27 @@ impl Inner {
     }
 
     async fn attempt(self: &Arc<Self>, job: &Arc<Job>) -> Result<(), Stop> {
+        if let Some(dest) = &job.once {
+            if dest.expired() {
+                return Err(Stop::Fatal(
+                    "Transfer code expired. Ask for a new code.".into(),
+                ));
+            }
+            let conn = tokio::time::timeout(
+                crate::engine::DIAL_TIMEOUT,
+                self.endpoint.connect(dest.addr.clone(), proto::ALPN_ONCE),
+            )
+            .await
+            .map_err(anyhow::Error::from)?
+            .map_err(|e| {
+                if proto::incompatible(&e) {
+                    Stop::Fatal(proto::UPDATE_BOTH.into())
+                } else {
+                    Stop::Link(e.into())
+                }
+            })?;
+            return self.send_over(&conn, job, ACCEPT_TIMEOUT).await;
+        }
         // A phone that was killed or left the network never says goodbye, so
         // a link from earlier may be dead. Find out quickly and start over.
         if let Some(conn) = self.live(&job.peer) {
@@ -420,20 +492,10 @@ impl Inner {
         let sources = job.sources.lock().unwrap().clone();
         let mut offered = Vec::with_capacity(sources.len());
         for source in sources.iter() {
-            let meta = source
-                .file
-                .metadata()
-                .map_err(|e| Stop::Fatal(format!("Could not read {}: {e}", source.name)))?;
-            let mtime = meta
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| d.as_secs());
-            offered.push(OfferFile {
-                path: source.name.clone(),
-                size: meta.len(),
-                mtime,
-            });
+            source
+                .check_version()
+                .map_err(|e| Stop::Fatal(format!("{e:#}")))?;
+            offered.push(source.offer());
         }
         let total: u64 = offered.iter().map(|f| f.size).sum();
         let text = job.info.lock().unwrap().text.clone();
@@ -445,6 +507,17 @@ impl Inner {
 
         let (send, mut recv) = conn.open_bi().await.map_err(anyhow::Error::from)?;
         let mut send = ResetOnDrop(send, job.clone());
+        if let Some(dest) = &job.once {
+            send.0
+                .write_all(&dest.secret)
+                .await
+                .map_err(anyhow::Error::from)?;
+            match read_reply(&mut recv).await? {
+                Msg::Ack => {}
+                Msg::Reject { reason } => return Err(Stop::Fatal(reason)),
+                _ => return Err(Stop::Fatal("Invalid transfer code".into())),
+            }
+        }
         proto::write_msg(&mut send.0, &Msg::Offer(offer)).await?;
         let reply = tokio::time::timeout(patience, proto::read_msg(&mut recv))
             .await
@@ -628,6 +701,11 @@ impl Inner {
                 .peer(&peer)
                 .map(|p| p.name.clone())
                 .unwrap_or_default();
+            let name = if conn.alpn() == proto::ALPN_ONCE {
+                "Guest".into()
+            } else {
+                name
+            };
             (store.state.completed.contains(&key), name)
         };
         if known {
@@ -833,7 +911,7 @@ impl Inner {
     }
 }
 
-async fn reply(send: &mut SendStream, msg: &Msg) -> Result<()> {
+pub(crate) async fn reply(send: &mut SendStream, msg: &Msg) -> Result<()> {
     proto::write_msg(send, msg).await?;
     send.finish()?;
     // Dropping the stream is fine, but the engine may shut down right after.

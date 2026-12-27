@@ -38,6 +38,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,9 +49,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import io.github.fariszr.selo.ClipboardTileService
+import io.github.fariszr.selo.ClipboardAccess
 import io.github.fariszr.selo.Notifications
 import io.github.fariszr.selo.R
 import io.github.fariszr.selo.SeloNotificationListener
@@ -68,14 +71,17 @@ internal data class SetupState(
     val notificationAccessGranted: Boolean,
     val batteryAllowed: Boolean,
     val clipboardTileAdded: Boolean,
+    val automaticClipboard: Boolean,
+    val localNetwork: Boolean,
 ) {
     fun missingItems(features: Features): List<String> = buildList {
+        if (!localNetwork) add("local network")
         if (!notificationsGranted) add("notifications")
         if (features.calls && !phoneStateGranted) add("phone calls")
         if (features.notifications && !notificationAccessGranted) add("notification access")
         if (!batteryAllowed) add("background activity")
-        if (features.clipboard && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !clipboardTileAdded) {
-            add("clipboard tile")
+        if (features.clipboard && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !automaticClipboard) {
+            add("automatic clipboard")
         }
     }
 
@@ -95,6 +101,10 @@ internal fun inspectSetupState(context: Context): SetupState {
         notificationAccessGranted = SeloNotificationListener.isAccessGranted(context),
         batteryAllowed = !inspectBatteryStatus(context).needsAttention,
         clipboardTileAdded = tileAdded,
+        automaticClipboard = ClipboardAccess.enabled(context),
+        localNetwork = Build.VERSION.SDK_INT < 37 || ContextCompat.checkSelfPermission(
+            context, Manifest.permission.ACCESS_LOCAL_NETWORK,
+        ) == PackageManager.PERMISSION_GRANTED,
     )
 }
 
@@ -136,6 +146,9 @@ fun SetupSheet(
     val notificationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { refresh() }
+    val networkLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { refresh() }
     val phoneLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { refresh() }
@@ -168,6 +181,27 @@ fun SetupSheet(
                     text = "Allow these permissions so files, clipboard, notifications, and call muting work smoothly.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            if (Build.VERSION.SDK_INT >= 37) {
+                SetupPermissionCard(
+                    title = "Local network",
+                    subtitle = "Find nearby devices and connect directly over Wi-Fi",
+                    done = state.localNetwork,
+                    doneLabel = "Allowed",
+                    actionLabel = "Allow",
+                    onAction = {
+                        val permission = Manifest.permission.ACCESS_LOCAL_NETWORK
+                        if (prefs.getBoolean(KEY_LOCAL_NETWORK, false) &&
+                            activity != null && !ActivityCompat.shouldShowRequestPermissionRationale(activity, permission)
+                        ) {
+                            openAppDetailsSettings(context)
+                        } else {
+                            prefs.edit { putBoolean(KEY_LOCAL_NETWORK, true) }
+                            networkLauncher.launch(permission)
+                        }
+                    },
                 )
             }
 
@@ -232,7 +266,7 @@ fun SetupSheet(
 
             SetupPermissionCard(
                 title = "Background activity",
-                subtitle = "Let paired devices wake this phone reliably without battery restrictions",
+                subtitle = "Help Selo stay reachable when the screen is off",
                 done = state.batteryAllowed,
                 doneLabel = "Allowed",
                 actionLabel = "Allow",
@@ -241,8 +275,16 @@ fun SetupSheet(
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 SetupPermissionCard(
-                    title = "Send clipboard tile",
-                    subtitle = "Android blocks background clipboard reads. Tap this tile from any app to send your clipboard.",
+                    title = "Automatic clipboard",
+                    subtitle = "Enable Selo automatic clipboard in Accessibility to send copied text from other apps. Text marked sensitive stays here.",
+                    done = state.automaticClipboard,
+                    doneLabel = "On",
+                    actionLabel = "Set up",
+                    onAction = { openClipboardAccess(context) },
+                )
+                SetupPermissionCard(
+                    title = "Clipboard tile (optional)",
+                    subtitle = "Use Quick Settings if a copy doesn’t sync.",
                     done = state.clipboardTileAdded,
                     doneLabel = "Added",
                     actionLabel = "Add tile",
@@ -369,4 +411,30 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
+}
+
+internal fun openClipboardAccess(context: Context) {
+    val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+    context.startActivity(intent)
+}
+
+private const val KEY_LOCAL_NETWORK = "local_network_requested"
+
+// Android 17 revokes the legacy implicit grant on the first update that
+// declares this permission. Ask once, when there is a device to connect to.
+@Composable
+internal fun RequestLocalNetwork(needed: Boolean) {
+    if (Build.VERSION.SDK_INT < 37 || !needed) return
+    val context = LocalContext.current
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(Unit) {
+        val prefs = setupPrefs(context)
+        val permission = Manifest.permission.ACCESS_LOCAL_NETWORK
+        if (!prefs.getBoolean(KEY_LOCAL_NETWORK, false) &&
+            ContextCompat.checkSelfPermission(context, permission) != PackageManager.PERMISSION_GRANTED
+        ) {
+            prefs.edit { putBoolean(KEY_LOCAL_NETWORK, true) }
+            launcher.launch(permission)
+        }
+    }
 }

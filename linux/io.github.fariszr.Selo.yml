@@ -1,0 +1,50 @@
+app-id: io.github.fariszr.Selo
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: selo-app
+default-branch: stable
+
+# Flatpak already allows the app's own D-Bus name and its subnames.
+# The host service handles the network and owns the transfer queue.
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+  - --filesystem=xdg-download:ro
+
+modules:
+  - name: selo
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 app/selo-app /app/bin/selo-app
+      - install -Dm644 -t /app/share/selo-app app/*.js
+      - install -Dm644 -t /app/share/applications data/*.desktop
+      - install -Dm644 -t /app/share/metainfo data/*.metainfo.xml
+      - cp -r data/icons /app/share/
+      - mkdir -p /app/share/gnome-shell/extensions
+      - cp -r gnome-extension /app/share/gnome-shell/extensions/selo@fariszr.github.io
+      - install -Dm644 -t /app/share/nautilus-python/extensions nautilus/selo-nautilus.py
+      - mkdir -p /app/share/plasma/plasmoids
+      - cp -r plasma /app/share/plasma/plasmoids/io.github.fariszr.Selo
+      - install -Dm755 -t /app/share/kio/servicemenus dolphin/io.github.fariszr.Selo.desktop
+    sources:
+      - type: dir
+        path: app
+        dest: app
+      - type: dir
+        path: data
+        dest: data
+      - type: dir
+        path: gnome-extension
+        dest: gnome-extension
+      - type: dir
+        path: nautilus
+        dest: nautilus
+      - type: dir
+        path: plasma
+        dest: plasma
+      - type: dir
+        path: dolphin
+        dest: dolphin

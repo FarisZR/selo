@@ -212,6 +212,7 @@ final class Client: ObservableObject {
 
     private func receive(_ event: Update) {
         switch event {
+        case .warning(let warning): message(warning)
         case .devices:
             Task { if ready { do { try await refresh() } catch { report(error) } } }
         case .paired(let device):

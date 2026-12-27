@@ -12,8 +12,8 @@ use iroh::{
 };
 use selo_engine::{
     CallAlert, CallPhase, Clipboard, Config, DeviceKind, EndpointId, Engine, Event, Features,
-    Network, Phase, RemoteNotification, Transfer, WakePayload, decode_wake_payload, needs_sync,
-    wake_is_ready_notice, wake_sender,
+    Network, Phase, RemoteNotification, Transfer, WakePayload, decode_wake_payload,
+    dispatch_inline, needs_sync, wake_is_ready_notice, wake_sender,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -519,6 +519,8 @@ async fn a_returning_device_catches_up_on_the_clipboard() {
 fn message(id: &str, text: &str) -> RemoteNotification {
     RemoteNotification {
         id: id.into(),
+        dismiss_id: None,
+        app_id: "org.example.chat".into(),
         app: "Chat".into(),
         title: "Dana".into(),
         text: text.into(),
@@ -652,19 +654,44 @@ async fn inline_wake_payload_round_trip_and_topic_isolation() {
         assert_eq!(wake_sender(&bytes), Some(a.id()));
         assert!(!wake_is_ready_notice(&bytes));
         assert!(b.engine.handle_wake(&body(&stranger, payload)).is_err());
+        let paired = |peer| peer == a.id();
+        let disabled = Features {
+            clipboard: false,
+            notifications: false,
+            calls: false,
+        };
+        assert!(dispatch_inline(
+            &body(&stranger, payload),
+            Features::default(),
+            paired,
+            |_| panic!("unpaired sender")
+        ));
+        let mut delivered = false;
+        assert!(dispatch_inline(&bytes, disabled, paired, |_| delivered = true));
+        // Dismissals still clear old alerts after sync is disabled.
+        assert_eq!(
+            delivered,
+            matches!(payload, WakePayload::NotificationDismiss { .. })
+        );
+
+        let mut inline = None;
+        assert!(dispatch_inline(
+            &bytes,
+            Features::default(),
+            paired,
+            |event| inline = Some(event)
+        ));
+        let inline = inline.expect("missing inline event");
         b.engine.handle_wake(&bytes).unwrap();
-        let expected = payload.clone();
-        until(&mut events, move |e| {
-            let same = match (e, &expected) {
-                (Event::Clipboard(e), WakePayload::Clipboard { item, .. }) => e.item == *item,
-                (Event::Notification(e), WakePayload::Notification { notification, .. }) => {
-                    e.notification == *notification
-                }
+        until(&mut events, |event| {
+            let same = match (&event, &inline) {
+                (Event::Clipboard(a), Event::Clipboard(b)) => a == b,
+                (Event::Notification(a), Event::Notification(b)) => a == b,
                 (
-                    Event::NotificationDismissed { id, .. },
-                    WakePayload::NotificationDismiss { id: expected },
-                ) => id == *expected,
-                (Event::Call(e), WakePayload::Call { call, .. }) => e.call == *call,
+                    Event::NotificationDismissed { peer: a, id: x },
+                    Event::NotificationDismissed { peer: b, id: y },
+                ) => a == b && x == y,
+                (Event::Call(a), Event::Call(b)) => a == b,
                 _ => false,
             };
             same.then_some(())
@@ -674,6 +701,12 @@ async fn inline_wake_payload_round_trip_and_topic_isolation() {
 
     let plain = json!({ "from": { "id": a.id(), "addrs": [] }, "ready": true }).to_string();
     assert!(wake_is_ready_notice(plain.as_bytes()));
+    assert!(!dispatch_inline(
+        plain.as_bytes(),
+        Features::default(),
+        |_| true,
+        |_| panic!("no payload")
+    ));
     assert_eq!(decode_wake_payload(plain.as_bytes()), None);
     assert_eq!(decode_wake_payload(b"nonsense"), None);
 }
@@ -766,6 +799,8 @@ async fn per_device_sharing_filters_continuity_targets() {
         .unwrap();
     phone.engine.push_notification(RemoteNotification {
         id: "n1".into(),
+        dismiss_id: None,
+        app_id: "org.example.chat".into(),
         app: "Chat".into(),
         title: "Dana".into(),
         text: "Hi".into(),
@@ -829,6 +864,8 @@ async fn receiver_feature_advertisement_stops_sender() {
     let mut server_events = server.engine.events();
     phone.engine.push_notification(RemoteNotification {
         id: "n2".into(),
+        dismiss_id: None,
+        app_id: "org.example.chat".into(),
         app: "Chat".into(),
         title: "Dana".into(),
         text: "No".into(),
@@ -1008,4 +1045,126 @@ async fn send_clipboard_now_reports_delivery_count() {
         .await
         .unwrap();
     assert_eq!(delivered, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn concurrent_send_clipboard_now_coalesces() {
+    let [a, b] = devices(["Ana", "Ben"]).await;
+    pair(&a, &b).await;
+    b.engine.shutdown().await;
+
+    let started = std::time::Instant::now();
+    let (r1, r2, r3) = tokio::join!(
+        a.engine.send_clipboard_now("one".into(), None, true),
+        a.engine.send_clipboard_now("two".into(), None, true),
+        a.engine.send_clipboard_now("three".into(), None, true),
+    );
+    let elapsed = started.elapsed();
+    assert_eq!((r1.unwrap(), r2.unwrap(), r3.unwrap()), (0, 0, 0));
+    assert!(
+        elapsed < Duration::from_secs(26),
+        "concurrent link attempts serialized instead of coalescing: {elapsed:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn notification_app_choices_are_local_and_survive_restarts() {
+    let [phone, mut laptop, tablet] = devices(["Phone", "Laptop", "Tablet"]).await;
+    pair(&phone, &laptop).await;
+    pair(&phone, &tablet).await;
+    let mut on_laptop = laptop.engine.events();
+    let mut on_tablet = tablet.engine.events();
+    let note = |e: Event| match e {
+        Event::Notification(n) => Some(n.notification),
+        _ => None,
+    };
+
+    // Sending a selection must never fall back to broadcasting.
+    phone
+        .engine
+        .push_notification_to(message("one", "first"), Some(&[laptop.id()]));
+    assert_eq!(until(&mut on_laptop, note).await.id, "one");
+    stays_quiet(&mut on_tablet, |e| matches!(e, Event::Notification(_))).await;
+    let apps = laptop.engine.notification_apps(phone.id()).unwrap();
+    assert_eq!(apps.apps["org.example.chat"], ("Chat".to_owned(), true));
+    laptop
+        .engine
+        .set_notification_app(phone.id(), Some("org.example.chat"), false)
+        .unwrap();
+    laptop.engine.shutdown().await;
+    laptop.engine = start("Laptop", laptop.home.path()).await;
+    // The phone may still have the laptop's pre-restart address.
+    laptop.reaches(&phone, "here").await;
+    let mut on_laptop = laptop.engine.events();
+    phone.engine.push_notification(message("two", "second"));
+    assert_eq!(until(&mut on_tablet, note).await.id, "two");
+    stays_quiet(&mut on_laptop, |e| matches!(e, Event::Notification(_))).await;
+
+    // A different application can have the exact same display name.
+    let mut other = message("three", "never save this");
+    other.app_id = "org.example.other".into();
+    phone.engine.push_notification(other);
+    assert_eq!(until(&mut on_laptop, note).await.id, "three");
+    assert!(!laptop.state().to_string().contains("never save this"));
+    laptop
+        .engine
+        .set_notification_app(phone.id(), None, false)
+        .unwrap();
+    let mut new = message("four", "hidden");
+    new.app_id = "org.example.new".into();
+    phone.engine.push_notification(new);
+    stays_quiet(&mut on_laptop, |e| matches!(e, Event::Notification(_))).await;
+    let apps = laptop.engine.notification_apps(phone.id()).unwrap();
+    assert!(apps.block_new);
+    assert!(!apps.apps["org.example.new"].1);
+    laptop
+        .engine
+        .set_notification_app(phone.id(), Some("org.example.chat"), true)
+        .unwrap();
+    phone.engine.push_notification(message("five", "allowed"));
+    assert_eq!(until(&mut on_laptop, note).await.id, "five");
+
+    phone
+        .engine
+        .set_peer_features(
+            laptop.id(),
+            Features {
+                notifications: false,
+                ..Features::default()
+            },
+        )
+        .unwrap();
+    phone
+        .engine
+        .push_notification_to(message("six", "disabled"), Some(&[laptop.id()]));
+    stays_quiet(&mut on_laptop, |e| matches!(e, Event::Notification(_))).await;
+}
+
+#[test]
+fn older_notifications_keep_their_package_identity() {
+    let old: RemoteNotification = serde_json::from_value(json!({
+        "id": "0|org.example.chat|1|null|1234", "app": "Chat",
+        "title": "Dana", "text": "hello", "timestamp_ms": 123
+    }))
+    .unwrap();
+    assert_eq!(old.clamped().app_id, "org.example.chat");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_targeted_clipboard_stays_private_on_reconnect() {
+    let [a, b, mut c] = mesh().await;
+    c.engine.shutdown().await;
+    a.engine
+        .set_clipboard("only for Ben".into(), Some(vec![b.id()]), true)
+        .unwrap();
+    eventually("Ben receives it", || b.engine.latest_clipboard().is_some()).await;
+    c.engine = start("Cleo", c.home.path()).await;
+    let mut events = c.engine.events();
+    c.engine.probe();
+    eventually("both peers reconnected", || {
+        c.engine.peers().iter().all(|p| p.connected)
+    })
+    .await;
+    stays_quiet(&mut events, is_clipboard).await;
+    assert!(c.engine.latest_clipboard().is_none());
 }

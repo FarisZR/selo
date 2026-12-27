@@ -74,7 +74,7 @@ pub struct Notifier {
     /// Shown while a transfer waits, and replaced once it is through.
     waiting: Mutex<HashMap<String, u32>>,
     /// Notifications of other devices that are on screen here.
-    mirrored: Mutex<HashMap<RemoteId, u32>>,
+    mirrored: Mutex<HashMap<RemoteId, (u32, String)>>,
     calls: Mutex<HashMap<RemoteId, u32>>,
 }
 
@@ -214,6 +214,16 @@ impl Notifier {
         }
     }
 
+    pub async fn relay_warning(&self, message: &str) {
+        self.show(0, "Selo connection", message, &[]).await;
+    }
+
+    pub async fn desktop_setup(&self, notice: &str) -> bool {
+        self.show(0, "Selo desktop integration", notice, &[])
+            .await
+            .is_some()
+    }
+
     pub async fn paired(&self, name: &str) {
         self.show(
             0,
@@ -230,21 +240,21 @@ impl Notifier {
         let key = (event.peer, n.id.clone());
         // Held while showing, so that closing it at once is not missed.
         let mut mirrored = self.mirrored.lock().await;
-        let replaces = mirrored.get(&key).copied().unwrap_or(0);
+        let replaces = mirrored.get(&key).map_or(0, |(id, _)| *id);
         let hints = HashMap::from([("category", "im.received".into())]);
-        let actions = ["dismiss", "Dismiss"];
+        let actions = ["dismiss", "Dismiss", "mute-app", "Mute app here"];
         if let Some(id) = self
             .show_with(replaces, summary, &body, &actions, hints)
             .await
         {
-            mirrored.insert(key, id);
+            mirrored.insert(key, (id, n.app_id.clone()));
         }
     }
 
     /// The notification is gone on the device it came from.
     pub async fn dismiss_remote(&self, peer: EndpointId, id: &str) {
         let shown = self.mirrored.lock().await.remove(&(peer, id.to_owned()));
-        self.close(shown).await;
+        self.close(shown.map(|(id, _)| id)).await;
     }
 
     pub async fn call_alert(&self, event: &CallEvent) {
@@ -302,7 +312,7 @@ impl Notifier {
                     self.open.lock().await.remove(&id);
                     self.calls.lock().await.retain(|_, shown| *shown != id);
                     let remote = self.take_mirrored(id).await;
-                    if reason == DISMISSED && let Some((peer, id)) = remote {
+                    if reason == DISMISSED && let Some(((peer, id), _)) = remote {
                         self.engine.dismiss_notification(peer, id);
                     }
                 }
@@ -314,18 +324,29 @@ impl Notifier {
     async fn clicked(&self, id: u32, action: &str) {
         if let Some(subject) = self.open.lock().await.remove(&id) {
             self.act(subject, action).await;
-        } else if action == "dismiss"
-            && let Some((peer, id)) = self.take_mirrored(id).await
+        } else if matches!(action, "dismiss" | "mute-app")
+            && let Some(((peer, key), app)) = self.take_mirrored(id).await
         {
-            self.engine.dismiss_notification(peer, id);
+            if action == "dismiss" {
+                self.engine.dismiss_notification(peer, key);
+            } else {
+                if let Err(e) = self.engine.set_notification_app(peer, Some(&app), false) {
+                    tracing::warn!("could not mute app: {e}");
+                }
+                self.close(Some(id)).await;
+            }
         }
     }
 
-    async fn take_mirrored(&self, id: u32) -> Option<RemoteId> {
+    async fn take_mirrored(&self, id: u32) -> Option<(RemoteId, String)> {
         let mut mirrored = self.mirrored.lock().await;
-        let key = mirrored.iter().find(|(_, shown)| **shown == id)?.0.clone();
-        mirrored.remove(&key);
-        Some(key)
+        let key = mirrored
+            .iter()
+            .find(|(_, (shown, _))| *shown == id)?
+            .0
+            .clone();
+        let (_, app) = mirrored.remove(&key)?;
+        Some((key, app))
     }
 
     async fn act(&self, subject: Subject, action: &str) {

@@ -10,9 +10,9 @@ enum Gallery {
         client.state.name = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
         if screen == "Welcome" { return true }
         let sharing = client.state.features
-        let laptop = Device(id: "1", name: "ThinkPad", kind: .laptop, connected: true, share: sharing)
-        let phone = Device(id: "2", name: "Pixel 10", kind: .phone, connected: true, share: sharing)
-        let computer = Device(id: "3", name: "Studio PC", kind: .desktop, connected: false, share: sharing)
+        let laptop = Device(id: "1", name: "ThinkPad", kind: .laptop, connected: true, versionNote: "", share: sharing)
+        let phone = Device(id: "2", name: "Pixel 10", kind: .phone, connected: true, versionNote: "", share: sharing)
+        let computer = Device(id: "3", name: "Studio PC", kind: .desktop, connected: false, versionNote: "", share: sharing)
         client.state.devices = [laptop, phone, computer]
         client.state.transfers = [
             Transfer(id: "a", deviceId: "1", deviceName: laptop.name, incoming: false, phase: .active,

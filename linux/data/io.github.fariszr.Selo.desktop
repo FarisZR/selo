@@ -9,3 +9,8 @@ Categories=Network;FileTransfer;GTK;
 MimeType=x-scheme-handler/selo;
 StartupNotify=true
 StartupWMClass=io.github.fariszr.Selo
+Actions=pair;
+
+[Desktop Action pair]
+Name=Add device
+Exec=selo-app --pair

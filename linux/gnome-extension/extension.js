@@ -661,6 +661,9 @@ export default class SeloExtension extends Extension {
         this._lastRemoteClip = null;
         if (isEcho || !this._clipboardSync || text.length > MAX_CLIPBOARD)
             return;
+        // A copied invitation grants access only to its intended recipient.
+        if (text.startsWith('selo://receive/') || text.startsWith('selo://pair/'))
+            return;
         this._pushClipboard(text, false);
     }
 
@@ -908,20 +911,16 @@ export default class SeloExtension extends Extension {
     }
 
     _launchPairWindow() {
-        let executable = 'selo-app';
         try {
-            const appInfo = Gio.DesktopAppInfo.new(DESKTOP_ID);
-            const path = appInfo?.get_executable();
-            if (path)
-                executable = path;
-        } catch {
-            // Fall back to PATH lookup.
-        }
-
-        try {
-            Gio.Subprocess.new([executable, '--pair'], Gio.SubprocessFlags.NONE);
+            const app = Gio.DesktopAppInfo.new(DESKTOP_ID);
+            if (app?.list_actions().includes('pair')) {
+                app.launch_action('pair', global.create_app_launch_context(0, -1));
+                return;
+            }
+            // Older native installations have no desktop action.
+            Gio.Subprocess.new([app?.get_executable() || 'selo-app', '--pair'], Gio.SubprocessFlags.NONE);
         } catch (err) {
-            console.error(`Selo: could not start ${executable}: ${err.message}`);
+            console.error(`Selo: could not open Add device: ${err.message}`);
         }
     }
 }

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Selo</string>
+    <string name="channel_connection">Connection status</string>
     <string name="channel_transfers">Transfers</string>
     <string name="channel_transfers_desc">Progress for files being sent or received</string>
     <string name="channel_received">Received</string>
@@ -15,4 +16,7 @@
     <string name="channel_calls_desc">Calls ringing on your other devices</string>
     <string name="tile_clipboard">Send clipboard</string>
     <string name="action_copy_to_devices">Copy to devices</string>
+    <string name="shared_clipboard_indicator">Selo · Shared clipboard</string>
+    <string name="automatic_clipboard">Selo automatic clipboard</string>
+    <string name="automatic_clipboard_description">When Android shows its copy preview, Selo briefly shows a clipboard indicator and sends newly copied text to paired devices with clipboard sharing on. Text marked sensitive is skipped. Selo does not read screen contents or control other apps. Turn this off any time in Accessibility.</string>
 </resources>

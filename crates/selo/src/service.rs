@@ -1,41 +1,21 @@
 //! Enable, disable, inspect, and set up the `selo.service` systemd user unit.
 
 use std::{
-    fs,
     io::ErrorKind,
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::{Command, Output},
 };
 
 use anyhow::{Result, bail};
-use clap::Subcommand;
+use selo_commands::Action;
 
-use crate::system;
+use crate::{
+    desktop::{self, Desktop},
+    system::{self, set_marker},
+};
 
 const UNIT: &str = "selo.service";
 const DISABLED_MARKER: &str = "service-disabled";
-
-#[derive(Subcommand)]
-pub enum Action {
-    /// Enable and start the background service
-    Enable,
-    /// Stop and disable the background service
-    Disable,
-    /// Show whether the background service is enabled and running
-    Status,
-    /// Set up and start the background service unless the user disabled it
-    #[command(hide = true)]
-    Setup {
-        #[arg(long)]
-        quiet: bool,
-    },
-    /// Stop and disable the background service without changing user preference
-    #[command(hide = true)]
-    Teardown {
-        #[arg(long)]
-        quiet: bool,
-    },
-}
 
 fn disabled_marker() -> PathBuf {
     system::config_dir().join(DISABLED_MARKER)
@@ -47,22 +27,6 @@ fn unit_path() -> PathBuf {
 
 pub fn is_disabled() -> bool {
     disabled_marker().exists()
-}
-
-fn set_disabled(path: &Path, disabled: bool) -> Result<()> {
-    if disabled {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::write(path, b"")?;
-    } else {
-        match fs::remove_file(path) {
-            Ok(()) => {}
-            Err(e) if e.kind() == ErrorKind::NotFound => {}
-            Err(e) => return Err(e.into()),
-        }
-    }
-    Ok(())
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -162,8 +126,9 @@ fn is_active() -> bool {
     matches!(systemctl(&["is-active", "--quiet", UNIT]), Ctl::Ran(out) if out.status.success())
 }
 
-pub fn run(action: Action) -> Result<()> {
+pub async fn run(action: Action) -> Result<()> {
     match action {
+        Action::Control => control().await,
         Action::Enable => enable(),
         Action::Disable => disable(),
         Action::Status => status(),
@@ -172,10 +137,71 @@ pub fn run(action: Action) -> Result<()> {
     }
 }
 
+// The window must be able to turn the daemon back on even when it is
+// disabled. D-Bus starts this short-lived helper independently of selo.service.
+struct Control;
+
+#[zbus::interface(name = "io.github.fariszr.Selo.Control1")]
+impl Control {
+    fn get_status(&self) -> (bool, bool, bool, bool) {
+        service_status()
+    }
+
+    fn set_enabled(&mut self, enabled: bool) -> zbus::fdo::Result<()> {
+        let result = if enabled { enable() } else { disable() };
+        result.map_err(|e| zbus::fdo::Error::Failed(e.to_string()))
+    }
+
+    fn ensure_desktop(&mut self, session: &str) -> zbus::fdo::Result<String> {
+        desktop::ensure_desktop(session).map_err(|e| zbus::fdo::Error::Failed(e.to_string()))
+    }
+
+    fn missing_files_package(&self) -> &'static str {
+        desktop::missing_files_package()
+    }
+
+    fn gnome_installed(&self) -> bool {
+        Desktop::Gnome.installed()
+    }
+
+    fn set_gnome_installed(&mut self, enabled: bool) -> zbus::fdo::Result<()> {
+        Desktop::Gnome
+            .set_installed(enabled)
+            .map_err(|e| zbus::fdo::Error::Failed(e.to_string()))
+    }
+
+    fn kde_installed(&self) -> bool {
+        Desktop::Kde.installed()
+    }
+
+    fn set_kde_installed(&mut self, enabled: bool) -> zbus::fdo::Result<()> {
+        Desktop::Kde
+            .set_installed(enabled)
+            .map_err(|e| zbus::fdo::Error::Failed(e.to_string()))
+    }
+}
+
+async fn control() -> Result<()> {
+    let bus = crate::bus::session_builder()
+        .serve_at(crate::bus::PATH, Control)
+        .name("io.github.fariszr.Selo.Control")
+        .build()
+        .await?;
+    let idle = std::time::Duration::from_secs(10);
+    while tokio::time::timeout(idle, bus.monitor_activity())
+        .await
+        .is_ok()
+    {}
+    bus.graceful_shutdown().await;
+    Ok(())
+}
+
 fn enable() -> Result<()> {
-    set_disabled(&disabled_marker(), false)?;
+    set_marker(&disabled_marker(), false)?;
     if !unit_installed() {
-        bail!("Selo service is not installed. Reinstall selo-cli or run ./linux/install.sh --cli.");
+        bail!(
+            "Selo service is not installed. Reinstall the selo cask or run ./linux/install.sh --cli."
+        );
     }
     match systemctl(&["daemon-reload"]) {
         Ctl::Ran(out) if out.status.success() => {}
@@ -193,7 +219,7 @@ fn enable() -> Result<()> {
 
 fn disable() -> Result<()> {
     // Persist the preference first so it sticks even in containers without systemd.
-    set_disabled(&disabled_marker(), true)?;
+    set_marker(&disabled_marker(), true)?;
     stop_and_disable(false)?;
     println!("Background service disabled");
     Ok(())
@@ -223,11 +249,16 @@ fn stop_and_disable(allow_all_errors: bool) -> Result<()> {
     Ok(())
 }
 
-fn status() -> Result<()> {
+fn service_status() -> (bool, bool, bool, bool) {
     let disabled = is_disabled();
     let installed = unit_installed();
     let enabled = query_flag(&["is-enabled", UNIT], "enabled");
     let active = is_active();
+    (disabled, installed, enabled, active)
+}
+
+fn status() -> Result<()> {
+    let (disabled, installed, enabled, active) = service_status();
     println!("{}", format_status(disabled, installed, enabled, active));
     Ok(())
 }
@@ -302,7 +333,7 @@ fn teardown(_quiet: bool) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{SetupPlan, format_status, plan_setup, set_disabled};
+    use super::{SetupPlan, format_status, plan_setup, set_marker};
 
     #[test]
     fn disabled_marker_is_idempotent() {
@@ -311,15 +342,15 @@ mod tests {
         let marker = dir.join("selo/service-disabled");
 
         assert!(!marker.exists());
-        set_disabled(&marker, false).unwrap();
+        set_marker(&marker, false).unwrap();
         assert!(!marker.exists());
 
-        set_disabled(&marker, true).unwrap();
+        set_marker(&marker, true).unwrap();
         assert!(marker.exists());
-        set_disabled(&marker, true).unwrap();
+        set_marker(&marker, true).unwrap();
         assert!(marker.exists());
 
-        set_disabled(&marker, false).unwrap();
+        set_marker(&marker, false).unwrap();
         assert!(!marker.exists());
 
         let _ = std::fs::remove_dir_all(&dir);

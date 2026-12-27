@@ -6,6 +6,7 @@
   <a href="https://github.com/FarisZR/selo/releases/latest"><img src="https://img.shields.io/github/v/release/FarisZR/selo?style=flat-square&color=2457D6&label=release" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/FarisZR/selo?style=flat-square&color=334155" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/Linux-GNOME%2048%E2%80%9351-3584e4?style=flat-square" alt="Linux GNOME 48-51">
+  <img src="https://img.shields.io/badge/Linux-KDE%20Plasma%206.4%2B-1d99f3?style=flat-square" alt="Linux KDE Plasma 6.4+">
   <img src="https://img.shields.io/badge/iOS-26%2B-2457D6" alt="iOS and iPadOS 26+">
   <img src="https://img.shields.io/badge/Android-11%2B-3ddc84?style=flat-square" alt="Android 11+">
 </p>
@@ -32,6 +33,14 @@ mobile data.
   <em>GTK4 / Libadwaita app, Continuity preferences, and Files (Nautilus) right-click menu</em>
 </p>
 
+### Linux — KDE Plasma system tray
+
+<p align="center">
+  <img src="docs/assets/kde-plasma.png" alt="Selo in the KDE Plasma system tray with a phone, laptop and two example transfers" width="640">
+  <br>
+  <em>Send files and clipboard text, track progress and cancel transfers in the Plasma panel</em>
+</p>
+
 ### Android — Material 3 Expressive
 
 <table align="center">
@@ -56,13 +65,11 @@ mobile data.
 
 ## Principles
 
-**Idle costs nothing.** On Android, no foreground service, socket, or timer
-runs while nothing is being transferred. Paired devices wake a phone with an
-encrypted push message; small clipboard, notification, and call updates travel
-inside that push without starting the engine at all. Outgoing notification and
-clipboard bursts finish in about 2–3 seconds and close down again. On Linux a
-small daemon waits with one open connection (about 27 MB of memory and 0.03% of
-one core).
+**Stay reachable.** Once paired, Android keeps connections open on Wi-Fi by
+default, even when you leave Selo. A quiet notification shows which devices
+are connected. On Linux a small daemon stays available. If a phone is asleep,
+paired devices can still send an encrypted push to wake it or deliver a small
+clipboard, notification or call update.
 
 **Pair once into your network.** Devices vouch for one another with their keys,
 so scanning one QR code introduces a new device to the rest without a server.
@@ -80,13 +87,109 @@ otherwise go through a relay that sees only encrypted data.
 after a restart. If the other device is off, the files wait and go out when it
 is back.
 
+## One-time transfers
+
+Open **One-time transfer**. To receive, tap **Receive** on Android or
+**Show code** on Linux. Keep the code open while the sender scans it or
+uses the one-time link.
+
+On Android, tap **Send** and choose files or write text. Tap **Scan to send**
+and scan the recipient’s code to start the transfer. If you have a link,
+tap **Paste link**, then **Send**. You can swipe between **Send** and
+**Receive** without losing your draft. Rotating keeps the same code.
+Switching back to **Send** closes it.
+
+On Linux, paste the link and choose files or enter text. The transfer
+appears in recent transfers as **Guest**.
+
+Anyone with the code can send one transfer. Share it privately. It expires
+after 10 minutes, when you stop receiving, or when you generate another code.
+The same sender can resume the accepted transfer for up to 24 hours. Neither
+device joins the other’s network or gains clipboard or notification access.
+
+On Linux, run `selo receive` to display a QR code and link. Ctrl+C stops
+waiting. To send, use one of these commands with the recipient’s link.
+
+```sh
+selo send-once "$link" picture.jpg notes.pdf
+selo send-once "$link" --text "Meet at the entrance"
+printf 'Meet at the entrance' | selo send-once "$link"
+```
+
+## Direct connections and relays
+
+**Connected** means a link is open right now. A phone without an open link
+can still receive a transfer through a push wake-up.
+
+On Android, choose **Settings → Background connection**.
+
+- **Auto** (default) keeps connections open on Wi-Fi. When you switch to
+  mobile data, Selo closes idle connections and uses push for incoming
+  transfers. It reconnects automatically when Wi-Fi returns.
+- **Always connected** keeps connections open on Wi-Fi and mobile data.
+  A file or clipboard update can use the existing connection immediately.
+  Keeping mobile connections open may use more battery.
+- **Battery saver** stops the background connection service. Selo connects
+  when you open the app, send something or receive a wake-up, then disconnects
+  when idle. Incoming transfers can take longer to start.
+
+**Push** lets a paired device wake Selo over the internet through Firebase
+Cloud Messaging or a UnifiedPush provider. For example, when you send a file
+from a laptop to a disconnected phone, the laptop sends an encrypted wake-up.
+The phone connects back automatically and the file travels over the Selo
+connection. Small clipboard, notification and call updates can fit in the
+encrypted message itself.
+
+All three modes allow transfers over mobile data. Auto and Always connected
+show a quiet status notification if you enable **Settings → Allow
+notifications**. The service stops when you remove the last paired device.
+
+If a paired phone stays offline after an update or a force stop, open Selo
+once. Android may suspend networking while asleep. Allow background activity
+in the setup guide if deliveries are delayed.
+
+You can update one device at a time. After the devices connect, Android,
+GNOME and `selo devices` show a note if their versions differ. Older releases
+do not report a version number. If the two versions cannot connect, update
+both devices. Paired transfers stay queued and resume after reconnection.
+
+For transfers without internet, keep both devices on the same local network.
+Open Selo on any device using Battery saver. On Android
+17 and later, allow **Nearby devices** when prompted. To review access later,
+open **Settings → Setup guide → Local network**. Wi-Fi networks that isolate
+clients can prevent direct connections.
+
+Selo uses public iroh relays by default. To choose a different home relay for
+this device, enter the HTTPS address of an iroh relay under **Settings → Relay
+server** on Android or **Preferences → Relay server** in the Linux app. Clear the
+field to restore public relays. Configure each device separately. Address discovery
+is unchanged and a peer can still advertise its own relay.
+
+```sh
+selo config --relay https://relay.example.org
+selo config
+selo config --relay default
+```
+
+The Linux service’s `SELO_RELAY` environment variable overrides this setting.
+Selo reports relay connection failures and rate limits in the app, desktop
+notifications and CLI. Direct local transfers can still work during an outage.
+
 ## Continuity
 
-- **Shared clipboard:** copies sync across your devices automatically on GNOME
-  (via the Shell extension) and when Selo gains focus or via the Quick Settings
-  tile on Android. Private/password-manager copies (`EXTRA_IS_SENSITIVE` on
-  Android, `x-kde-passwordManagerHint` on Linux) are skipped during automatic
-  sync.
+- **Shared clipboard** syncs text through the GNOME Shell extension or the
+  KDE Plasma widget. On Android 13 and later, choose **Settings → Automatic
+  clipboard**, then enable
+  **Selo automatic clipboard** in Accessibility. When Android shows a copy
+  preview, the service briefly displays a clipboard indicator and sends the
+  new text to the paired devices you enabled. Android keeps the optional
+  service bound. It does not inspect screen contents, poll, or keep a network
+  connection open. Some keyboards and Android versions suppress the preview.
+  Open Selo or use the **Send clipboard** Quick Settings tile if a copy was
+  missed. Automatic sync skips text marked sensitive and Selo invitation links.
+  Only the device where you copied the text offers it when another device
+  reconnects. To send clipboard text to a named device, update Selo there
+  and reconnect first. Older versions can forward received text to other devices.
 - **Notifications and calls:** opt in to Android Notification Access to mirror
   notifications and incoming call alerts (including VoIP apps) to your other
   devices. Dismissing a notification dismisses it on the other side, and
@@ -99,40 +202,76 @@ is back.
   paired phone rings and restores afterward (`selo config --mute-on-call off`
   to disable).
 
+### Choosing notification apps
+
+On Android, open a device’s menu and choose **Sharing → Choose notification
+apps**. Use **Send** to choose which apps can send notifications to that device
+and **Receive** to choose which apps you see here. Blocked outgoing notifications
+stay on your phone. Call alerts have their own switch.
+
+On Linux, choose **Mute app here** on a mirrored notification to silence that
+app from that phone. The original notification stays on the phone. To undo
+this, open **Sharing** for the phone in Selo and turn the app back on.
+
+Receiving devices list apps as notifications arrive, even when blocked.
+**Allow all** and **Block all** also apply to new apps. For example, to allow
+only one app on Linux, list the app IDs, block all, then enable that app.
+
+```sh
+selo notifications --device Phone
+selo notifications --device Phone --all off
+selo notifications --device Phone --app org.example.chat on
+```
+
+## Install on macOS
+
+The [native Mac app](macos/README.md) requires macOS 14 or newer. It includes
+the `selo` command and a per-user background agent. Both the window and the
+command line use the same paired devices and queue.
+
+Until the first Mac release, [build from source](macos/README.md#build-from-source).
+Once published, download `Selo-macOS.dmg` from [GitHub Releases](https://github.com/FarisZR/selo/releases)
+and drag Selo to Applications, or use Homebrew 6+.
+
+```sh
+brew tap fariszr/tap
+brew trust --cask fariszr/tap/selo
+brew install --cask fariszr/tap/selo
+open -a Selo
+```
+
+The Mac cask links the bundled command. For a disk image install, choose
+**Selo → Settings → General → Install in ~/.local/bin**. The signed app checks
+for updates to the whole bundle. Homebrew selects the package for your operating system.
+
+Drop files on a device, use **Services → Send with Selo** in Finder or send
+from the terminal. Received files appear in `~/Downloads/Selo`.
+
+```sh
+selo devices --json
+selo send --background --json -d Phone report.pdf
+selo transfers --json
+```
+
 ## Install on Linux
 
-Requires [Homebrew](https://brew.sh) 6+ on Linux (x86_64 or ARM64).
+### CLI and background service
 
-### GNOME desktop (one command)
-
-Installs the CLI, auto-starts `selo.service`, and adds the GNOME Shell 48–51
-Quick Settings extension, GTK4/Libadwaita app window, and Files ("Send to")
-right-click menu:
+On x86-64 and ARM64, start with [Homebrew](https://brew.sh) 6+ on Linux.
+This is all you need on a headless server. The Linux app uses the same
+service, paired devices and transfer queue.
 
 ```sh
 brew tap fariszr/tap
-brew trust fariszr/tap
-brew install --cask selo-gnome
+brew trust --cask fariszr/tap/selo
+brew install --cask fariszr/tap/selo
 ```
 
-Log out and back in if needed to load the extension. For the Files ("Send to")
-right-click menu, install your distro's `nautilus-python` package
-(`python3-nautilus` on Debian/Ubuntu, `nautilus-python` on Fedora,
-`python-nautilus` on Arch) and restart Files (`nautilus -q`).
-
-### Headless servers (CLI & service only)
-
-The CLI/daemon package stays separate from GNOME, so servers and agents never
-pull in desktop files or GTK:
-
-```sh
-brew tap fariszr/tap
-brew trust fariszr/tap
-brew install --cask selo-cli
-```
+Homebrew maps the old `selo-cli` name to `selo`. If you already have the CLI,
+run `brew update` before upgrading. Your devices and queue stay in place.
 
 Homebrew sets up, enables, and starts `selo.service` automatically. Check or
-toggle it anytime from the CLI (or from Preferences in the GNOME app):
+toggle it anytime from the CLI (or from Preferences in the desktop app):
 
 ```sh
 selo service status
@@ -140,8 +279,56 @@ selo service disable
 selo service enable
 ```
 
-On a headless server (so the daemon stays up after logout and agents can call
-`selo` anytime):
+### GNOME and KDE Plasma
+
+Open [Install Selo](https://flatpak.fariszr.com/selo.flatpakref)
+in GNOME Software or KDE Discover, or use [Flatpak](https://flatpak.org/setup/).
+
+```sh
+flatpak install --user https://flatpak.fariszr.com/selo.flatpakref
+flatpak run io.github.fariszr.Selo
+```
+
+If you open the app before installing the service, choose **Copy commands**
+and run them in a terminal with [Homebrew](https://brew.sh) installed.
+Leave the window open. Selo connects automatically when the service starts.
+
+The app comes from the [signed FarisZR repository](https://flatpak.fariszr.com/).
+Flathub supplies the GNOME runtime. Transfers continue when you close the
+window. The app uses the file chooser for sending and has read-only access
+to Downloads to open received files. If the service uses a custom
+`SELO_DOWNLOAD_DIR`, grant the Flatpak read access to that folder too.
+
+**Moving from Homebrew?** Run `brew uninstall --cask selo-gnome` before
+installing the Flatpak. Keep `selo` installed and run
+`brew update && brew upgrade --cask selo`. You don't need to pair again.
+
+Selo automatically enables the matching integration on GNOME or KDE Plasma
+once the Flatpak and the running `selo` service are both present. You
+can install them in either order. Other desktops use the same GTK window
+without automatic integration.
+
+The service links the bundled extensions into your user profile so they can
+run outside the sandbox. Selo shows a one-time notification or in-app tip
+when it sets up your desktop. If the menus haven't appeared yet, log out and
+back in. You can turn either integration off in **Preferences → Desktop integration**.
+Selo remembers each choice across logins and updates. Turn the integrations
+off before uninstalling the Flatpak to remove the links.
+
+- **GNOME Quick Settings and Files** supports GNOME Shell 48–51. For the Files
+  menu, install `python3-nautilus` on Debian/Ubuntu or `nautilus-python` on
+  Fedora and Arch, then restart Files. Preferences shows the package to
+  install if it's missing. If needed, enable **Selo** in Extensions.
+- **KDE Plasma and Dolphin** supports Plasma 6.4 or later. Open **Selo** in
+  the system tray to send files or clipboard text to one device or all of
+  them, track progress, cancel transfers or add a device. Look under hidden
+  icons when idle. The widget uses Plasma’s clipboard manager for automatic
+  sync while **Shared clipboard** is on. In Dolphin, right-click local files
+  or folders, choose **Send with Selo…** and select a device in Selo.
+
+### Headless servers and scripts
+
+To keep the service running after logout and pair a server, run
 
 ```sh
 loginctl enable-linger "$USER"
@@ -174,10 +361,28 @@ selo clip "https://example.com"
 To update later:
 
 ```sh
-brew update && brew upgrade selo-cli selo-gnome
+brew update && brew upgrade --cask selo
+flatpak update --user io.github.fariszr.Selo  # desktop app
 ```
 
 ### From source
+
+To test the desktop Flatpak locally with the matching service and the Flathub
+remote configured, run
+
+```sh
+./linux/install.sh --cli
+flatpak-builder --user --install-deps-from=flathub --install --force-clean \
+    target/flatpak linux/io.github.fariszr.Selo.yml
+flatpak run io.github.fariszr.Selo
+```
+
+To test the Plasma widget against a local debug build, run
+`bash tests/plasma.sh target/debug/selo` with Plasma 6.4+, Xvfb, xauth,
+xclip and dbus-monitor installed. This uses a private desktop and session bus.
+
+For a native GNOME development install, use the source installer instead. Remove
+any Flatpak integration links first.
 
 ```sh
 ./linux/install.sh --cli    # builds and installs only the CLI and daemon
@@ -218,11 +423,42 @@ cd android
 ./gradlew assembleRelease
 ```
 
+## Testing the clients
+
+The engine exposes one [event API](crates/engine/src/lib.rs). Linux handles
+those events in the daemon. Android uses the same listener for live delivery
+and messages that fit in a push. `cargo test --workspace` covers the protocol,
+including blocked senders and per-device notification settings.
+
+For a client test, pair two disposable Android emulators with a test Linux
+daemon on a separate session bus. Use English, distinct device names and no
+other paired devices. Finish setup on both phones, grant notification and
+phone permissions, and leave sharing enabled. Run this from the test bus
+with the two emulator serials from `adb devices`.
+
+```sh
+python3 tests/clients.py emulator-5554 emulator-5556
+```
+
+Add `--background` with both emulators on Wi-Fi in the default connection
+mode to check idle links, notification delivery and file transfers after
+leaving both apps.
+
+The test sends clipboard text, shared text and files in every direction.
+It checks both receivers for each phone’s notifications, dismissals and
+simulated calls, then toggles the per-app filters. It changes the test
+clipboards and leaves the test files in Downloads. It requires `adb`,
+`busctl` and `gdbus`.
+
 ## Cutting a release
 
-Push a version tag to build separate Linux CLI (`x86_64`/`arm64`), portable
-GNOME integration, and signed Android APK artifacts and publish a GitHub
-Release:
+Push a version tag to publish the Linux CLI archives, the desktop Flatpak
+installer and repository inputs, and the signed Android APK to GitHub Releases.
+The [Homebrew tap](https://github.com/FarisZR/homebrew-tap) tracks the CLI.
+The [Flatpak publisher](https://github.com/FarisZR/flatpak) checks the
+installer, verifies both architecture bundles in `selo-repository-inputs.tar`
+and signs them alongside GSeek. The signing key stays in that repository’s
+Actions secrets. Wait for both publishers before announcing the release.
 
 ```sh
 git tag v0.3.0
@@ -232,11 +468,8 @@ git push origin v0.3.0
 ## Good to know
 
 - Paired devices are trusted: files arrive without asking. Pair only your own.
-- Relays and address lookup are the public ones run by the
-  [iroh](https://www.iroh.computer) project. To use your own relay on Linux,
-  set `SELO_RELAY` for the service.
-- To wake a phone, the push service has to be reachable. On a network without
-  internet, open Selo on the receiving phone first.
+- Push wake-ups require internet access. If a phone is disconnected and
+  cannot receive push, open Selo to reconnect.
 - Not compatible with the apps it is based on. The transfer protocol is new.
 
 ## Where things are

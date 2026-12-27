@@ -1,0 +1,45 @@
+name: Package Selo for Linux
+description: Package the app and exercise its connection to the host CLI
+inputs:
+  arch:
+    description: Architecture name for the Homebrew archive
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Package CLI tarball
+      shell: bash
+      run: |
+        mkdir -p stage/data dist
+        install -m 755 target/release/selo stage/selo
+        install -m 644 linux/data/selo.service stage/data/selo.service
+        install -m 644 linux/data/io.github.fariszr.Selo.service stage/data/io.github.fariszr.Selo.service
+        install -m 644 linux/data/io.github.fariszr.Selo.Control.service stage/data/
+        tar -C stage -czf "dist/selo-cli-linux-${{ inputs.arch }}.tar.gz" .
+    - uses: actions/upload-artifact@v4
+      with:
+        name: linux-cli-${{ inputs.arch }}
+        path: dist/selo-cli-linux-${{ inputs.arch }}.tar.gz
+        if-no-files-found: error
+    - name: Install Flatpak tools
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends flatpak flatpak-builder ostree elfutils appstream librsvg2-common dbus-daemon dbus-tests libglib2.0-bin xvfb xauth x11-utils
+        flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+    - name: Build and test the release deployment
+      shell: bash
+      run: |
+        app=io.github.fariszr.Selo
+        arch=$(flatpak --default-arch)
+        flatpak-builder --assumeyes --user --install-deps-from=flathub --disable-rofiles-fuse --repo=flatpak-repo flatpak-build "linux/$app.yml"
+        flatpak remote-add --user --no-gpg-verify selo-ci "$PWD/flatpak-repo"
+        flatpak install --user --noninteractive -y selo-ci "$app"
+        test "$(flatpak info --user --show-commit "$app")" = "$(ostree --repo=flatpak-repo rev-parse "app/$app/$arch/stable")"
+        xvfb-run -a bash tests/flatpak.sh target/release/selo
+        flatpak build-bundle flatpak-repo "dist/selo-$arch.flatpak" "$app" stable
+    - uses: actions/upload-artifact@v4
+      with:
+        name: flatpak-${{ runner.arch }}
+        path: dist/*.flatpak
+        if-no-files-found: error

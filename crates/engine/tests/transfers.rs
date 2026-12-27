@@ -427,3 +427,190 @@ fn staged_files_survive_import_cleanup_and_container_relocation() {
         );
     });
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_code_accepts_only_one_transfer_and_never_pairs() {
+    let (a, b, c) = tokio::join!(Device::new("Ana"), Device::new("Ben"), Device::new("Chen"));
+    let (link, receive) = b.engine.start_receiving().await.unwrap();
+    assert!(a.engine.pair(&link).await.is_err());
+    assert!(
+        b.engine
+            .send_once(&link, vec![], Some("self".into()))
+            .is_err()
+    );
+    let first = a
+        .engine
+        .send_once(&link, vec![], Some("hello".into()))
+        .unwrap();
+    let got = b
+        .until("one-time text", |t| {
+            t.id == receive && t.phase == Phase::Done
+        })
+        .await;
+    assert_eq!(got.text.as_deref(), Some("hello"));
+    a.until("sent", |t| t.id == first && t.phase == Phase::Done)
+        .await;
+    for sender in [&a, &c] {
+        let replay = sender
+            .engine
+            .send_once(&link, vec![], Some("again".into()))
+            .unwrap();
+        sender
+            .until("rejected reuse", |t| {
+                t.id == replay && t.phase == Phase::Failed
+            })
+            .await;
+    }
+    let (old, old_id) = b.engine.start_receiving().await.unwrap();
+    let (new, new_id) = b.engine.start_receiving().await.unwrap();
+    b.engine.stop_receiving(&old_id);
+    let revoked = a
+        .engine
+        .send_once(&old, vec![], Some("old".into()))
+        .unwrap();
+    a.until("replaced", |t| t.id == revoked && t.phase == Phase::Failed)
+        .await;
+    let data = noise(1234567);
+    c.engine
+        .send_paths_once(&new, &[c.file("hello.bin", &data)])
+        .unwrap();
+    b.until("one-time file", |t| {
+        t.id == new_id && t.phase == Phase::Done
+    })
+    .await;
+    assert_eq!(std::fs::read(b.received("hello.bin")).unwrap(), data);
+    assert_eq!(b.engine.transfers().len(), 2);
+    for d in [&a, &b, &c] {
+        assert!(d.engine.peers().is_empty());
+        assert!(d.engine.mesh_id().is_none());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn direct_transfer_works_with_the_saved_relay_offline() {
+    let home = tempfile::tempdir().unwrap();
+    let start = || {
+        Engine::start(Config {
+            data_dir: home.path().join("data"),
+            download_dir: home.path().join("in"),
+            default_name: "Phone".into(),
+            kind: DeviceKind::Phone,
+            network: Network::Internet { relays: Vec::new() },
+            resident: false,
+        })
+    };
+    let phone = start().await.unwrap();
+    assert_eq!(phone.relay_url(), "");
+    phone.set_relay_url("https://127.0.0.1:1").await.unwrap();
+    assert!(phone.set_relay_url("not a relay").await.is_err());
+    phone.shutdown().await;
+    let phone = start().await.unwrap();
+    assert_eq!(phone.relay_url(), "https://127.0.0.1:1/");
+    let mut events = phone.events();
+    let laptop = Device::new("Laptop").await;
+    let link = laptop.engine.start_pairing().await.unwrap();
+    let peer = phone.pair(&link).await.unwrap();
+    let path = home.path().join("direct.txt");
+    std::fs::write(&path, "Direct").unwrap();
+    let id = phone.send_paths(peer.id, &[path]).unwrap();
+    let got = laptop
+        .until("direct file", |t| t.phase == Phase::Done)
+        .await;
+    assert!(got.direct);
+    assert_eq!(
+        std::fs::read_to_string(laptop.received("direct.txt")).unwrap(),
+        "Direct"
+    );
+    assert!(phone.transfers().iter().any(|t| t.id == id));
+    tokio::time::timeout(Duration::from_secs(12), async {
+        while !matches!(events.recv().await.unwrap(), Event::RelayWarning(_)) {}
+    })
+    .await
+    .unwrap();
+    assert!(phone.relay_warning().unwrap().contains("relay"));
+    phone.set_relay_url("").await.unwrap();
+    assert!(phone.relay_url().is_empty());
+    assert!(phone.relay_warning().is_none());
+    phone.shutdown().await;
+    laptop.engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn waiting_does_not_send_edits_made_after_queueing() {
+    let (a, mut b) = paired().await;
+    b.engine.shutdown().await;
+    let path = a.file("report.txt", b"approved");
+    let id = a.engine.send_paths(b.engine.id(), &[path]).unwrap();
+    a.file("report.txt", b"approved plus private notes");
+
+    b.engine = start("Ben", b.home.path()).await;
+    b.engine.probe();
+    let sent = a
+        .until("send result", |t| t.id == id && t.phase.is_final())
+        .await;
+    assert_eq!(sent.phase, Phase::Failed);
+    assert!(sent.error.as_ref().unwrap().contains("changed"));
+    assert!(!b.received("report.txt").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn restart_does_not_send_replacement_files() {
+    let (mut a, b) = paired().await;
+    b.engine.shutdown().await;
+    let path = a.file("report", b"selected");
+    a.engine
+        .send_paths(b.engine.id(), std::slice::from_ref(&path))
+        .unwrap();
+    std::fs::rename(&path, path.with_extension("old")).unwrap();
+    a.file("report", b"different contents");
+    a.restart("Ana").await;
+    let item = a.engine.transfers().pop().unwrap();
+    assert_eq!(item.phase, Phase::Failed);
+    assert!(item.error.as_ref().unwrap().contains("changed"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn parking_rejects_edited_borrowed_files() {
+    let (mut a, b) = paired().await;
+    b.engine.shutdown().await;
+    let path = a.file("lent.txt", b"approved");
+    let file = std::fs::File::open(path).unwrap();
+    let source = selo_engine::Source::from_file(file, "lent.txt".into(), None).unwrap();
+    let id = a.engine.send(b.engine.id(), vec![source]).unwrap();
+    a.file("lent.txt", b"edited in another app");
+    a.engine.park();
+    a.restart("Ana").await;
+    let failed = a.engine.transfers().pop().unwrap();
+    assert_eq!(failed.id, id);
+    assert_eq!(failed.phase, Phase::Failed);
+    assert!(failed.error.as_ref().unwrap().contains("changed"));
+    assert!(!selo_engine::queued_for_anyone(&a.home.path().join("data")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mixed_sources_keep_the_original_version_and_failure_until_cleared() {
+    let (mut a, b) = paired().await;
+    b.engine.shutdown().await;
+    let path = a.file("report", b"selected");
+    let report = selo_engine::Source::open(&path, "report".into()).unwrap();
+    let file = std::fs::File::open(a.file("lent", b"copy")).unwrap();
+    let lent = selo_engine::Source::from_file(file, "lent".into(), None).unwrap();
+    let id = a.engine.send(b.engine.id(), vec![report, lent]).unwrap();
+    a.file("report", b"private edits");
+    a.engine.park();
+    let spool = a.engine.spool_dir().join(&id);
+    assert!(spool.exists());
+    a.restart("Ana").await;
+    assert!(!spool.exists());
+    assert!(!selo_engine::queued_for_anyone(&a.home.path().join("data")));
+    a.engine.set_name("Laptop");
+    a.restart("Ana").await;
+    let failed = a.engine.transfers().pop().unwrap();
+    assert_eq!(failed.id, id);
+    assert_eq!(failed.names, ["report", "lent"]);
+    assert_eq!(failed.phase, Phase::Failed);
+    assert!(failed.error.as_ref().unwrap().contains("changed"));
+    a.engine.clear_finished();
+    a.restart("Ana").await;
+    assert!(a.engine.transfers().is_empty());
+}

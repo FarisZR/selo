@@ -1,5 +1,6 @@
 enum Update: Sendable {
     case devices
+    case warning(String)
     case paired(Device)
     case transfer(Transfer)
     case clipboard(ClipboardEvent)
@@ -11,6 +12,7 @@ enum Update: Sendable {
 final class Events: Listener {
     let emit: @Sendable (Update) -> Void
     init(_ emit: @escaping @Sendable (Update) -> Void) { self.emit = emit }
+    func onRelayWarning(message: String) { emit(.warning(message)) }
     func onDevicesChanged() { emit(.devices) }
     func onPaired(device: Device) { emit(.paired(device)) }
     func onFeaturesChanged(features: Features) { emit(.devices) }

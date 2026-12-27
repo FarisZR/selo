@@ -189,6 +189,9 @@ struct HomeView: View {
                             } else { Text("\(targets.count) devices") }
                         }
                         .font(.subheadline).foregroundStyle(.secondary)
+                        if let one, !one.versionNote.isEmpty {
+                            Text(one.versionNote).font(.footnote).foregroundStyle(.secondary)
+                        }
                     }
                     Spacer(minLength: 0)
                 }

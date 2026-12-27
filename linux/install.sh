@@ -17,6 +17,7 @@ METAINFO_DST="${DATA_HOME}/metainfo/${APP_ID}.metainfo.xml"
 ICON_FULL_DST="${DATA_HOME}/icons/hicolor/scalable/apps/${APP_ID}.svg"
 ICON_SYMB_DST="${DATA_HOME}/icons/hicolor/symbolic/apps/${APP_ID}-symbolic.svg"
 DBUS_SVC_DST="${DATA_HOME}/dbus-1/services/${APP_ID}.service"
+CONTROL_DST="${DATA_HOME}/dbus-1/services/${APP_ID}.Control.service"
 SYSTEMD_DST="${CONFIG_HOME}/systemd/user/selo.service"
 EXT_DST="${DATA_HOME}/gnome-shell/extensions/${EXT_UUID}"
 NAUTILUS_DST="${DATA_HOME}/nautilus-python/extensions/selo-nautilus.py"
@@ -64,8 +65,7 @@ nautilus_python_package() {
     case " $distro $like " in
         *" fedora "*|*" rhel "*|*" centos "*) printf '%s' "nautilus-python" ;;
         *" debian "*|*" ubuntu "*) printf '%s' "python3-nautilus" ;;
-        *" arch "*) printf '%s' "python-nautilus" ;;
-        *" suse "*) printf '%s' "nautilus-extension-python" ;;
+        *" suse "*|*" opensuse "*) printf '%s' "python-nautilus-common-files" ;;
         *) printf '%s' "nautilus-python" ;;
     esac
 }
@@ -109,6 +109,9 @@ install_cli() {
     sed "s|/usr/bin/selo|${bin_esc}/selo|g" \
         "${SCRIPT_DIR}/data/${APP_ID}.service" > "${DBUS_SVC_DST}"
     chmod 644 "${DBUS_SVC_DST}"
+    sed "s|/usr/bin/selo|${bin_esc}/selo|g" \
+        "${SCRIPT_DIR}/data/${APP_ID}.Control.service" > "${CONTROL_DST}"
+    chmod 644 "${CONTROL_DST}"
 
     sed "s|/usr/bin/selo|${bin_esc}/selo|g" \
         "${SCRIPT_DIR}/data/selo.service" > "${SYSTEMD_DST}"
@@ -132,6 +135,7 @@ uninstall_cli() {
     rm -f \
         "${BIN_DIR}/selo" \
         "${DBUS_SVC_DST}" \
+        "${CONTROL_DST}" \
         "${SYSTEMD_DST}"
 
     if command -v systemctl >/dev/null 2>&1; then
@@ -142,6 +146,10 @@ uninstall_cli() {
 }
 
 install_gnome() {
+    if [ -L "$EXT_DST" ] || [ -L "$NAUTILUS_DST" ]; then
+        printf '%s\n' 'Remove the existing GNOME integration links before installing from source.' >&2
+        exit 1
+    fi
     mkdir -p \
         "${BIN_DIR}" \
         "${APP_DATA_DIR}" \
@@ -153,7 +161,7 @@ install_gnome() {
         "${DATA_HOME}/nautilus-python/extensions"
 
     install -m 755 "${SCRIPT_DIR}/app/selo-app" "${BIN_DIR}/selo-app"
-    for js in main.js bus.js window.js qr.js service.js; do
+    for js in main.js bus.js window.js qr.js; do
         install -m 644 "${SCRIPT_DIR}/app/${js}" "${APP_DATA_DIR}/${js}"
     done
 
@@ -190,7 +198,7 @@ install_gnome() {
         printf 'For the Files context menu, install %s and restart Files.\n' "$pkg"
     fi
     if ! command -v selo >/dev/null 2>&1 && [ ! -x "${BIN_DIR}/selo" ]; then
-        printf 'Install the CLI separately with `./linux/install.sh --cli` or `brew install --cask fariszr/tap/selo-cli`.\n'
+        printf 'Install the CLI separately with `./linux/install.sh --cli` or `brew install --cask fariszr/tap/selo`.\n'
     fi
 }
 

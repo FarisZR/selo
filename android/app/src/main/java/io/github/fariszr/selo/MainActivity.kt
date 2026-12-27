@@ -25,9 +25,9 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
-import androidx.lifecycle.lifecycleScope
 import io.github.fariszr.selo.engine.Device
 import io.github.fariszr.selo.ui.MainScreen
+import io.github.fariszr.selo.ui.RequestLocalNetwork
 import io.github.fariszr.selo.ui.PairingScreen
 import io.github.fariszr.selo.ui.SettingsSheet
 import io.github.fariszr.selo.ui.SeloTheme
@@ -55,10 +55,10 @@ class MainActivity : ComponentActivity() {
     private var showPairing by mutableStateOf(false)
     private var showSettings by mutableStateOf(false)
     private var showSetup by mutableStateOf(false)
+    private var receiveLink by mutableStateOf<String?>(null)
     private var pendingDeepLink by mutableStateOf<String?>(null)
     private var pendingShortcutDeviceId by mutableStateOf<String?>(null)
     private var pendingShare by mutableStateOf<PendingShare?>(null)
-    private var pickingFilesForDevice = false
 
     @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -132,7 +132,6 @@ class MainActivity : ComponentActivity() {
                 ) { uris ->
                     val target = pickTargetDevice
                     pickTargetDevice = null
-                    pickingFilesForDevice = false
                     if (target == null || uris.isEmpty()) return@rememberLauncherForActivityResult
                     scope.launch {
                         val result = withContext(Dispatchers.IO) {
@@ -163,7 +162,6 @@ class MainActivity : ComponentActivity() {
                             maybeShowSetup()
                         }
                         Push.ensureRegistered(this@MainActivity, this@MainActivity, core)
-                        core.probe()
                     }
                 }
 
@@ -173,10 +171,10 @@ class MainActivity : ComponentActivity() {
                     val device = devices.firstOrNull { it.id == id } ?: return@LaunchedEffect
                     pendingShortcutDeviceId = null
                     pickTargetDevice = device
-                    pickingFilesForDevice = true
                     filePicker.launch("*/*")
                 }
 
+                RequestLocalNetwork(showPairing || pendingDeepLink != null)
                 if (showPairing) {
                     PairingScreen(
                         core = core,
@@ -197,6 +195,8 @@ class MainActivity : ComponentActivity() {
                 } else {
                     val missingItems = setupState.missingItems(features)
                     MainScreen(
+                        receiveLink = receiveLink,
+                        onLinkHandled = { receiveLink = null },
                         devices = devices,
                         transfers = transfers,
                         missingPermissionsSummary = if (!setupDismissed && missingItems.isNotEmpty()) {
@@ -211,7 +211,6 @@ class MainActivity : ComponentActivity() {
                         },
                         onDeviceClick = { device ->
                             pickTargetDevice = device
-                            pickingFilesForDevice = true
                             filePicker.launch("*/*")
                         },
                         onSendText = { device, text ->
@@ -414,18 +413,11 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         seloCore.setForeground(true)
         lease = seloCore.acquire("MainActivity")
+        ConnectionService.refresh(this)
         try {
             getSystemService(ClipboardManager::class.java)
                 ?.addPrimaryClipChangedListener(clipChangedListener)
         } catch (_: Throwable) {
-        }
-        if (!pickingFilesForDevice) {
-            lifecycleScope.launch {
-                try {
-                    seloCore.probe()
-                } catch (_: Throwable) {
-                }
-            }
         }
     }
 
@@ -464,7 +456,12 @@ class MainActivity : ComponentActivity() {
         when (intent.action) {
             Intent.ACTION_VIEW -> {
                 val data = intent.data
-                if (data?.scheme == "selo" && data.host == "pair") {
+                if (data?.scheme == "selo" && data.host == "receive") {
+                    showPairing = false
+                    showSetup = false
+                    showSettings = false
+                    receiveLink = data.toString()
+                } else if (data?.scheme == "selo" && data.host == "pair") {
                     pendingDeepLink = data.toString()
                 }
             }

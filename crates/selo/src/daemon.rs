@@ -41,11 +41,7 @@ pub async fn run() -> Result<()> {
         resident: true,
     })
     .await?;
-    let bus = bus::session_builder()
-        .name(bus::NAME)
-        .build()
-        .await
-        .context("Selo is already running")?;
+    let bus = bus::session_builder().build().await?;
     let muter = Arc::new(CallMuter::with_bus(bus.clone()));
     bus.object_server()
         .at(
@@ -57,6 +53,10 @@ pub async fn run() -> Result<()> {
         )
         .await?;
     let service: InterfaceRef<Service> = bus.object_server().interface(bus::PATH).await?;
+    // The desktop app calls ListDevices as soon as the name appears.
+    bus.request_name(bus::NAME)
+        .await
+        .context("Selo is already running")?;
     info!("{} is ready", engine.name());
 
     let events = tokio::spawn(forward(engine.clone(), bus, service, muter.clone()));
@@ -69,6 +69,8 @@ pub async fn run() -> Result<()> {
         }
     });
     engine.announce_ready();
+    let connections = engine.clone();
+    tokio::spawn(async move { connections.watch_peers(true).await });
 
     let mut terminate = signal(SignalKind::terminate())?;
     tokio::select! {
@@ -92,6 +94,14 @@ async fn forward(
     let notifier = Arc::new(Notifier::new(&bus, service.clone(), engine, muter).await?);
     tokio::spawn({
         let notifier = notifier.clone();
+        async move {
+            if let Err(e) = crate::desktop::watch(bus, &notifier).await {
+                warn!("Desktop integration is unavailable: {e}");
+            }
+        }
+    });
+    tokio::spawn({
+        let notifier = notifier.clone();
         async move { notifier.run().await }
     });
     let emitter = service.signal_emitter();
@@ -99,6 +109,11 @@ async fn forward(
     let mut told = HashSet::new();
     loop {
         match events.recv().await {
+            Ok(Event::RelayWarning(message)) => {
+                warn!("{message}");
+                Service::relay_warning(emitter, &message).await?;
+                notifier.relay_warning(&message).await;
+            }
             Ok(Event::PeersChanged) => Service::devices_changed(emitter).await?,
             Ok(Event::Paired(peer)) => {
                 Service::paired(emitter, &peer.name).await?;

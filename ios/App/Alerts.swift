@@ -34,7 +34,7 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
         let item = event.notification
         show("\(event.deviceId):\(item.id)", title: "\(item.app) · \(event.deviceName)",
              body: [item.title, item.text].filter { !$0.isEmpty }.joined(separator: "\n"),
-             category: "mirror", info: ["peer": event.deviceId, "id": item.id])
+             category: "mirror", info: ["peer": event.deviceId, "id": item.dismissId ?? item.id])
     }
 
     static func call(_ event: CallEvent) {

@@ -26,16 +26,24 @@ impl PairLink {
     }
 
     pub fn encode(&self) -> Result<String> {
+        self.encode_as(PREFIX)
+    }
+
+    pub fn encode_as(&self, prefix: &str) -> Result<String> {
         Ok(format!(
-            "{PREFIX}{}",
+            "{prefix}{}",
             BASE64URL_NOPAD.encode(&postcard::to_allocvec(self)?)
         ))
     }
 
     pub fn decode(link: &str) -> Result<Self> {
+        Self::decode_as(link, PREFIX)
+    }
+
+    pub fn decode_as(link: &str, prefix: &str) -> Result<Self> {
         let data = link
             .trim()
-            .strip_prefix(PREFIX)
+            .strip_prefix(prefix)
             .context("This is not a Selo pairing code")?;
         let bytes = BASE64URL_NOPAD
             .decode(data.as_bytes())

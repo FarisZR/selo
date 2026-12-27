@@ -13,21 +13,24 @@ mod continuity;
 mod engine;
 mod files;
 mod mesh;
+mod once;
 mod pairing;
 mod proto;
+mod relay;
 mod store;
 mod transfer;
 mod wake;
 
 use std::{path::PathBuf, sync::Arc};
 
-pub use continuity::{decode_wake_payload, wake_sender};
+pub use continuity::{decode_wake_payload, dispatch_inline, wake_sender};
 pub use engine::{Engine, needs_sync, queued_for_anyone, wake_is_ready_notice};
 pub use files::{Source, spool};
 pub use iroh::{EndpointId, RelayUrl};
 pub use proto::{
     CallAlert, CallPhase, Clipboard, DeviceKind, Features, RemoteNotification, WakePayload,
 };
+pub use store::NotificationApps;
 
 pub struct Config {
     /// Private to this user: holds the device key.
@@ -37,9 +40,8 @@ pub struct Config {
     pub default_name: String,
     pub kind: DeviceKind,
     pub network: Network,
-    /// The engine runs all day, as in a daemon: it lets idle connections go
-    /// and asks around on the local network rarely, though it still answers
-    /// at once. An app that starts an engine only when needed says `false`.
+    /// Desktop daemons advertise on the LAN and expire idle desktop links.
+    /// Mobile clients manage connections through `watch_peers` and may park.
     pub resident: bool,
 }
 
@@ -56,6 +58,8 @@ pub struct Peer {
     pub name: String,
     pub kind: DeviceKind,
     pub connected: bool,
+    /// Empty until direct contact, or when both versions match.
+    pub version_note: String,
     pub share: Features,
 }
 
@@ -132,6 +136,8 @@ pub enum Event {
     Paired(Peer),
     /// The device key for wake-ups was replaced; register for push again.
     WakeKeyChanged,
+    /// A connection problem reported by the relay.
+    RelayWarning(String),
     Transfer(Arc<Transfer>),
     Clipboard(ClipboardEvent),
     Notification(NotificationEvent),

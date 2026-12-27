@@ -16,12 +16,10 @@ class ProcessTextClipboardActivity : ComponentActivity() {
         val message = if (seloCore.cachedDevices().isEmpty()) {
             "No paired devices"
         } else {
-            val status = ClipboardSync.pushText(
+            val status = ClipboardSync.sendSelection(
                 this,
                 seloCore,
                 text,
-                explicit = true,
-                keepAliveService = true,
                 onDelivered = { ok ->
                     Handler(Looper.getMainLooper()).post {
                         Toast.makeText(

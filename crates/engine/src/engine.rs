@@ -12,14 +12,15 @@ use anyhow::{Context, Result, anyhow, bail};
 use data_encoding::HEXLOWER;
 use futures_util::StreamExt;
 use iroh::{
-    Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey, TransportAddr,
+    Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey, TransportAddr, Watcher,
+    address_lookup::AddressLookup,
     endpoint::{
         Connection, ConnectionError, QuicTransportConfig, RecvStream, SendStream, VarInt, presets,
     },
 };
 use iroh_mdns_address_lookup::{DiscoveryEvent, MdnsAddressLookup};
-use tokio::sync::broadcast;
-use tokio_util::sync::CancellationToken;
+use tokio::sync::{Notify, broadcast, watch};
+use tokio_util::{sync::CancellationToken, task::AbortOnDropHandle};
 use tracing::{debug, info, warn};
 
 use crate::{
@@ -31,12 +32,16 @@ use crate::{
     proto::{
         self, ALPN_INTRO, ALPN_LINK, ALPN_PAIR, DeviceInfo, Msg, TOPIC_WAKE, Wake, WakeTarget,
     },
-    store::{Queued, QueuedFile, Store, clean_name, load_or_create_key},
+    store::{FailedSend, PeerVersion, Queued, Store, clean_name, load_or_create_key},
     transfer::Job,
     wake::{self, PushResult, Urgency},
 };
 
 pub(crate) const DIAL_TIMEOUT: Duration = Duration::from_secs(10);
+/// Shorter timeout for the relay-first attempt so an offline LAN peer falls
+/// back to direct IP and mDNS quickly.
+const RELAY_DIAL_TIMEOUT: Duration = Duration::from_secs(5);
+const LAN_DIAL_TIMEOUT: Duration = Duration::from_secs(3);
 /// How long to look for a peer that can only be dialled.
 const LINK_TIMEOUT: Duration = Duration::from_secs(20);
 /// A sleeping phone needs time for the push, its start, and its dial back.
@@ -71,15 +76,44 @@ pub struct Engine {
     pub(crate) inner: Arc<Inner>,
 }
 
+#[derive(Clone)]
+enum LinkOutcome {
+    Connected(Connection),
+    NotPaired,
+    Failed(String),
+}
+
+struct DialInFlight {
+    result: watch::Receiver<Option<LinkOutcome>>,
+    wake: Arc<Notify>,
+}
+
+// A timeout, network change or incoming connection can cancel a LAN retry
+// at either await. The normal link task takes ownership only after greeting.
+struct LocalDial(Option<Endpoint>);
+
+impl Drop for LocalDial {
+    fn drop(&mut self) {
+        if let Some(endpoint) = self.0.take() {
+            tokio::spawn(async move { endpoint.close().await });
+        }
+    }
+}
+
 pub(crate) struct Inner {
     pub config: Config,
     pub store: Mutex<Store>,
     secret_key: SecretKey,
-    endpoint: Endpoint,
+    pub endpoint: Endpoint,
+    pub invitation: Mutex<Option<crate::once::Invitation>>,
+    pub relay: Mutex<crate::relay::RelayHealth>,
+    pub relay_change: tokio::sync::Mutex<()>,
+    pub relay_changed: Notify,
+    network_changed: Notify,
     http: reqwest::Client,
     links: Mutex<HashMap<EndpointId, Connection>>,
     linked: broadcast::Sender<EndpointId>,
-    dialing: Mutex<HashMap<EndpointId, Arc<tokio::sync::Mutex<()>>>>,
+    dialing: Mutex<HashMap<EndpointId, DialInFlight>>,
     wakes: Mutex<HashMap<EndpointId, (Instant, Duration)>>,
     readied: Mutex<HashMap<EndpointId, Instant>>,
     pub jobs: Mutex<Vec<Arc<Job>>>,
@@ -98,6 +132,7 @@ impl Drop for Pending {
     fn drop(&mut self) {
         self.0.pending.fetch_sub(1, Ordering::Relaxed);
         self.0.touch();
+        self.0.check_relay();
     }
 }
 
@@ -116,7 +151,8 @@ impl Engine {
             .max_idle_timeout(Some(Duration::from_secs(20).try_into()?))
             .build();
         let builder = match &config.network {
-            Network::Internet { relays } if relays.is_empty() => Endpoint::builder(presets::N0),
+            Network::Internet { relays } if relays.is_empty() => Endpoint::builder(presets::N0)
+                .relay_mode(crate::relay::mode(store.state.relay.clone())),
             Network::Internet { relays } => {
                 Endpoint::builder(presets::N0).relay_mode(RelayMode::custom(relays.iter().cloned()))
             }
@@ -127,21 +163,18 @@ impl Engine {
             .alpns(vec![
                 ALPN_LINK.to_vec(),
                 ALPN_PAIR.to_vec(),
+                proto::ALPN_ONCE.to_vec(),
                 ALPN_INTRO.to_vec(),
             ])
             .transport_config(transport)
             .bind()
             .await
             .context("could not open a network socket")?;
-        if matches!(config.network, Network::Internet { .. }) {
-            // Finds peers on the same network without the internet. The library
-            // would ask every 700 ms, which is far too chatty for a daemon.
+        if config.resident && matches!(config.network, Network::Internet { .. }) {
+            // Desktop daemons advertise for their whole lifetime. Phones
+            // advertise only while their connection service holds the link.
             match MdnsAddressLookup::builder()
-                .discovery_cadence(if config.resident {
-                    Duration::from_secs(120)
-                } else {
-                    Duration::from_secs(1)
-                })
+                .discovery_cadence(Duration::from_secs(120))
                 .build(endpoint.id())
             {
                 Ok(mdns) => endpoint.address_lookup()?.add(mdns),
@@ -155,11 +188,17 @@ impl Engine {
             .build()?;
 
         let queue = std::mem::take(&mut store.state.queue);
+        let failures = store.state.failed_sends.clone();
         let inner = Arc::new(Inner {
             config,
             store: Mutex::new(store),
             secret_key: key,
             endpoint,
+            invitation: Default::default(),
+            relay: Default::default(),
+            relay_change: Default::default(),
+            relay_changed: Notify::new(),
+            network_changed: Notify::new(),
             http,
             links: Default::default(),
             linked: broadcast::channel(64).0,
@@ -175,9 +214,20 @@ impl Engine {
             started: tokio::time::Instant::now(),
             shutdown: CancellationToken::new(),
         });
+        for failure in failures {
+            inner.add_job(Job::from_failure(failure));
+        }
+        // No transfer may rewrite the queue until the entire batch is in memory.
+        if !queue.is_empty() {
+            let pending: Vec<_> = queue.into_iter().filter_map(|q| inner.resume(q)).collect();
+            inner.save_queue();
+            for job in pending {
+                tokio::spawn(inner.clone().run_outgoing(job));
+            }
+        }
         tokio::spawn(inner.clone().accept_loop());
-        for queued in queue {
-            inner.resume(queued);
+        if matches!(inner.config.network, Network::Internet { .. }) {
+            tokio::spawn(inner.clone().watch_relay());
         }
         Ok(Self { inner })
     }
@@ -231,7 +281,8 @@ impl Engine {
                 id: p.id,
                 name: p.name.clone(),
                 kind: p.kind,
-                connected: links.contains_key(&p.id),
+                connected: links.get(&p.id).is_some_and(|c| c.close_reason().is_none()),
+                version_note: p.version.note(),
                 share: p.share,
             })
             .collect()
@@ -254,6 +305,7 @@ impl Engine {
             .lock()
             .unwrap()
             .retain(|j| !j.snapshot().phase.is_final());
+        self.inner.save_queue();
     }
 
     /// Opens this device for pairing and returns the link to show. Each link
@@ -291,6 +343,7 @@ impl Engine {
             .await
             {
                 Ok(Ok(conn)) => break conn,
+                Ok(Err(e)) if proto::incompatible(&e) => bail!(proto::UPDATE_BOTH),
                 Ok(Err(e)) => {
                     warn!(
                         peer = %link.addr.id.fmt_short(),
@@ -397,14 +450,15 @@ impl Engine {
         if sources.is_empty() {
             bail!("there are no files to send");
         }
-        self.inner.enqueue(peer, new_id(), sources, None)
+        self.inner.enqueue(peer, new_id(), sources, None, None)
     }
 
     pub fn send_text(&self, peer: EndpointId, text: String) -> Result<String> {
         if text.len() > 4 * 1024 * 1024 {
             bail!("this text is too long, send it as a file");
         }
-        self.inner.enqueue(peer, new_id(), Vec::new(), Some(text))
+        self.inner
+            .enqueue(peer, new_id(), Vec::new(), Some(text), None)
     }
 
     /// Sends the same files to several devices, one transfer each.
@@ -454,7 +508,7 @@ impl Engine {
                 prepared.push((peer, id, sources));
             }
             for (peer, id, sources) in prepared {
-                ids.push(self.inner.enqueue(peer, id, sources, None)?);
+                ids.push(self.inner.enqueue(peer, id, sources, None, None)?);
             }
             Ok(())
         };
@@ -505,7 +559,11 @@ impl Engine {
         let jobs = self.inner.jobs.lock().unwrap().clone();
         for job in jobs {
             if let Err(e) = job.park(&self.spool_dir()) {
-                warn!("could not keep transfer for later: {e:#}");
+                job.fail(
+                    &self.inner,
+                    format!("Could not keep transfer for later: {e:#}"),
+                );
+                job.cancel.cancel();
             }
         }
         self.inner.save_queue();
@@ -592,6 +650,61 @@ impl Engine {
         }
     }
 
+    /// Keep links up for the open app or its background service. A desktop
+    /// helps phones reconnect, but still lets idle desktop links expire.
+    pub async fn watch_peers(&self, persistent: bool) {
+        // The phone may change modes without restarting the endpoint. Keep
+        // the advertiser's lifetime tied to the service, not to a transfer.
+        let _advertiser = (persistent
+            && !self.inner.config.resident
+            && matches!(self.inner.config.network, Network::Internet { .. }))
+        .then(|| {
+            let endpoint = self.inner.endpoint.clone();
+            AbortOnDropHandle::new(tokio::spawn(async move {
+                let mdns = match MdnsAddressLookup::builder()
+                    .discovery_cadence(Duration::from_secs(120))
+                    .build(endpoint.id())
+                {
+                    Ok(mdns) => mdns,
+                    Err(e) => return warn!("local discovery is off: {e}"),
+                };
+                let mut addresses = endpoint.watch_addr().stream();
+                while let Some(addr) = addresses.next().await {
+                    mdns.publish(&addr.into());
+                }
+            }))
+        });
+        let mut events = self.events();
+        let mut watching = HashMap::new();
+        loop {
+            let mut peers = self.peers();
+            if self.inner.config.resident {
+                peers.retain(|peer| peer.kind.mobile());
+            }
+            watching.retain(|id, _| peers.iter().any(|p| p.id == *id));
+            for peer in peers {
+                watching.entry(peer.id).or_insert_with(|| {
+                    let inner = self.inner.clone();
+                    AbortOnDropHandle::new(tokio::spawn(inner.watch_peer(peer, persistent)))
+                });
+            }
+            loop {
+                tokio::select! {
+                    _ = self.inner.shutdown.cancelled() => return,
+                    _ = self.inner.network_changed.notified() => {
+                        watching.clear();
+                        break;
+                    }
+                    event = events.recv() => match event {
+                        Ok(Event::PeersChanged) | Err(broadcast::error::RecvError::Lagged(_)) => break,
+                        Err(broadcast::error::RecvError::Closed) => return,
+                        _ => {}
+                    },
+                }
+            }
+        }
+    }
+
     /// Handles the decrypted body of a wake-up push.
     pub fn handle_wake(&self, body: &[u8]) -> Result<()> {
         let wake: Wake = serde_json::from_slice(body)?;
@@ -657,6 +770,7 @@ impl Engine {
     /// notice by itself.
     pub async fn network_changed(&self) {
         self.inner.endpoint.network_change().await;
+        self.inner.network_changed.notify_one();
     }
 }
 
@@ -666,6 +780,7 @@ impl Inner {
     }
 
     pub fn emit(&self, event: Event) {
+        self.check_relay();
         let _ = self.events.send(event);
     }
 
@@ -706,6 +821,8 @@ impl Inner {
         DeviceInfo {
             name,
             kind: self.config.kind,
+            version: Some(env!("CARGO_PKG_VERSION").into()),
+            private_clipboard: true,
             addr,
             wake,
             accepts,
@@ -992,7 +1109,7 @@ impl Inner {
     }
 
     fn update_peer(&self, id: &EndpointId, mut device: DeviceInfo, sent_wake: &Option<WakeTarget>) {
-        let renamed = {
+        let visible_change = {
             let mut store = self.store.lock().unwrap();
             let informed = store.state.wake == *sent_wake;
             let Some(peer) = store.peer_mut(id) else {
@@ -1005,17 +1122,22 @@ impl Inner {
             }
             let name = clean_name(&device.name);
             let accepts = device.accepts.unwrap_or_default();
-            let renamed = peer.name != name || peer.kind != device.kind;
-            let changed = renamed
+            let version = PeerVersion::from_greeting(device.version.as_deref());
+            let visible_change =
+                peer.name != name || peer.kind != device.kind || peer.version != version;
+            let changed = visible_change
                 || peer.addr.addrs != device.addr.addrs
                 || peer.wake != device.wake
                 || peer.informed != informed
+                || peer.private_clipboard != device.private_clipboard
                 || peer.accepts != accepts;
             if !changed {
                 return;
             }
             peer.name = name;
             peer.kind = device.kind;
+            peer.version = version;
+            peer.private_clipboard = device.private_clipboard;
             peer.addr = EndpointAddr {
                 id: *id,
                 addrs: device.addr.addrs,
@@ -1024,9 +1146,9 @@ impl Inner {
             peer.informed = informed;
             peer.accepts = accepts;
             store.save_logged();
-            renamed
+            visible_change
         };
-        if renamed {
+        if visible_change {
             self.emit(Event::PeersChanged);
         }
     }
@@ -1038,7 +1160,11 @@ impl Inner {
             let this = self.clone();
             tokio::spawn(async move {
                 let Ok(conn) = incoming.await else { return };
-                if conn.alpn() == ALPN_PAIR {
+                if conn.alpn() == proto::ALPN_ONCE {
+                    if let Err(e) = this.receive_once(&conn).await {
+                        debug!("one-time transfer stopped: {e:#}");
+                    }
+                } else if conn.alpn() == ALPN_PAIR {
                     if let Err(e) = this.host_pairing(&conn).await {
                         warn!(peer = %conn.remote_id().fmt_short(), "pairing refused: {e:#}");
                         conn.close(proto::CLOSE_NOT_PAIRED, b"refused");
@@ -1049,7 +1175,7 @@ impl Inner {
                         conn.close(proto::CLOSE_NOT_PAIRED, b"refused");
                     }
                 } else if this.store.lock().unwrap().peer(&conn.remote_id()).is_some() {
-                    this.adopt(conn);
+                    this.adopt(conn, None);
                 } else {
                     conn.close(proto::CLOSE_NOT_PAIRED, b"not paired");
                 }
@@ -1118,9 +1244,21 @@ impl Inner {
             .cloned()
     }
 
+    fn expire_idle(&self, id: EndpointId) -> bool {
+        // Phones manage their own connection lifetime according to their mode.
+        self.config.resident
+            && self
+                .store
+                .lock()
+                .unwrap()
+                .peer(&id)
+                .is_none_or(|p| !p.kind.mobile())
+    }
+
     /// Serves a connection to a paired device until it closes.
-    fn adopt(self: &Arc<Self>, conn: Connection) {
+    fn adopt(self: &Arc<Self>, conn: Connection, direct: Option<Endpoint>) {
         let id = conn.remote_id();
+        let expire_idle = self.expire_idle(id);
         debug!(peer = %id.fmt_short(), "linked");
         self.links.lock().unwrap().insert(id, conn.clone());
         self.wakes.lock().unwrap().remove(&id);
@@ -1133,6 +1271,7 @@ impl Inner {
             let mut idle_since = Instant::now();
             loop {
                 tokio::select! {
+                    _ = this.shutdown.cancelled() => break,
                     stream = conn.accept_bi() => match stream {
                         Ok((send, recv)) => {
                             idle_since = Instant::now();
@@ -1149,7 +1288,7 @@ impl Inner {
                             break;
                         }
                     },
-                    _ = tokio::time::sleep(IDLE_LINK / 2), if this.config.resident => {
+                    _ = tokio::time::sleep(IDLE_LINK / 2), if expire_idle => {
                         if this.is_transferring(&id) {
                             idle_since = Instant::now();
                         } else if idle_since.elapsed() > IDLE_LINK {
@@ -1157,6 +1296,9 @@ impl Inner {
                         }
                     }
                 }
+            }
+            if let Some(endpoint) = direct {
+                endpoint.close().await;
             }
             {
                 let mut links = this.links.lock().unwrap();
@@ -1249,23 +1391,115 @@ impl Inner {
         Ok(())
     }
 
-    /// Returns a connection to `id`: the current one, one we dial, or one the
-    /// peer opens because `wake` pushed it awake.
-    pub async fn link(self: &Arc<Self>, id: EndpointId, wake: bool) -> Result<Connection> {
-        if let Some(conn) = self.live(&id) {
-            return Ok(conn);
+    async fn watch_peer(self: Arc<Self>, peer: Peer, persistent: bool) {
+        // A transient list view only needs one probe for a sleeping phone.
+        // In persistent mode either phone can lose a link without changing
+        // networks. Recover it, but never send a push just to check presence.
+        if peer.kind.mobile() && !persistent {
+            let _ = self.link(peer.id, false).await;
+            return;
         }
-        let gate = self.dialing.lock().unwrap().entry(id).or_default().clone();
-        let _gate = gate.lock().await;
+        let max_retry = Duration::from_secs(if persistent { 600 } else { 60 });
+        let mut retry = Duration::from_secs(2);
+        if self.config.resident {
+            // On asymmetric routes the phone may only be reachable from
+            // here. Give its own dial a head start to avoid duplicate links.
+            tokio::select! {
+                _ = self.until_linked(peer.id) => {}
+                _ = tokio::time::sleep(retry) => {}
+            }
+        }
+        loop {
+            match self.link(peer.id, false).await {
+                Ok(conn) => {
+                    tokio::select! {
+                        _ = conn.closed() => {}
+                        _ = self.replaced(&conn) => continue,
+                    }
+                    retry = Duration::from_secs(2);
+                }
+                Err(e) if e.is::<NotPaired>() => return,
+                Err(_) if persistent => retry = retry.max(Duration::from_secs(30)),
+                Err(_) => {}
+            }
+            tokio::select! {
+                _ = self.until_linked(peer.id) => {}
+                _ = tokio::time::sleep(retry) => {}
+            }
+            retry = (retry * 2).min(max_retry);
+        }
+    }
+
+    /// Returns a connection to `id`: the current one, one we dial, or one the
+    /// peer opens because `wake` pushed it awake. Concurrent callers coalesce
+    /// onto a single in-flight attempt instead of stacking timeouts.
+    pub async fn link(self: &Arc<Self>, id: EndpointId, wake: bool) -> Result<Connection> {
+        loop {
+            if let Some(conn) = self.live(&id) {
+                return Ok(conn);
+            }
+            // The sender lives only in the dialing task. If it is cancelled,
+            // a waiter takes over instead of waiting on an abandoned dial.
+            let (leader, mut rx) = {
+                let mut dialing = self.dialing.lock().unwrap();
+                dialing.retain(|_, dial| dial.result.has_changed().is_ok());
+                if let Some(dial) = dialing.get(&id) {
+                    if wake {
+                        dial.wake.notify_one();
+                    }
+                    (None, dial.result.clone())
+                } else {
+                    let (tx, result) = watch::channel(None);
+                    let notify = Arc::new(Notify::new());
+                    dialing.insert(
+                        id,
+                        DialInFlight {
+                            result: result.clone(),
+                            wake: notify.clone(),
+                        },
+                    );
+                    (Some((tx, notify)), result)
+                }
+            };
+            if let Some((tx, notify)) = leader {
+                let result = self.run_link(id, wake, notify).await;
+                let outcome = match &result {
+                    Ok(conn) => LinkOutcome::Connected(conn.clone()),
+                    Err(e) if e.is::<NotPaired>() => LinkOutcome::NotPaired,
+                    Err(e) => LinkOutcome::Failed(format!("{e:#}")),
+                };
+                self.dialing.lock().unwrap().remove(&id);
+                tx.send_replace(Some(outcome));
+                return result;
+            }
+            if let Ok(result) = rx.wait_for(Option::is_some).await {
+                match result.as_ref().unwrap() {
+                    LinkOutcome::Connected(conn) if conn.close_reason().is_none() => {
+                        return Ok(conn.clone());
+                    }
+                    LinkOutcome::Connected(_) => continue,
+                    LinkOutcome::NotPaired => return Err(NotPaired.into()),
+                    LinkOutcome::Failed(msg) => return Err(anyhow!("{msg}")),
+                }
+            }
+        }
+    }
+
+    async fn run_link(
+        self: &Arc<Self>,
+        id: EndpointId,
+        initial_wake: bool,
+        wake_notify: Arc<Notify>,
+    ) -> Result<Connection> {
         let mut linked = self.linked.subscribe();
         if let Some(conn) = self.live(&id) {
             return Ok(conn);
         }
-        let can_wake = {
+        let (can_wake, mobile_peer) = {
             let store = self.store.lock().unwrap();
-            store.peer(&id).ok_or(NotPaired)?.wake.is_some()
+            let peer = store.peer(&id).ok_or(NotPaired)?;
+            (peer.wake.is_some(), peer.kind.mobile())
         };
-        let wake = wake && can_wake;
         let inbound = async {
             loop {
                 match linked.recv().await {
@@ -1280,19 +1514,62 @@ impl Inner {
             }
         };
         let dial = async {
+            let mut first_mobile_attempt =
+                !self.config.resident && matches!(self.config.network, Network::Internet { .. });
             loop {
-                match self.dial(id).await {
+                let addr = {
+                    let store = self.store.lock().unwrap();
+                    store.peer(&id).ok_or(NotPaired)?.addr.clone()
+                };
+                // Give iroh direct addresses immediately on a likely shared
+                // network. Elsewhere, stale private routes can stall the handshake.
+                let first = std::mem::take(&mut first_mobile_attempt);
+                let relay_first = first
+                    && addr.relay_urls().next().is_some()
+                    && lan_only(&self.endpoint.addr(), &addr).is_empty();
+                let attempt = if relay_first {
+                    self.dial_at(relay_only(&addr), RELAY_DIAL_TIMEOUT).await
+                } else if first {
+                    self.dial_at(addr.clone(), LAN_DIAL_TIMEOUT).await
+                } else {
+                    self.dial_at(addr.clone(), DIAL_TIMEOUT).await
+                };
+                match attempt {
                     Ok(conn) => return Ok(conn),
                     Err(e) if e.is::<NotPaired>() => return Err(e),
-                    Err(e) => debug!(peer = %id.fmt_short(), "dial failed: {e:#}"),
+                    Err(e) => {
+                        debug!(peer = %id.fmt_short(), "dial failed: {e:#}");
+                    }
                 }
-                tokio::time::sleep(Duration::from_secs(2)).await;
+                if first {
+                    // Android may have acquired the Wi-Fi address during the first try.
+                    let local = lan_only(&self.endpoint.addr(), &addr);
+                    if !local.is_empty() {
+                        match tokio::time::timeout(LAN_DIAL_TIMEOUT, self.dial_local(local)).await {
+                            Ok(Ok(conn)) => return Ok(conn),
+                            Ok(Err(e)) => {
+                                debug!(peer = %id.fmt_short(), "local retry failed: {e:#}")
+                            }
+                            Err(_) => debug!(peer = %id.fmt_short(), "local retry timed out"),
+                        }
+                    }
+                }
+                if !relay_first {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                }
             }
         };
         let scout = async {
-            if self.config.resident && matches!(self.config.network, Network::Internet { .. }) {
-                // Most of the time the address we know is right.
-                tokio::time::sleep(SCOUT_AFTER).await;
+            if matches!(self.config.network, Network::Internet { .. }) {
+                // On resident daemons the known address is usually right; on
+                // mobile clients wait past the relay-first attempt so mDNS IPs
+                // never race the handshake.
+                let delay = if self.config.resident {
+                    SCOUT_AFTER
+                } else {
+                    RELAY_DIAL_TIMEOUT
+                };
+                tokio::time::sleep(delay).await;
                 match self.scout(id).await {
                     Ok(conn) => return conn,
                     Err(e) => debug!("local search is off: {e:#}"),
@@ -1301,33 +1578,38 @@ impl Inner {
             std::future::pending().await
         };
         let push = async {
-            if wake {
-                for pause in [1, 3, 9] {
-                    if self.push_wake(id, false, Urgency::High).await {
-                        break;
-                    }
-                    tokio::time::sleep(Duration::from_secs(pause)).await;
+            for pause in [1, 3, 9] {
+                if self.push_wake(id, false, Urgency::High).await {
+                    break;
                 }
+                tokio::time::sleep(Duration::from_secs(pause)).await;
             }
             std::future::pending::<()>().await
         };
-        tokio::select! {
-            conn = inbound => Ok(conn),
-            conn = dial => conn,
-            conn = scout => Ok(conn),
-            _ = push => unreachable!(),
-            _ = tokio::time::sleep(if wake { WAKE_TIMEOUT } else { LINK_TIMEOUT }) => {
-                Err(anyhow!("not reachable"))
+        // Desktop discovery already listens for mobile devices. Save fast
+        // scans and wake-ups for a delivery, even if it joins a passive dial.
+        let mut delivery = initial_wake;
+        let timeout = tokio::time::sleep(if delivery && can_wake {
+            WAKE_TIMEOUT
+        } else {
+            LINK_TIMEOUT
+        });
+        tokio::pin!(dial, scout, inbound, push, timeout);
+        loop {
+            tokio::select! {
+                conn = &mut inbound => return Ok(conn),
+                conn = &mut dial => return conn,
+                conn = &mut scout, if delivery || !self.config.resident || !mobile_peer => return Ok(conn),
+                _ = &mut push, if delivery && can_wake => unreachable!(),
+                // A transfer can join a probe which didn't need to wake the phone.
+                _ = wake_notify.notified(), if !delivery => {
+                    delivery = true;
+                    let limit = if can_wake { WAKE_TIMEOUT } else { LINK_TIMEOUT };
+                    timeout.as_mut().reset(tokio::time::Instant::now() + limit);
+                }
+                _ = &mut timeout => bail!("not reachable"),
             }
         }
-    }
-
-    async fn dial(self: &Arc<Self>, id: EndpointId) -> Result<Connection> {
-        let addr = {
-            let store = self.store.lock().unwrap();
-            store.peer(&id).ok_or(NotPaired)?.addr.clone()
-        };
-        self.dial_at(addr).await
     }
 
     /// Asks the local network where `id` is until it answers. A daemon hardly
@@ -1336,13 +1618,19 @@ impl Inner {
     async fn scout(self: &Arc<Self>, id: EndpointId) -> Result<Connection> {
         let mdns = MdnsAddressLookup::builder()
             .advertise(false)
-            .discovery_cadence(Duration::from_secs(1))
+            .discovery_cadence(Duration::from_secs(if self.config.kind.mobile() {
+                4
+            } else {
+                1
+            }))
             .build(self.endpoint.id())?;
         let mut found = mdns.subscribe().await;
         while let Some(event) = found.next().await {
             if let DiscoveryEvent::Discovered { endpoint_info, .. } = event
                 && endpoint_info.endpoint_id == id
-                && let Ok(conn) = self.dial_at(endpoint_info.to_endpoint_addr()).await
+                && let Ok(conn) = self
+                    .dial_at(endpoint_info.to_endpoint_addr(), DIAL_TIMEOUT)
+                    .await
             {
                 return Ok(conn);
             }
@@ -1350,14 +1638,49 @@ impl Inner {
         bail!("search ended")
     }
 
-    async fn dial_at(self: &Arc<Self>, addr: EndpointAddr) -> Result<Connection> {
+    /// Reusing the same endpoint also reuses its selected path, even if a new
+    /// address is supplied. A fresh, outgoing-only socket can bypass a stuck
+    /// path without resetting any other transfers or registering a second relay.
+    async fn dial_local(self: &Arc<Self>, addr: EndpointAddr) -> Result<Connection> {
+        let direct = Endpoint::builder(presets::Minimal)
+            .secret_key(self.secret_key.clone())
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await?;
+        let mut cleanup = LocalDial(Some(direct.clone()));
+        let conn = direct.connect(addr, ALPN_LINK).await?;
+        self.greet(&conn).await?;
+        info!(peer = %conn.remote_id().fmt_short(), "reconnected directly on the local network");
+        self.adopt(conn.clone(), cleanup.0.take());
+        Ok(conn)
+    }
+
+    async fn dial_at(
+        self: &Arc<Self>,
+        addr: EndpointAddr,
+        timeout: Duration,
+    ) -> Result<Connection> {
         let id = addr.id;
         let mut introduced = false;
         loop {
             let connect = self.endpoint.connect(addr.clone(), ALPN_LINK);
-            let conn = tokio::time::timeout(DIAL_TIMEOUT, connect).await??;
+            let conn = tokio::time::timeout(timeout, connect)
+                .await?
+                .inspect_err(|error| {
+                    if proto::incompatible(error) && self.live(&id).is_none() {
+                        let mut store = self.store.lock().unwrap();
+                        if let Some(peer) = store.peer_mut(&id)
+                            && peer.version != PeerVersion::Incompatible
+                        {
+                            peer.version = PeerVersion::Incompatible;
+                            store.save_logged();
+                            drop(store);
+                            self.emit(Event::PeersChanged);
+                        }
+                    }
+                })?;
             let Err(e) = self.greet(&conn).await else {
-                self.adopt(conn.clone());
+                self.adopt(conn.clone(), None);
                 return Ok(conn);
             };
             if !is_not_paired(&conn) {
@@ -1451,30 +1774,34 @@ impl Inner {
             payload: None,
         })
         .expect("addresses always serialise");
-        let sent = self.push_body(id, &body, urgency, TOPIC_WAKE).await;
-        if !sent && !ready {
+        let result = self.push_body(id, &body, urgency, TOPIC_WAKE).await;
+        if !ready && result != Some(PushResult::Sent) {
             self.wakes.lock().unwrap().remove(&id);
         }
-        sent
+        result.is_some()
     }
 
-    /// Returns false when it is worth trying again soon.
+    /// None means a temporary failure. A gone subscription should not be
+    /// retried, but it did not deliver a clipboard or notification either.
     pub async fn push_body(
         &self,
         id: EndpointId,
         body: &[u8],
         urgency: Urgency,
         topic: &str,
-    ) -> bool {
+    ) -> Option<PushResult> {
         let target = {
             let store = self.store.lock().unwrap();
             store.peer(&id).and_then(|p| p.wake.clone())
         };
         let Some(target) = target else {
-            return true;
+            return Some(PushResult::Gone);
         };
         match wake::push(&self.http, &target, body, urgency, topic).await {
-            Ok(PushResult::Sent) => debug!(peer = %id.fmt_short(), topic, "push sent"),
+            Ok(PushResult::Sent) => {
+                debug!(peer = %id.fmt_short(), topic, "push sent");
+                Some(PushResult::Sent)
+            }
             Ok(PushResult::Gone) => {
                 info!(peer = %id.fmt_short(), "wake-up address expired");
                 let mut store = self.store.lock().unwrap();
@@ -1484,13 +1811,13 @@ impl Inner {
                     peer.wake = None;
                     store.save_logged();
                 }
+                Some(PushResult::Gone)
             }
             Err(e) => {
                 warn!(peer = %id.fmt_short(), topic, "push failed: {e:#}");
-                return false;
+                None
             }
         }
-        true
     }
 
     /// Resolves when `id` connects, for transfers that wait for it.
@@ -1545,14 +1872,17 @@ impl Inner {
 
     // Queue
 
-    fn enqueue(
+    pub fn enqueue(
         self: &Arc<Self>,
         peer: EndpointId,
         id: String,
         sources: Vec<Source>,
         text: Option<String>,
+        once: Option<crate::once::Destination>,
     ) -> Result<String> {
-        let name = {
+        let name = if once.is_some() {
+            "Guest".to_owned()
+        } else {
             let store = self.store.lock().unwrap();
             store
                 .peer(&peer)
@@ -1560,7 +1890,7 @@ impl Inner {
                 .name
                 .clone()
         };
-        let job = Job::outgoing(id.clone(), peer, name, sources, text);
+        let job = Job::outgoing(id.clone(), peer, name, sources, text, once);
         self.add_job(job.clone());
         self.save_queue();
         self.emit(Event::Transfer(job.snapshot()));
@@ -1568,7 +1898,12 @@ impl Inner {
         Ok(id)
     }
 
-    fn resume(self: &Arc<Self>, queued: Queued) {
+    fn resume(&self, queued: Queued) -> Option<Arc<Job>> {
+        let name = if queued.once.is_some() {
+            "Guest".to_owned()
+        } else {
+            self.store.lock().unwrap().peer(&queued.peer)?.name.clone()
+        };
         let sources: Result<Vec<_>> = queued
             .files
             .iter()
@@ -1578,28 +1913,37 @@ impl Inner {
                 } else {
                     f.path.clone()
                 };
-                Source::open(&path, f.name.clone())
+                let source = Source::open(&path, f.name.clone())?;
+                if let Some(version) = &f.version {
+                    version.check(&source.version, &f.name)?;
+                }
+                Ok(source)
             })
             .collect();
-        match sources {
-            Ok(sources) => {
-                if let Err(e) = self.enqueue(queued.peer, queued.id, sources, queued.text) {
-                    warn!("dropping a queued transfer: {e:#}");
-                }
-            }
+        let job = match sources {
+            Ok(files) => Job::outgoing(
+                queued.id,
+                queued.peer,
+                name,
+                files,
+                queued.text,
+                queued.once,
+            ),
             Err(e) => {
-                let name = self
-                    .store
-                    .lock()
-                    .unwrap()
-                    .peer(&queued.peer)
-                    .map(|p| p.name.clone())
-                    .unwrap_or_default();
-                let job = Job::outgoing(queued.id, queued.peer, name, Vec::new(), None);
-                self.add_job(job.clone());
-                job.fail(self, format!("{e:#}"));
+                let _ = std::fs::remove_dir_all(spool_dir(&self.config.data_dir).join(&queued.id));
+                self.add_job(Job::from_failure(FailedSend {
+                    id: queued.id,
+                    peer: queued.peer,
+                    peer_name: name,
+                    names: crate::transfer::top_level(queued.files.iter().map(|f| f.name.as_str())),
+                    file_count: queued.files.len(),
+                    error: format!("{e:#}"),
+                }));
+                return None;
             }
-        }
+        };
+        self.add_job(job.clone());
+        Some(job)
     }
 
     pub fn add_job(&self, job: Arc<Job>) {
@@ -1615,14 +1959,14 @@ impl Inner {
     }
 
     pub fn save_queue(&self) {
-        let queue = self
-            .jobs
-            .lock()
-            .unwrap()
+        let jobs = self.jobs.lock().unwrap();
+        let mut store = self.store.lock().unwrap();
+        let mut failures = Vec::new();
+        store.state.queue = jobs
             .iter()
-            .filter_map(|job| job.queued())
+            .filter_map(|job| job.queued(&mut failures))
             .map(|mut job| {
-                // iOS can relocate the container between launches.
+                // iOS can relocate the app container between launches.
                 for file in &mut job.files {
                     if let Ok(path) = file.path.strip_prefix(&self.config.data_dir)
                         && path.starts_with("spool")
@@ -1633,8 +1977,8 @@ impl Inner {
                 job
             })
             .collect();
-        let mut store = self.store.lock().unwrap();
-        store.state.queue = queue;
+        store.state.failed_sends = failures;
+        drop(jobs);
         store.save_logged();
     }
 }
@@ -1664,13 +2008,6 @@ pub(crate) fn spool_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("spool")
 }
 
-pub(crate) fn queued_file(path: &Path, name: &str) -> QueuedFile {
-    QueuedFile {
-        path: path.to_owned(),
-        name: name.to_owned(),
-    }
-}
-
 pub(crate) fn is_not_paired(conn: &Connection) -> bool {
     matches!(
         conn.close_reason(),
@@ -1690,6 +2027,32 @@ async fn acknowledge(send: &mut SendStream) -> Result<()> {
     proto::write_msg(send, &Msg::Ack).await?;
     send.finish()?;
     Ok(())
+}
+
+fn lan_only(local: &EndpointAddr, remote: &EndpointAddr) -> EndpointAddr {
+    use std::net::IpAddr;
+    let ips = remote.ip_addrs().filter(|b| {
+        local.ip_addrs().any(|a| match (a.ip(), b.ip()) {
+            (IpAddr::V4(x), IpAddr::V4(y)) => x.is_private() && x.octets()[..3] == y.octets()[..3],
+            (IpAddr::V6(x), IpAddr::V6(y)) => {
+                !x.is_loopback()
+                    && !x.is_unspecified()
+                    && !y.is_loopback()
+                    && !y.is_unspecified()
+                    && !x.is_unicast_link_local()
+                    && x.segments()[..4] == y.segments()[..4]
+            }
+            _ => false,
+        })
+    });
+    EndpointAddr::from_parts(remote.id, ips.copied().map(TransportAddr::Ip))
+}
+
+fn relay_only(addr: &EndpointAddr) -> EndpointAddr {
+    EndpointAddr::from_parts(
+        addr.id,
+        addr.relay_urls().cloned().map(TransportAddr::Relay),
+    )
 }
 
 /// Few enough addresses for a QR code and a push message, best ones first.
@@ -1797,5 +2160,397 @@ mod tests {
             assert!(ips.contains(&expected.parse::<IpAddr>().unwrap()));
         }
         assert!(!ips.contains(&"127.0.0.1".parse::<IpAddr>().unwrap()));
+    }
+
+    #[test]
+    fn relay_only_keeps_only_relays() {
+        let id = SecretKey::from_bytes(&[9; 32]).public();
+        let relay: iroh::RelayUrl = "https://use1-1.relay.n0.iroh.link./".parse().unwrap();
+        let full = EndpointAddr::from_parts(
+            id,
+            [
+                TransportAddr::Relay(relay.clone()),
+                TransportAddr::Ip("192.168.77.47:42063".parse::<SocketAddr>().unwrap()),
+                TransportAddr::Ip("100.122.239.108:42063".parse::<SocketAddr>().unwrap()),
+            ],
+        );
+        let stripped = relay_only(&full);
+        assert_eq!(stripped.id, id);
+        assert_eq!(stripped.relay_urls().collect::<Vec<_>>(), vec![&relay]);
+        assert_eq!(stripped.ip_addrs().count(), 0);
+        let local = EndpointAddr::from_parts(
+            id,
+            [TransportAddr::Ip("192.168.77.23:1234".parse().unwrap())],
+        );
+        let direct = lan_only(&local, &full);
+        assert_eq!(direct.id, full.id);
+        assert_eq!(direct.relay_urls().count(), 0);
+        assert_eq!(
+            direct.ip_addrs().copied().collect::<Vec<_>>(),
+            vec!["192.168.77.47:42063".parse::<SocketAddr>().unwrap()]
+        );
+        assert!(lan_only(&EndpointAddr::new(id), &full).is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn cancelled_local_dial_closes_its_socket() {
+        let endpoint = Endpoint::builder(presets::Minimal).bind().await.unwrap();
+        let retry = LocalDial(Some(endpoint.clone()));
+        drop(retry);
+        tokio::time::timeout(LAN_DIAL_TIMEOUT, endpoint.closed())
+            .await
+            .expect("local retry kept its endpoint open");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn direct_retry_uses_the_paired_identity_and_parks_with_the_phone() {
+        let (phone, laptop, _home) = paired_engines(crate::DeviceKind::Laptop).await;
+        let addr = laptop.inner.addr().await;
+        let link = tokio::time::timeout(LAN_DIAL_TIMEOUT, phone.inner.dial_local(addr))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(laptop.peers()[0].connected);
+        assert_eq!(
+            phone
+                .send_clipboard_now("direct".into(), None, false)
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(laptop.latest_clipboard().unwrap().item.text, "direct");
+        phone.shutdown().await;
+        tokio::time::timeout(Duration::from_secs(4), link.closed())
+            .await
+            .unwrap();
+        laptop.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn visible_phone_recovers_a_laptop_link_and_parks_without_redialing() {
+        let (phone, laptop, _home) = paired_engines(crate::DeviceKind::Laptop).await;
+        assert!(!laptop.inner.expire_idle(phone.id()));
+        assert!(!phone.inner.expire_idle(laptop.id()));
+        let watch = tokio::spawn({
+            let phone = phone.clone();
+            async move { phone.watch_peers(false).await }
+        });
+        let link = || async {
+            tokio::time::timeout(
+                Duration::from_secs(6),
+                phone.inner.until_linked(laptop.id()),
+            )
+            .await
+            .expect("no connection to laptop");
+            phone.inner.live(&laptop.id()).unwrap()
+        };
+        let first = link().await;
+        phone.inner.drop_link(&first);
+        let second = link().await;
+        assert_ne!(first.stable_id(), second.stable_id());
+        watch.abort();
+        let _ = watch.await;
+        phone.inner.drop_link(&second);
+        tokio::time::sleep(Duration::from_millis(2300)).await;
+        assert!(phone.inner.live(&laptop.id()).is_none());
+        assert!(!phone.is_pending());
+        assert_eq!(
+            phone
+                .send_clipboard_now("parked".into(), None, false)
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(laptop.latest_clipboard().unwrap().item.text, "parked");
+        phone.shutdown().await;
+        laptop.shutdown().await;
+    }
+
+    async fn paired_engines(kind: crate::DeviceKind) -> (Engine, Engine, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let start = |name: &str, kind, resident| {
+            Engine::start(Config {
+                data_dir: dir.path().join(name).join("data"),
+                download_dir: dir.path().join(name).join("in"),
+                default_name: name.into(),
+                kind,
+                network: Network::Local,
+                resident,
+            })
+        };
+        let a = start("A", crate::DeviceKind::Phone, false).await.unwrap();
+        let b = start("B", kind, !kind.mobile()).await.unwrap();
+        a.pair(&b.start_pairing().await.unwrap()).await.unwrap();
+        (a, b, dir)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn mobile_peer_can_sleep_and_reconnect_after_a_network_change() {
+        let (phone, tablet, _home) = paired_engines(crate::DeviceKind::Tablet).await;
+        let watch = tokio::spawn({
+            let phone = phone.clone();
+            async move { phone.watch_peers(false).await }
+        });
+        let connected = || {
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                phone.inner.until_linked(tablet.id()),
+            )
+        };
+        connected().await.unwrap();
+        let first = phone.inner.live(&tablet.id()).unwrap();
+        phone.inner.drop_link(&first);
+        tokio::time::sleep(Duration::from_millis(2300)).await;
+        assert!(phone.inner.live(&tablet.id()).is_none());
+        phone.network_changed().await;
+        connected().await.unwrap();
+        phone.shutdown().await;
+        watch.await.unwrap();
+        tablet.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn laptop_recovers_a_phone_that_cannot_dial_back() {
+        let (phone, laptop, _home) = paired_engines(crate::DeviceKind::Laptop).await;
+        let watch = tokio::spawn({
+            let laptop = laptop.clone();
+            async move { laptop.watch_peers(true).await }
+        });
+        let linked = || {
+            tokio::time::timeout(
+                Duration::from_secs(6),
+                phone.inner.until_linked(laptop.id()),
+            )
+        };
+        linked().await.unwrap();
+        let first = phone.inner.live(&laptop.id()).unwrap();
+        phone.inner.drop_link(&first);
+        linked().await.unwrap();
+        assert_ne!(
+            phone.inner.live(&laptop.id()).unwrap().stable_id(),
+            first.stable_id()
+        );
+        assert!(laptop.inner.wakes.lock().unwrap().is_empty());
+        laptop.shutdown().await;
+        watch.await.unwrap();
+        phone.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn persistent_phone_recovers_a_tablet_without_a_push_or_network_change() {
+        let (phone, tablet, _home) = paired_engines(crate::DeviceKind::Tablet).await;
+        let watch = tokio::spawn({
+            let phone = phone.clone();
+            async move { phone.watch_peers(true).await }
+        });
+        let linked = || {
+            tokio::time::timeout(
+                Duration::from_secs(6),
+                phone.inner.until_linked(tablet.id()),
+            )
+        };
+        linked().await.unwrap();
+        let first = phone.inner.live(&tablet.id()).unwrap();
+        phone.inner.drop_link(&first);
+        linked().await.unwrap();
+        assert_ne!(
+            phone.inner.live(&tablet.id()).unwrap().stable_id(),
+            first.stable_id()
+        );
+        assert!(!phone.is_pending());
+        assert!(phone.inner.wakes.lock().unwrap().is_empty());
+        watch.abort();
+        let _ = watch.await;
+        phone.shutdown().await;
+        tablet.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn versions_are_advisory_and_refresh_on_contact() {
+        let (phone, laptop, _home) = paired_engines(crate::DeviceKind::Laptop).await;
+        let id = laptop.id();
+        assert!(phone.peers()[0].version_note.is_empty());
+        let mut device = serde_json::to_value(laptop.inner.device_info_now()).unwrap();
+        device.as_object_mut().unwrap().remove("version");
+        let greet = |value| {
+            phone
+                .inner
+                .update_peer(&id, serde_json::from_value(value).unwrap(), &None);
+            phone.peers()[0].version_note.clone()
+        };
+        assert_eq!(greet(device.clone()), "Older version of Selo");
+        device["version"] = "99.0.0".into();
+        assert!(greet(device.clone()).contains("99.0.0"));
+        device["version"] = "99.0.0\nFake warning".into();
+        assert!(greet(device).is_empty());
+        phone.inner.link(id, false).await.unwrap();
+        assert!(phone.peers()[0].version_note.is_empty());
+        phone.shutdown().await;
+        laptop.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn named_clipboard_requires_a_recipient_that_will_not_forward_it() {
+        let (phone, laptop, _home) = paired_engines(crate::DeviceKind::Laptop).await;
+        let id = laptop.id();
+        let mut old = serde_json::to_value(laptop.inner.device_info_now()).unwrap();
+        old.as_object_mut().unwrap().remove("private_clipboard");
+        let greet = || {
+            phone
+                .inner
+                .update_peer(&id, serde_json::from_value(old.clone()).unwrap(), &None)
+        };
+        greet();
+        let send = || phone.set_clipboard("selected".into(), Some(vec![id]), true);
+        assert!(send().unwrap_err().to_string().contains("Update Selo"));
+        assert!(phone.latest_clipboard().is_none());
+        phone
+            .inner
+            .update_peer(&id, laptop.inner.device_info_now(), &None);
+        send().unwrap();
+        assert!(phone.inner.clipboard_for_greeting(&id).is_some());
+        greet();
+        assert!(phone.inner.clipboard_for_greeting(&id).is_none());
+        phone.set_clipboard("everyone".into(), None, true).unwrap();
+        assert!(phone.inner.clipboard_for_greeting(&id).is_some());
+        phone.shutdown().await;
+        laptop.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn incompatible_protocol_warns_and_queued_transfer_recovers() {
+        let (phone, laptop, _home) = paired_engines(crate::DeviceKind::Laptop).await;
+        laptop
+            .inner
+            .endpoint
+            .set_alpns(vec![b"selo-link/2".to_vec()]);
+        let id = laptop.id();
+        let link = laptop.start_pairing().await.unwrap();
+        assert_eq!(
+            phone.pair(&link).await.unwrap_err().to_string(),
+            proto::UPDATE_BOTH
+        );
+        phone.send_text(id, "queued".into()).unwrap();
+        tokio::time::timeout(Duration::from_secs(6), async {
+            while !phone.peers()[0].version_note.contains("Update") {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("missing update warning");
+        assert!(!phone.transfers()[0].phase.is_final());
+        laptop.inner.endpoint.set_alpns(vec![ALPN_LINK.to_vec()]);
+        tokio::time::timeout(Duration::from_secs(8), async {
+            while !phone.transfers()[0].phase.is_final() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("queued text did not resume");
+        assert_eq!(phone.transfers()[0].phase, crate::Phase::Done);
+        assert_eq!(laptop.transfers()[0].text.as_deref(), Some("queued"));
+        assert!(phone.peers()[0].version_note.is_empty());
+        phone.shutdown().await;
+        laptop.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn clipboard_falls_back_to_a_link_if_push_cannot_deliver() {
+        let (phone, tablet, _home) = paired_engines(crate::DeviceKind::Tablet).await;
+        for text in ["short".to_string(), "long".repeat(2000)] {
+            // The push service cannot be used, but the tablet is reachable locally.
+            phone
+                .inner
+                .store
+                .lock()
+                .unwrap()
+                .peer_mut(&tablet.id())
+                .unwrap()
+                .wake = Some(WakeTarget {
+                url: "https://127.0.0.1:1/".into(),
+                p256dh: String::new(),
+                auth: String::new(),
+                vapid_pkcs8: String::new(),
+            });
+            if let Some(conn) = phone.inner.live(&tablet.id()) {
+                phone.inner.drop_link(&conn);
+            }
+            assert_eq!(
+                phone
+                    .send_clipboard_now(text.clone(), None, false)
+                    .await
+                    .unwrap(),
+                1
+            );
+            assert_eq!(tablet.latest_clipboard().unwrap().item.text, text);
+        }
+        phone.shutdown().await;
+        tablet.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn link_waiter_survives_leader_cancel() {
+        let a_dir = tempfile::tempdir().unwrap();
+        let b_dir = tempfile::tempdir().unwrap();
+        let a = Engine::start(Config {
+            data_dir: a_dir.path().join("data"),
+            download_dir: a_dir.path().join("in"),
+            default_name: "Ana".into(),
+            kind: crate::DeviceKind::Laptop,
+            network: Network::Local,
+            resident: false,
+        })
+        .await
+        .unwrap();
+        let b = Engine::start(Config {
+            data_dir: b_dir.path().join("data"),
+            download_dir: b_dir.path().join("in"),
+            default_name: "Ben".into(),
+            kind: crate::DeviceKind::Laptop,
+            network: Network::Local,
+            resident: true,
+        })
+        .await
+        .unwrap();
+        let code = b.start_pairing().await.unwrap();
+        a.pair(&code).await.unwrap();
+        // Drop any link opened during pairing and point Ana at a dead port.
+        let good_addr = {
+            let store = a.inner.store.lock().unwrap();
+            store.peer(&b.id()).unwrap().addr.clone()
+        };
+        {
+            let mut store = a.inner.store.lock().unwrap();
+            store.peer_mut(&b.id()).unwrap().addr = EndpointAddr::from_parts(
+                b.id(),
+                [TransportAddr::Ip("127.0.0.1:1".parse().unwrap())],
+            );
+        }
+        let leader = tokio::spawn({
+            let inner = a.inner.clone();
+            let id = b.id();
+            async move { inner.link(id, false).await }
+        });
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        let waiter = tokio::spawn({
+            let inner = a.inner.clone();
+            let id = b.id();
+            async move { inner.link(id, false).await }
+        });
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        leader.abort();
+        // Restore Ben's real address so the surviving waiter connects cleanly.
+        {
+            let mut store = a.inner.store.lock().unwrap();
+            store.peer_mut(&b.id()).unwrap().addr = good_addr;
+        }
+        let conn = tokio::time::timeout(Duration::from_secs(10), waiter)
+            .await
+            .expect("waiter must not hang after leader abort")
+            .unwrap()
+            .expect("waiter must connect once peer address is restored");
+        assert_eq!(conn.remote_id(), b.id());
+        a.shutdown().await;
+        b.shutdown().await;
     }
 }

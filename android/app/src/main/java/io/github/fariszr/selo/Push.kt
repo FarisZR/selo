@@ -16,8 +16,6 @@ import org.unifiedpush.android.connector.UnifiedPush
 import org.unifiedpush.android.connector.data.PushEndpoint
 import org.unifiedpush.android.connector.data.PushMessage
 import org.unifiedpush.android.connector.data.ResolvedDistributor
-import io.github.fariszr.selo.engine.WakeInlineEvent
-import io.github.fariszr.selo.engine.decodeWakePayload
 import io.github.fariszr.selo.engine.hasQueued
 import io.github.fariszr.selo.engine.wakeIsReadyNotice
 import java.util.concurrent.atomic.AtomicReference
@@ -184,13 +182,11 @@ class SeloPushService : PushService() {
     override fun onMessage(message: PushMessage, instance: String) {
         val body = message.content
         Log.i(TAG, "Wake message received (decrypted=${message.decrypted}, bytes=${body.size})")
-        val event = decodeWakePayload(body)
-        if (event != null) {
-            handleInline(event)
-            return
-        }
+        if (seloCore.dispatchPush(body)) return
         if (wakeIsReadyNotice(body) && !hasQueued(Core.dataDir(this).absolutePath)) {
-            Log.d(TAG, "Ignoring ready notice with empty queue")
+            // A computer just woke up. Bypass reconnect backoff on an
+            // existing service without starting a transfer or waking a parked phone.
+            if (seloCore.keepingConnections) seloCore.handleWakeAsync(body)
             return
         }
         try {
@@ -204,42 +200,6 @@ class SeloPushService : PushService() {
                 Log.w(TAG, "Could not start TransferService; falling back to expedited SyncWorker", e)
             }
             SyncWorker.enqueueWake(this, body)
-        }
-    }
-
-    /** Everything needed is in the push, so neither the engine nor a service starts. */
-    private fun handleInline(event: WakeInlineEvent) {
-        val core = seloCore
-        val features = core.features.value
-        // The engine refuses pushes from devices that are not paired. It is not running, so
-        // that check is ours.
-        fun paired(id: String) = core.cachedDevices().any { it.id == id }
-        Log.i(TAG, "Inline ${event::class.simpleName} received")
-        when (event) {
-            is WakeInlineEvent.Clipboard -> if (features.clipboard && paired(event.fromId)) {
-                ClipboardSync.applyRemote(
-                    this,
-                    event.fromName,
-                    event.text,
-                    appInForeground = core.isForeground(),
-                    timestampMs = event.timestampMs.toLong(),
-                )
-            }
-            is WakeInlineEvent.Call -> if (features.calls && paired(event.fromId)) {
-                Notifications.handleCallAlert(this, event.fromId, event.fromName, event.call)
-            }
-            is WakeInlineEvent.Notification -> if (features.notifications && paired(event.fromId)) {
-                Notifications.showMirroredNotification(
-                    this,
-                    event.fromId,
-                    event.fromName,
-                    event.notification,
-                )
-            }
-            is WakeInlineEvent.NotificationDismiss -> if (paired(event.fromId)) {
-                SeloNotificationListener.cancelRemoteKey(event.id)
-                Notifications.cancelMirroredNotification(this, event.fromId, event.id)
-            }
         }
     }
 
