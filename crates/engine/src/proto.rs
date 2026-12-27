@@ -159,6 +159,9 @@ pub struct Clipboard {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoteNotification {
     pub id: String,
+    /// The display key stays the same when a phone replaces a notification.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dismiss_id: Option<String>,
     /// A stable identifier even when two apps have the same display name.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub app_id: String,

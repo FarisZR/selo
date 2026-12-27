@@ -100,6 +100,7 @@ pub struct ClipboardEvent {
 #[derive(uniffi::Record)]
 pub struct RemoteNotification {
     pub id: String,
+    pub dismiss_id: Option<String>,
     pub app_id: String,
     pub app: String,
     pub title: String,
@@ -709,6 +710,7 @@ impl From<engine::RemoteNotification> for RemoteNotification {
     fn from(n: engine::RemoteNotification) -> Self {
         Self {
             id: n.id,
+            dismiss_id: n.dismiss_id,
             app_id: n.app_id,
             app: n.app,
             title: n.title,
@@ -722,6 +724,7 @@ impl From<RemoteNotification> for engine::RemoteNotification {
     fn from(n: RemoteNotification) -> Self {
         Self {
             id: n.id,
+            dismiss_id: n.dismiss_id,
             app_id: n.app_id,
             app: n.app,
             title: n.title,

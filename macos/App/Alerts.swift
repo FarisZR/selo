@@ -91,7 +91,7 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
         let n = event.notification
         post("mirror/\(event.deviceId)/\(n.id)", "\(n.app) · \(event.deviceName)",
              [n.title, n.text].filter { !$0.isEmpty }.joined(separator: "\n"),
-             info: ["category": "mirror", "device": event.deviceId, "id": n.id, "app": n.appId])
+             info: ["category": "mirror", "device": event.deviceId, "id": n.dismissId ?? n.id, "app": n.appId])
     }
 
     func remove(_ device: String, _ id: String) {

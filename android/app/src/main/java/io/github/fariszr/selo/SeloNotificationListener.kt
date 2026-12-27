@@ -17,6 +17,7 @@ import androidx.core.os.BundleCompat
 import io.github.fariszr.selo.engine.CallAlert
 import io.github.fariszr.selo.engine.CallPhase
 import io.github.fariszr.selo.engine.RemoteNotification
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 private const val TAG = "SeloNotifications"
@@ -35,7 +36,12 @@ private const val CALL_STYLE_TEMPLATE = "android.app.Notification\$CallStyle"
 class SeloNotificationListener : NotificationListenerService() {
     /** Notification key to the active call id and last phase sent. */
     private val activeCalls = ConcurrentHashMap<String, Pair<String, CallPhase>>()
-    private data class Mirrored(val title: String, val text: String, val devices: List<String>)
+    private data class Mirrored(
+        val title: String,
+        val text: String,
+        val devices: List<String>,
+        val dismissId: String = UUID.randomUUID().toString(),
+    )
     private val mirroredNotifications = ConcurrentHashMap<String, Mirrored>()
 
     override fun onListenerConnected() {
@@ -125,10 +131,12 @@ class SeloNotificationListener : NotificationListenerService() {
             device.share.notifications && apps.allows(appId)
         }.map { it.id }
         if (devices.isEmpty()) return
+        val previous = mirroredNotifications[sbn.key]
+        if (previous?.title == title && previous.text == text && previous.devices == devices) return
         val content = Mirrored(title, text, devices)
-        if (mirroredNotifications.put(sbn.key, content) == content) return
+        mirroredNotifications[sbn.key] = content
         core.pushNotification(
-            RemoteNotification(sbn.key, appId, label, title, text, sbn.postTime.toULong()),
+            RemoteNotification(sbn.key, content.dismissId, appId, label, title, text, sbn.postTime.toULong()),
             devices,
         )
     }
@@ -170,9 +178,12 @@ class SeloNotificationListener : NotificationListenerService() {
         }
 
         /** Removes one of this phone's notifications after it was dismissed elsewhere. */
-        fun cancelRemoteKey(deviceId: String, key: String) {
+        fun cancelRemoteKey(deviceId: String, id: String) {
             val listener = instance ?: return
-            val sent = listener.mirroredNotifications[key] ?: return
+            // Older clients return the Android key. New ones identify the exact message they saw.
+            val (key, sent) = listener.mirroredNotifications.entries.firstOrNull {
+                it.value.dismissId == id || it.key == id
+            } ?: return
             if (deviceId !in sent.devices) return
             // Android reports the removal back to us. Clear copies on the
             // remaining devices without echoing it to the one that dismissed it.

@@ -755,6 +755,7 @@ mod tests {
             from_name: "Ana".into(),
             notification: RemoteNotification {
                 id: "n1".into(),
+                dismiss_id: None,
                 app_id: "org.example.chat".into(),
                 app: "Chat".into(),
                 title: "Dana".into(),

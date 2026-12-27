@@ -519,6 +519,7 @@ async fn a_returning_device_catches_up_on_the_clipboard() {
 fn message(id: &str, text: &str) -> RemoteNotification {
     RemoteNotification {
         id: id.into(),
+        dismiss_id: None,
         app_id: "org.example.chat".into(),
         app: "Chat".into(),
         title: "Dana".into(),
@@ -780,6 +781,7 @@ async fn per_device_sharing_filters_continuity_targets() {
         .unwrap();
     phone.engine.push_notification(RemoteNotification {
         id: "n1".into(),
+        dismiss_id: None,
         app_id: "org.example.chat".into(),
         app: "Chat".into(),
         title: "Dana".into(),
@@ -844,6 +846,7 @@ async fn receiver_feature_advertisement_stops_sender() {
     let mut server_events = server.engine.events();
     phone.engine.push_notification(RemoteNotification {
         id: "n2".into(),
+        dismiss_id: None,
         app_id: "org.example.chat".into(),
         app: "Chat".into(),
         title: "Dana".into(),

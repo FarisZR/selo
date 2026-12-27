@@ -36,7 +36,9 @@ enum EngineSmoke {
         var mac = try start("Mac", Events {
             macEvents.accept($0)
             switch $0 {
-            case .notification(let event) where event.notification.title == "Hello": notified.signal()
+            case .notification(let event) where event.notification.title == "Hello":
+                precondition(event.notification.id == "test" && event.notification.dismissId == "message-1")
+                notified.signal()
             case .call(let event) where event.call.phase == .ringing: called.signal()
             default: break
             }
@@ -44,7 +46,7 @@ enum EngineSmoke {
         defer { mac.stop() }
         var phone = try start("Phone", Events {
             phoneEvents.accept($0)
-            if case .dismissed(_, "test") = $0 { dismissed.signal() }
+            if case .dismissed(_, "message-1") = $0 { dismissed.signal() }
         })
         defer { phone.stop() }
         func cli(_ arguments: String...) throws -> String {
@@ -128,11 +130,11 @@ enum EngineSmoke {
         precondition(filter.contains("New apps: off") && filter.contains("on  chat"))
         let apps = try mac.notificationApps(device: peer.id)
         precondition(apps.blockNew && apps.apps.first?.enabled == true)
-        let message = RemoteNotification(id: "test", appId: "chat", app: "Chat",
+        let message = RemoteNotification(id: "test", dismissId: "message-1", appId: "chat", app: "Chat",
                                          title: "Hello", text: "Message", timestampMs: 1)
         try phone.pushNotification(notification: message, devices: [id])
         precondition(notified.wait(timeout: .now() + 10) == .success)
-        try mac.dismissNotification(device: peer.id, id: "test")
+        try mac.dismissNotification(device: peer.id, id: message.dismissId ?? message.id)
         precondition(dismissed.wait(timeout: .now() + 10) == .success)
         phone.pushCall(call: CallAlert(id: "call", caller: "Dana", app: "Phone", phase: .ringing, timestampMs: 1))
         precondition(called.wait(timeout: .now() + 10) == .success)
