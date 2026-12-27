@@ -484,7 +484,8 @@ Push a version tag to publish the Linux CLI archives, the desktop Flatpak
 installer and repository inputs, the Windows x64 installer and ZIP, and the signed
 Android APK to GitHub Releases.
 
-Windows releases use a stable `vX.Y.Z` tag. The [signing tool](windows/sign)
+Only stable `vX.Y.Z` tags publish automatic updates. Prereleases ship the ZIP.
+The [signing tool](windows/sign)
 signs the NetSparkle feed with Ed25519 and ML-DSA-65. Both signatures and the
 installer’s SHA-384 digest and Ed25519 signature must verify before installation.
 GitHub Actions uses `SELO_WINDOWS_PRIVATE_KEY` and `SELO_WINDOWS_MLDSA_SEED`
