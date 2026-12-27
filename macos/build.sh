@@ -95,7 +95,7 @@ if [[ $mode != screenshots ]]; then
     mkdir -p "$bundle"/{Helpers,Library/LaunchAgents}
     cp io.github.fariszr.Selo.agent.plist "$bundle/Library/LaunchAgents/"
     compile "$bundle/Helpers/selo-agent" Agent.swift
-    compile "$bundle/Helpers/selo" CLI.swift CommandMain.swift
+    compile "$bundle/Helpers/selo" build/SeloCLI.swift CLI.swift CommandMain.swift
     codesign "${sign[@]}" -i io.github.fariszr.Selo.agent "$bundle/Helpers/selo-agent"
     codesign "${sign[@]}" -i io.github.fariszr.Selo.cli "$bundle/Helpers/selo"
 fi

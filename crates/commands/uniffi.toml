@@ -1,0 +1,3 @@
+[bindings.swift]
+module_name = "SeloCLI"
+ffi_module_name = "SeloCLIFFI"

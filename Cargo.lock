@@ -2996,7 +2996,6 @@ dependencies = [
  "qrcode",
  "selo-commands",
  "selo-engine",
- "serde_json",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -3007,8 +3006,13 @@ dependencies = [
 name = "selo-commands"
 version = "0.6.0"
 dependencies = [
+ "anyhow",
  "clap",
+ "qrcode",
  "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+ "uniffi",
 ]
 
 [[package]]
@@ -3044,10 +3048,8 @@ dependencies = [
  "jni 0.21.1",
  "ndk-context",
  "paranoid-android",
- "qrcode",
  "selo-commands",
  "selo-engine",
- "serde_json",
  "thiserror 2.0.24",
  "tokio",
  "tracing",

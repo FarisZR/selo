@@ -11,6 +11,8 @@ case "$(uname -s):${1:-}" in
         cargo fmt --check
         cargo clippy --locked --workspace --all-targets -- -D warnings
         cargo test --locked --workspace
+        cargo build --locked -p selo
+        python3 tests/cli.py "${CARGO_TARGET_DIR:-target}/debug/selo"
         macos/test.sh
         echo "Engine and Swift checks passed. AppKit and screenshots require macOS."
         exit 0 ;;

@@ -33,6 +33,10 @@ selo transfers --json
 selo cancel TRANSFER_ID --json
 ```
 
+Linux and macOS run the same command code from `crates/commands`. The Linux
+adapter talks to D-Bus. The Swift adapter uses XPC via typed UniFFI callbacks.
+The Linux service commands and `--mute-on-call` setting stay Linux-specific.
+
 The command can start the containing app on first use in a signed-in Mac
 session. A CLI invoked by an automation must run as the same user. Use
 `--help` for one-time transfers, clipboard and sharing controls. A device ID
@@ -76,7 +80,7 @@ Omit `release` for a development build. Both local modes use ad hoc signatures f
 macos/check.sh
 ```
 
-Run this from the repository root. Linux with Swift 6 runs the workspace checks and the Swift integration test. On a Mac or in a macOS VM, run it from Terminal in a signed-in desktop session. It tests the engine, builds and checks the app signature, runs the Swift test, then saves `macos/build/Selo.zip` and seven PNGs in `macos/build/screenshots`. The gallery uses sample devices and opens no pairing session.
+Run this from the repository root. Linux with Swift 6 and dbus-daemon runs the workspace checks, exercises the shared CLI against two isolated Linux services, and tests the Swift adapter against the agent in process. On a Mac or in a macOS VM, run it from Terminal in a signed-in desktop session. It tests the engine, builds and checks the app signature, runs the Swift test, then saves `macos/build/Selo.zip` and seven PNGs in `macos/build/screenshots`. The gallery uses sample devices and opens no pairing session.
 
 In a disposable Mac test account, use `macos/check.sh --launch` to also launch the packaged app and verify the CLI connects before and after quitting the app. This opens the account’s real Selo data and can request notification access.
 

@@ -9,7 +9,6 @@ repository.workspace = true
 [dependencies]
 anyhow.workspace = true
 selo-commands = { path = "../commands" }
-serde_json.workspace = true
 qrcode = { version = "0.15", default-features = false }
 tokio = { workspace = true, features = ["signal"] }
 tracing.workspace = true

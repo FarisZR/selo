@@ -32,7 +32,9 @@ enum EngineSmoke {
         let notified = DispatchSemaphore(value: 0)
         let called = DispatchSemaphore(value: 0)
         let dismissed = DispatchSemaphore(value: 0)
+        let macEvents = CommandEvents(), phoneEvents = CommandEvents()
         var mac = try start("Mac", Events {
+            macEvents.accept($0)
             switch $0 {
             case .notification(let event) where event.notification.title == "Hello": notified.signal()
             case .call(let event) where event.call.phase == .ringing: called.signal()
@@ -41,19 +43,22 @@ enum EngineSmoke {
         })
         defer { mac.stop() }
         var phone = try start("Phone", Events {
+            phoneEvents.accept($0)
             if case .dismissed(_, "test") = $0 { dismissed.signal() }
         })
         defer { phone.stop() }
         func cli(_ arguments: String...) throws -> String {
             let session = AgentSession(mac) { _ in }
             defer { session.close() }
-            var result = ""
-            let command = try CLI(arguments) { result += $0 }
-            if let help = command.help { return help }
-            try command.run(Remote { try session.reply($0) })
-            return result
+            let client = CLI { (Remote { try session.reply($0) }, macEvents) }
+            return try runCli(arguments: arguments, client: client)
         }
-        let help = try cli("--help")
+        let offline = CLI { throw Failure("Unexpected connection for help or invalid command") }
+        let help = try runCli(arguments: ["--help"], client: offline)
+        do {
+            _ = try runCli(arguments: ["config", "--json"], client: offline)
+            throw Failure("Unsupported JSON command was accepted")
+        } catch CliError.Message(let reason) { precondition(reason.contains("--json supports")) }
         precondition(help.contains("send-once") && help.contains("--json"))
         let empty = try cli("devices", "--json")
         precondition(empty == "[]")
@@ -67,8 +72,7 @@ enum EngineSmoke {
         let snapshot = try window.call(.snapshot, as: Snapshot.self)
         precondition(snapshot.name == mac.name() && snapshot.devices.isEmpty)
         let invite = try window.call(.startPairing, as: ReceiveCode.self)
-        let qr = try terminalQr(link: invite.link)
-        precondition(invite.link.hasPrefix("selo://pair/") && !qr.isEmpty)
+        precondition(invite.link.hasPrefix("selo://pair/"))
         do {
             try terminal.perform(.startPairing)
             throw Failure("Replaced another session's pairing code")
@@ -86,7 +90,7 @@ enum EngineSmoke {
         do {
             _ = try cli("text", "-d", "Unknown", "must not send")
             throw Failure("Sent to an unknown device")
-        } catch is Problem {}
+        } catch CliError.Message(let reason) { precondition(reason.contains("No device")) }
         let sent = try cli("text", "--json", "-d", "ph", "-d", peer.id, "Private message")
         precondition(sent.contains("done"))
         let rows = try cli("transfers", "--json")
@@ -94,7 +98,9 @@ enum EngineSmoke {
         phone.clearFinished()
         let id = phone.devices()[0].id
         precondition(mac.meshId() == phone.meshId())
-        try mac.setDeviceFeatures(device: peer.id, features: mac.features())
+        let sharing = try cli("config", "-d", peer.id, "--calls", "off")
+        precondition(sharing.contains("Calls: off") && mac.features().calls)
+        _ = try cli("config", "-d", "Phone", "--calls", "on")
         mac.setFeatures(features: mac.features())
         let folder = root.appendingPathComponent("Photos")
         try files.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -107,8 +113,9 @@ enum EngineSmoke {
 
         _ = try phone.pushClipboardNow(text: "Clipboard", devices: [id], explicit: true)
         try wait("clipboard") { mac.latestClipboard()?.text == "Clipboard" }
-        try mac.setNotificationApp(device: peer.id, app: nil, enabled: false)
-        try mac.setNotificationApp(device: peer.id, app: "chat", enabled: true)
+        _ = try cli("notifications", "-d", "Phone", "--all", "off")
+        let filter = try cli("notifications", "--app", "chat", "on")
+        precondition(filter.contains("New apps: off") && filter.contains("on  chat"))
         let apps = try mac.notificationApps(device: peer.id)
         precondition(apps.blockNew && apps.apps.first?.enabled == true)
         let message = RemoteNotification(id: "test", appId: "chat", app: "Chat",
@@ -125,10 +132,9 @@ enum EngineSmoke {
         try wait("guest file") { mac.transfers().contains { $0.id == code.id && $0.phase == .done } }
         let text = try mac.startReceiving()
         let guest = AgentSession(phone) { _ in }
-        let sendOnce = try CLI(["send-once", text.link, "--text", "Guest", "--json"]) { output in
-            precondition(output.contains("done"))
-        }
-        try sendOnce.run(Remote { try guest.reply($0) })
+        let guestClient = CLI { (Remote { try guest.reply($0) }, phoneEvents) }
+        let output = try runCli(arguments: ["send-once", text.link, "--text", "Guest", "--json"], client: guestClient)
+        precondition(output.contains("done"))
         guest.close()
         try wait("guest text") { mac.transfers().contains { $0.id == text.id && $0.text == "Guest" && $0.phase == .done } }
         mac.clearFinished()

@@ -17,7 +17,7 @@ lib="libselo_ffi.$ext"
 cp "${CARGO_TARGET_DIR:-target}/$profile/$lib" "$out/"
 cargo run --locked -p selo-ffi --features bindgen --bin uniffi-bindgen -- \
     generate --library "$out/$lib" --language swift --no-format --out-dir "$out"
-mv "$out/SeloFFI.modulemap" "$out/module.modulemap"
+{ cat "$out/SeloFFI.modulemap"; echo; cat "$out/SeloCLIFFI.modulemap"; } > "$out/module.modulemap"
 # Encode UniFFI records directly for the app and agent, without duplicating their fields.
 sed -E -e 's/^public struct ([A-Za-z]+): Equatable, Hashable \{/public struct \1: Codable, Equatable, Hashable {/' \
     -e 's/^public enum (DeviceKind|Phase|CallPhase): Equatable, Hashable \{/public enum \1: String, Codable, Equatable, Hashable {/' \

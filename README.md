@@ -189,7 +189,7 @@ open -a Selo
 
 The Mac cask links the bundled command. For a disk image install, choose
 **Selo → Settings → General → Install in ~/.local/bin**. The signed app checks
-for updates to the whole bundle. The separate `selo-cli` cask is Linux-only.
+for updates to the whole bundle. Homebrew selects the package for your operating system.
 
 Drop files on a device, use **Services → Send with Selo** in Finder or send
 from the terminal. Received files appear in `~/Downloads/Selo`.
@@ -210,9 +210,12 @@ service, paired devices and transfer queue.
 
 ```sh
 brew tap fariszr/tap
-brew trust --cask fariszr/tap/selo-cli
-brew install --cask selo-cli
+brew trust --cask fariszr/tap/selo
+brew install --cask fariszr/tap/selo
 ```
+
+Homebrew maps the old `selo-cli` name to `selo`. If you already have the CLI,
+run `brew update` before upgrading. Your devices and queue stay in place.
 
 Homebrew sets up, enables, and starts `selo.service` automatically. Check or
 toggle it anytime from the CLI (or from Preferences in the GNOME app):
@@ -233,7 +236,7 @@ flatpak install --user https://flatpak.fariszr.com/selo.flatpakref
 flatpak run io.github.fariszr.Selo
 ```
 
-If you open the app before installing `selo-cli`, choose **Copy commands**
+If you open the app before installing the service, choose **Copy commands**
 and run them in a terminal with [Homebrew](https://brew.sh) installed.
 Leave the window open. Selo connects automatically when the service starts.
 
@@ -244,8 +247,8 @@ to Downloads to open received files. If the service uses a custom
 `SELO_DOWNLOAD_DIR`, grant the Flatpak read access to that folder too.
 
 **Moving from Homebrew?** Run `brew uninstall --cask selo-gnome` before
-installing the Flatpak. Keep `selo-cli` installed and run
-`brew update && brew upgrade --cask selo-cli`. You don't need to pair again.
+installing the Flatpak. Keep `selo` installed and run
+`brew update && brew upgrade --cask selo`. You don't need to pair again.
 
 For GNOME Shell 48–51, turn on **Preferences → GNOME → Quick Settings and
 Files menu**. Both extensions come with the Flatpak. The service links them
@@ -290,7 +293,7 @@ selo clip "https://example.com"
 To update later:
 
 ```sh
-brew update && brew upgrade --cask selo-cli
+brew update && brew upgrade --cask selo
 flatpak update --user io.github.fariszr.Selo  # GNOME only
 ```
 

@@ -1,165 +1,493 @@
-pub use clap::Parser;
-use clap::{Subcommand, ValueEnum};
-use serde::Serialize;
-use std::path::PathBuf;
+use std::{
+    io::{IsTerminal, Read, Write},
+    path::PathBuf,
+};
 
-/// Send files to your paired devices.
-#[derive(Parser, Serialize)]
-#[serde(rename_all = "camelCase")]
-#[command(name = "selo", version)]
-pub struct Args {
-    /// Write machine-readable results for automation
-    #[arg(long, global = true)]
-    pub json: bool,
-    #[command(subcommand)]
-    pub command: Command,
+use anyhow::{Result, bail, ensure};
+
+mod args;
+mod client;
+mod progress;
+
+pub use args::*;
+pub use client::*;
+use progress::follow;
+
+#[cfg(feature = "swift")]
+uniffi::setup_scaffolding!();
+
+#[cfg(feature = "swift")]
+#[uniffi::export]
+pub fn run_cli(arguments: Vec<String>, client: Box<dyn CliClient>) -> Result<String, CliError> {
+    let args = match Args::try_parse_from(std::iter::once("selo".to_owned()).chain(arguments)) {
+        Ok(args) => args,
+        Err(e) if !e.use_stderr() => return Ok(e.to_string()),
+        Err(e) => return Err(CliError::Message(e.to_string())),
+    };
+    run(args, client.as_ref()).map_err(|e| CliError::Message(e.to_string()))
 }
 
-#[derive(Subcommand, Serialize)]
-#[serde(tag = "command", rename_all = "kebab-case")]
-pub enum Command {
-    /// Send files and folders
-    Send {
-        #[command(flatten)]
-        #[serde(flatten)]
-        to: Targets,
-        /// Return at once and deliver in the background
-        #[arg(short, long)]
-        background: bool,
-        #[arg(required = true)]
-        files: Vec<PathBuf>,
-    },
-    /// Send text or a link; reads standard input when none is given
-    Text {
-        #[command(flatten)]
-        #[serde(flatten)]
-        to: Targets,
-        /// Queue without waiting for delivery
-        #[arg(short, long)]
-        background: bool,
-        text: Option<String>,
-    },
-    /// Copy text to the clipboard of your devices, or print the last shared one
-    Clip {
-        /// Name of a device, instead of all of them; can be repeated
-        #[arg(short, long)]
-        device: Vec<String>,
-        /// Copy to all paired devices, which is the default
-        #[arg(long, conflicts_with = "device")]
-        all: bool,
-        text: Option<String>,
-    },
-    /// Show or change settings for this device
-    Config {
-        /// Configure what this computer shares with a specific device
-        #[arg(short, long)]
-        device: Option<String>,
-        /// Use an HTTPS iroh relay address or "default" for the public relays
-        #[arg(long, conflicts_with = "device")]
-        relay: Option<String>,
-        /// Name shown to your other devices
-        #[arg(long)]
-        name: Option<String>,
-        /// Sync copied text
-        #[arg(long)]
-        clipboard: Option<Switch>,
-        /// Show notifications from paired phones
-        #[arg(long)]
-        notifications: Option<Switch>,
-        /// Show incoming calls from paired phones
-        #[arg(long)]
-        calls: Option<Switch>,
-        /// Mute this computer while a paired phone rings
-        #[arg(long)]
+impl Args {
+    pub fn validate(&self) -> Result<()> {
+        if self.json
+            && !matches!(
+                self.command,
+                Command::Devices
+                    | Command::Transfers
+                    | Command::Cancel { .. }
+                    | Command::Send { .. }
+                    | Command::Text { .. }
+                    | Command::SendOnce { .. }
+            )
+        {
+            bail!("--json supports devices, transfers, cancel, send, text and send-once");
+        }
+        Ok(())
+    }
+
+    pub fn watches_transfers(&self) -> bool {
+        matches!(
+            self.command,
+            Command::Send {
+                background: false,
+                ..
+            } | Command::Text {
+                background: false,
+                ..
+            } | Command::SendOnce {
+                background: false,
+                ..
+            } | Command::Receive
+        )
+    }
+}
+
+pub fn run(args: Args, client: &dyn CliClient) -> Result<String> {
+    args.validate()?;
+    let json = args.json;
+    match args.command {
         #[cfg(target_os = "linux")]
-        mute_on_call: Option<Switch>,
-    },
-    /// List or change the apps whose notifications appear on this computer
-    Notifications {
-        /// Device sending the notifications
-        #[arg(short, long)]
-        device: Option<String>,
-        /// App identifier from the list
-        #[arg(long, requires = "state", conflicts_with = "all")]
-        app: Option<String>,
-        /// Change all apps, including new ones
-        #[arg(long, requires = "state")]
-        all: bool,
-        /// Allow or block notifications
-        state: Option<Switch>,
-    },
-    /// Show a QR code and link to receive one transfer without pairing
-    Receive,
-    /// Send files or text to a one-time transfer link
-    SendOnce {
-        link: String,
-        #[arg(short, long)]
-        background: bool,
-        #[arg(conflicts_with = "text")]
-        files: Vec<PathBuf>,
-        /// Send text, or pipe it on standard input if no files are given
-        #[arg(long)]
-        text: Option<String>,
-    },
-    /// List paired devices
-    Devices,
-    /// List transfers, including queued sends
-    Transfers,
-    /// Cancel a transfer by ID
-    Cancel { id: String },
-    /// Show a code for another device, or pair with the link it shows
-    Pair { link: Option<String> },
-    /// Forget a device
-    Unpair { device: String },
-    /// Manage the Selo background service
-    #[cfg(target_os = "linux")]
-    Service {
-        #[command(subcommand)]
-        action: Action,
-    },
-    /// Run the background service (normally started for you)
-    #[cfg(target_os = "linux")]
-    Daemon,
+        Command::Daemon | Command::Service { .. } => {
+            bail!("Use the Linux service manager for this command.")
+        }
+        Command::Devices => {
+            let devices = client.devices()?;
+            if json {
+                return Ok(serde_json::to_string(&devices)?);
+            }
+            if devices.is_empty() {
+                return Ok(NO_DEVICES.into());
+            }
+            Ok(devices
+                .iter()
+                .map(|d| {
+                    format!(
+                        "{}  ({}{})",
+                        d.name,
+                        d.kind,
+                        if d.connected { ", connected" } else { "" }
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n"))
+        }
+        Command::Transfers => {
+            let rows = client.transfers()?;
+            if json {
+                return Ok(serde_json::to_string(&rows)?);
+            }
+            Ok(rows
+                .iter()
+                .map(|t| format!("{}  {}  {}  {}", t.id, t.phase, t.device_name, t.title))
+                .collect::<Vec<_>>()
+                .join("\n"))
+        }
+        Command::Cancel { id } => {
+            ensure!(
+                client.transfers()?.iter().any(|t| t.id == id
+                    && matches!(t.phase.as_str(), "waiting" | "connecting" | "active")),
+                "No pending transfer with that ID."
+            );
+            client.cancel(id.clone())?;
+            Ok(if json {
+                serde_json::json!({"id": id}).to_string()
+            } else {
+                format!("Cancelled {id}")
+            })
+        }
+        Command::Send {
+            to,
+            files,
+            background,
+        } => {
+            let ids = targets(&client.devices()?, to)?;
+            send(client, ids, files, None, None, background, json)
+        }
+        Command::Text {
+            to,
+            text,
+            background,
+        } => {
+            let ids = targets(&client.devices()?, to)?;
+            send(client, ids, vec![], text, None, background, json)
+        }
+        Command::SendOnce {
+            link,
+            files,
+            text,
+            background,
+        } => send(client, vec![], files, text, Some(link), background, json),
+        Command::Clip { device, all, text } => {
+            if text.is_none() && std::io::stdin().is_terminal() {
+                ensure!(
+                    !all && device.is_empty(),
+                    "Add the text to send, or pipe it in"
+                );
+                return Ok(client
+                    .clipboard()?
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "No clipboard received yet".into()));
+            }
+            let everyone = device.is_empty();
+            let ids = targets(
+                &client.devices()?,
+                Targets {
+                    device,
+                    all: everyone,
+                },
+            )?;
+            client.push_clipboard(input(text)?, ids, everyone)?;
+            Ok("Clipboard sent".into())
+        }
+        Command::Config {
+            device,
+            name,
+            relay,
+            clipboard,
+            notifications,
+            calls,
+            #[cfg(target_os = "linux")]
+            mute_on_call,
+        } => {
+            #[cfg(target_os = "linux")]
+            let mute = mute_on_call.map(enabled);
+            #[cfg(not(target_os = "linux"))]
+            let mute = None;
+            ensure!(
+                device.is_none() || (name.is_none() && mute.is_none()),
+                "Device name and call muting apply to this computer."
+            );
+            let device = match device {
+                Some(label) => Some(pick(&client.devices()?, Some(&label))?.id.clone()),
+                None => None,
+            };
+            let mut settings = client.settings(device.clone())?;
+            let old = settings.features;
+            let features = CliFeatures {
+                clipboard: clipboard.map(enabled).unwrap_or(old.clipboard),
+                notifications: notifications.map(enabled).unwrap_or(old.notifications),
+                calls: calls.map(enabled).unwrap_or(old.calls),
+            };
+            let relay = relay.map(|s| if s == "default" { String::new() } else { s });
+            if name.is_some() || relay.is_some() || features != old || mute.is_some() {
+                client.configure(
+                    device.clone(),
+                    name,
+                    relay,
+                    (features != old).then_some(features),
+                    mute,
+                )?;
+                settings = client.settings(device.clone())?;
+            }
+            let mut out = if device.is_some() {
+                format!("Sharing with {}:", settings.name)
+            } else {
+                format!(
+                    "Device: {}\nDownload folder: {}\nRelay: {}",
+                    settings.name,
+                    settings.folder,
+                    if settings.relay.is_empty() {
+                        "default"
+                    } else {
+                        &settings.relay
+                    }
+                )
+            };
+            let f = settings.features;
+            out += &format!(
+                "\nClipboard: {}\nNotifications: {}\nCalls: {}",
+                state(f.clipboard),
+                state(f.notifications),
+                state(f.calls)
+            );
+            if let Some(mute) = settings.mute_on_call {
+                out += &format!("\nMute on calls: {}", state(mute));
+            }
+            Ok(out)
+        }
+        Command::Notifications {
+            device,
+            app,
+            all,
+            state: change,
+        } => {
+            let devices = client.devices()?;
+            let d = pick(&devices, device.as_deref())?;
+            if let Some(change) = change {
+                ensure!(
+                    all || app.as_ref().is_some_and(|s| !s.trim().is_empty()),
+                    "Choose --app <ID> or --all"
+                );
+                client.filter(d.id.clone(), app, enabled(change))?;
+            }
+            let result = client.apps(d.id.clone())?;
+            let mut out = format!(
+                "Notifications from {}\nNew apps: {}",
+                d.name,
+                state(result.allow_new)
+            );
+            for a in result.apps {
+                out += &format!("\n{}  {}  {}", state(a.enabled), a.id, a.name);
+            }
+            Ok(out)
+        }
+        Command::Unpair { device } => {
+            let devices = client.devices()?;
+            let d = pick(&devices, Some(&device))?;
+            client.unpair(d.id.clone())?;
+            Ok(format!("Forgot {}", d.name))
+        }
+        Command::Pair { link: Some(link) } => Ok(format!("Paired with {}", client.pair(link)?)),
+        Command::Pair { link: None } => {
+            let link = client.start_pairing()?;
+            let result = wait_for_pair(client, &link);
+            client.stop_pairing()?;
+            result
+        }
+        Command::Receive => {
+            let code = client.receive()?;
+            let result = show_link(
+                &code.link,
+                "One transfer only. Share privately. Expires in 10 minutes.",
+            )
+            .and_then(|()| follow(client, std::slice::from_ref(&code.id), true, false));
+            client.stop_receiving(code.id)?;
+            result
+        }
+    }
 }
 
-#[derive(clap::Args, Serialize)]
-pub struct Targets {
-    /// Name of a device; not needed when only one is paired, can be repeated
-    #[arg(short, long)]
-    pub device: Vec<String>,
-    /// Send to all paired devices
-    #[arg(long, conflicts_with = "device")]
-    pub all: bool,
+fn enabled(s: Switch) -> bool {
+    s == Switch::On
+}
+fn state(on: bool) -> &'static str {
+    if on { "on" } else { "off" }
 }
 
-#[derive(Clone, Copy, PartialEq, ValueEnum, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Switch {
-    On,
-    Off,
+const NO_DEVICES: &str = "No devices yet. Run 'selo pair' to add one.";
+
+fn pick<'a>(devices: &'a [CliDevice], label: Option<&str>) -> Result<&'a CliDevice> {
+    ensure!(!devices.is_empty(), NO_DEVICES);
+    let matches: Vec<_> = if let Some(label) = label {
+        ensure!(!label.trim().is_empty(), "Choose a device with --device");
+        if let Some(device) = devices.iter().find(|d| d.id == label) {
+            return Ok(device);
+        }
+        let wanted = label.to_lowercase();
+        let exact: Vec<_> = devices
+            .iter()
+            .filter(|d| d.name.to_lowercase() == wanted)
+            .collect();
+        if exact.is_empty() {
+            devices
+                .iter()
+                .filter(|d| d.name.to_lowercase().contains(&wanted))
+                .collect()
+        } else {
+            exact
+        }
+    } else {
+        devices.iter().collect()
+    };
+    let names = || {
+        devices
+            .iter()
+            .map(|d| d.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    match matches.as_slice() {
+        [d] => Ok(d),
+        [] => bail!("No device has that name. Paired: {}", names()),
+        _ => bail!(
+            "Choose a device with --device: {}. Use 'selo devices --json' for IDs.",
+            names()
+        ),
+    }
 }
 
-#[cfg(target_os = "linux")]
-#[derive(Subcommand, Serialize)]
-pub enum Action {
-    /// Enable and start the background service
-    Enable,
-    /// Stop and disable the background service
-    Disable,
-    /// Show whether the background service is enabled and running
-    Status,
-    #[command(hide = true)]
-    Control,
-    /// Set up and start the background service unless the user disabled it
-    #[command(hide = true)]
-    Setup {
-        #[arg(long)]
-        quiet: bool,
-    },
-    /// Stop and disable the background service without changing user preference
-    #[command(hide = true)]
-    Teardown {
-        #[arg(long)]
-        quiet: bool,
-    },
+fn targets(devices: &[CliDevice], to: Targets) -> Result<Vec<String>> {
+    if to.all {
+        ensure!(!devices.is_empty(), NO_DEVICES);
+        return Ok(devices.iter().map(|d| d.id.clone()).collect());
+    }
+    if to.device.is_empty() {
+        return Ok(vec![pick(devices, None)?.id.clone()]);
+    }
+    let mut ids = Vec::new();
+    for label in to.device {
+        let d = pick(devices, Some(&label))?;
+        if !ids.contains(&d.id) {
+            ids.push(d.id.clone())
+        }
+    }
+    Ok(ids)
+}
+
+fn input(text: Option<String>) -> Result<String> {
+    if let Some(text) = text {
+        return Ok(text);
+    }
+    let mut text = String::new();
+    std::io::stdin().read_to_string(&mut text)?;
+    ensure!(!text.is_empty(), "Enter text or pipe it on standard input.");
+    Ok(text)
+}
+
+fn send(
+    client: &dyn CliClient,
+    ids: Vec<String>,
+    files: Vec<PathBuf>,
+    text: Option<String>,
+    link: Option<String>,
+    background: bool,
+    json: bool,
+) -> Result<String> {
+    let paths = files
+        .iter()
+        .map(|f| {
+            let path = std::path::absolute(f)?;
+            path.into_os_string()
+                .into_string()
+                .map_err(|_| anyhow::anyhow!("{} has an unreadable name", f.display()))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let text = if paths.is_empty() {
+        input(text)?
+    } else {
+        String::new()
+    };
+    let transfers = client.send(ids, paths, text, link)?;
+    ensure!(
+        !transfers.is_empty(),
+        "The service returned no transfer IDs."
+    );
+    let out = if background {
+        transfers.join("\n")
+    } else {
+        follow(client, &transfers, false, json)?
+    };
+    if json {
+        let status = if background { "queued" } else { "done" };
+        Ok(serde_json::json!({"ids": transfers, "status": status}).to_string())
+    } else {
+        Ok(out)
+    }
+}
+
+fn wait_for_pair(client: &dyn CliClient, link: &str) -> Result<String> {
+    show_link(
+        link,
+        "Scan this with Selo on the other device, or open this link there:",
+    )?;
+    loop {
+        match client.next_event(None)? {
+            CliEvent::Paired(name) => return Ok(format!("Paired with {name}")),
+            CliEvent::Interrupted => return Ok(String::new()),
+            _ => {}
+        }
+    }
+}
+
+fn show_link(link: &str, hint: &str) -> Result<()> {
+    let mut out = std::io::stdout().lock();
+    if out.is_terminal() {
+        let code = qrcode::QrCode::with_error_correction_level(link, qrcode::EcLevel::L)
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        for line in code
+            .render::<qrcode::render::unicode::Dense1x2>()
+            .build()
+            .lines()
+        {
+            writeln!(out, "\x1b[30;107m{line}\x1b[0m")?;
+        }
+    }
+    writeln!(out, "{hint}\n{link}")?;
+    out.flush()?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn device(id: &str, name: &str) -> CliDevice {
+        CliDevice {
+            id: id.into(),
+            name: name.into(),
+            kind: "phone".into(),
+            connected: false,
+        }
+    }
+
+    #[test]
+    fn choose_exact_name_before_substrings_and_deduplicate() {
+        let devices = [device("1", "Phone"), device("2", "Old phone")];
+        let selected = targets(
+            &devices,
+            Targets {
+                device: vec!["phONE".into(), "1".into(), "old".into()],
+                all: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(selected, ["1", "2"]);
+    }
+
+    #[test]
+    fn ambiguous_or_empty_names_do_not_send() {
+        let devices = [device("1", "Phone"), device("2", "Phone")];
+        for name in [None, Some("phone"), Some("ph"), Some(""), Some("Unknown")] {
+            assert!(pick(&devices, name).is_err());
+        }
+        assert_eq!(pick(&devices, Some("2")).unwrap().id, "2");
+        assert!(
+            targets(
+                &[],
+                Targets {
+                    device: vec![],
+                    all: true
+                }
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn json_and_event_subscription_follow_the_command() {
+        for verb in ["send", "text", "send-once"] {
+            let value = Args::try_parse_from(["selo", verb, "value", "--json"]).unwrap();
+            assert!(value.validate().is_ok() && value.watches_transfers());
+            let background =
+                Args::try_parse_from(["selo", verb, "value", "--background", "--json"]).unwrap();
+            assert!(background.validate().is_ok() && !background.watches_transfers());
+        }
+        assert!(
+            Args::try_parse_from(["selo", "pair", "--json"])
+                .unwrap()
+                .validate()
+                .is_err()
+        );
+        assert!(Args::try_parse_from(["selo", "text", "--all", "-d", "Phone", "Message"]).is_err());
+    }
 }

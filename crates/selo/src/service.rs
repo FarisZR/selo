@@ -193,7 +193,9 @@ async fn control() -> Result<()> {
 fn enable() -> Result<()> {
     set_disabled(&disabled_marker(), false)?;
     if !unit_installed() {
-        bail!("Selo service is not installed. Reinstall selo-cli or run ./linux/install.sh --cli.");
+        bail!(
+            "Selo service is not installed. Reinstall the selo cask or run ./linux/install.sh --cli."
+        );
     }
     match systemctl(&["daemon-reload"]) {
         Ctl::Ran(out) if out.status.success() => {}
