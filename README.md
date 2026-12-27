@@ -493,7 +493,6 @@ GitHub Actions uses `SELO_WINDOWS_PRIVATE_KEY` and `SELO_WINDOWS_MLDSA_SEED`
 migration for installed clients. Pull requests use disposable test keys.
 These signatures are separate from Windows Authenticode.
 
-
 The [Homebrew tap](https://github.com/FarisZR/homebrew-tap) tracks the CLI.
 The [Flatpak publisher](https://github.com/FarisZR/flatpak) checks the
 installer, verifies both architecture bundles in `selo-repository-inputs.tar`

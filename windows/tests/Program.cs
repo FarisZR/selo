@@ -56,6 +56,7 @@ async Task<Peer> Paired()
 }
 
 var state = await Expect("state");
+if (!child) Check((await engine.Request(new { op = "canRestart" })).GetBoolean(), "New client should be idle");
 if (child)
 {
     if (args.Length == 2)

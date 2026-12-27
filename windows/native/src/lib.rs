@@ -31,6 +31,7 @@ struct Options {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 enum Command {
+    CanRestart,
     Probe,
     Resume,
     Name {
@@ -97,6 +98,15 @@ fn code(link: &str, id: Option<&str>) -> Result<Value> {
 async fn command(engine: &Engine, body: &[u8]) -> Result<Value> {
     use Command::*;
     match serde_json::from_slice(body)? {
+        CanRestart => {
+            // A transfer can start before its event reaches the desktop.
+            let busy = engine.is_pending()
+                || engine
+                    .transfers()
+                    .iter()
+                    .any(|t| matches!(t.phase, Phase::Connecting | Phase::Active));
+            return Ok(json!(!busy));
+        }
         Probe => {
             engine.sync();
             engine.probe();

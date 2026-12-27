@@ -33,7 +33,7 @@ Root: HKCU; Subkey: "Software\Selo"; ValueType: string; ValueName: "InstalledExe
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Selo"; Flags: uninsdeletevalue
 
 [UninstallDelete]
-Type: files; Name: "{sendto}\Selo.lnk"
+Type: files; Name: "{usersendto}\Selo.lnk"
 Type: files; Name: "{localappdata}\Selo\Updates\selo-windows-x86_64-setup.exe"
 
 [Run]

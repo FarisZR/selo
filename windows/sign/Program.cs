@@ -59,10 +59,12 @@ if (test)
         throw new Exception("Accepted an invalid update");
     }
     Reject(() => keys.Read(xml, "", mlSignature));
+    Reject(() => UpdateFeed.Production.Read(xml, edSignature, mlSignature));
     Reject(() => keys.Read(xml, edSignature, new byte[mlSignature.Length]));
     Reject(() => keys.Read([.. xml, 32], edSignature, mlSignature));
     Reject(() => (release with { Hash = new string('0', 96) }).OpenVerified(installer));
     Reject(() => (release with { Signature = edSignature }).OpenVerified(installer));
+    await UpdateChecks.Run(keys, release, xml, edSignature, mlSignature, binary);
     Console.WriteLine("Verified the installer and rejected invalid feeds, hashes and signatures.");
     return;
 }

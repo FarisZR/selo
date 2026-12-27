@@ -20,6 +20,8 @@ public partial class MainWindow
     readonly DispatcherTimer updateTimer = new();
     CancellationTokenSource? checking;
     FileStream? pending;
+    long nextCheck;
+    bool installing;
     bool Automatic => AutoUpdate.IsChecked == true;
 
     void StartUpdates()
@@ -35,6 +37,8 @@ public partial class MainWindow
 
         UpdateStatus.Text = version;
         AutoUpdate.IsChecked = Registry.GetValue(SettingsKey, "AutoUpdate", 1) is not 0;
+        nextCheck = Registry.GetValue(SettingsKey, "NextCheck", 0L) as long? ?? 0;
+        IsVisibleChanged += (_, _) => { if (pending != null) ScheduleUpdate(); };
         updateTimer.Tick += (_, _) =>
         {
             updateTimer.Stop();
@@ -47,11 +51,10 @@ public partial class MainWindow
     void ScheduleUpdate()
     {
         updateTimer.Stop();
-        if (stopped || !Automatic || checking != null) return;
-        var last = Registry.GetValue(SettingsKey, "LastCheck", 0L) as long? ?? 0;
-        var elapsed = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - last;
+        if (stopped || !Automatic || checking != null || installing || (pending != null && IsVisible)) return;
+        var delay = nextCheck - DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         updateTimer.Interval = pending != null ? TimeSpan.FromSeconds(30)
-            : TimeSpan.FromSeconds(elapsed is >= 0 and < 86400 ? 86400 - elapsed : 5);
+            : TimeSpan.FromSeconds(delay is > 0 and <= 86400 ? delay : 5);
         updateTimer.Start();
     }
 
@@ -76,6 +79,7 @@ public partial class MainWindow
         UpdateButton.IsEnabled = false;
         using var cancel = new CancellationTokenSource(TimeSpan.FromMinutes(15));
         checking = cancel;
+        nextCheck = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds();
         try
         {
             UpdateStatus.Text = "Checking for updates…";
@@ -85,6 +89,8 @@ public partial class MainWindow
             if (release == null)
             {
                 File.Delete(Setup);
+                nextCheck = DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeSeconds();
+                Registry.SetValue(SettingsKey, "NextCheck", nextCheck, RegistryValueKind.QWord);
                 UpdateStatus.Text = $"Selo {Current.ToString(3)} is up to date.";
                 return;
             }
@@ -109,26 +115,30 @@ public partial class MainWindow
         {
             checking = null;
             UpdateButton.IsEnabled = true;
-            if (!stopped && !cancel.IsCancellationRequested)
-                Registry.SetValue(SettingsKey, "LastCheck", DateTimeOffset.UtcNow.ToUnixTimeSeconds(), RegistryValueKind.QWord);
             ScheduleUpdate();
         }
     }
 
-    void InstallUpdate(bool manual)
+    bool InUse => !Pages.IsEnabled || sending || code != null || calls.Count > 0 ||
+        transfers.Any(t => t.Phase is "connecting" or "active") ||
+        files.Length > 0 || Draft.Text.Length > 0 || Destination.Text.Length > 0;
+
+    async void InstallUpdate(bool manual)
     {
-        if (pending == null || stopped) return;
-        if (!Pages.IsEnabled || sending || code != null || calls.Count > 0 ||
-            transfers.Any(t => t.Phase is "connecting" or "active") ||
-            files.Length > 0 || Draft.Text.Length > 0 || Destination.Text.Length > 0)
-        {
-            if (manual) UpdateStatus.Text = "Finish your transfer, draft or call before restarting.";
-            ScheduleUpdate();
-            return;
-        }
-        if (!manual && IsVisible) { ScheduleUpdate(); return; }
+        if (pending == null || stopped || installing) return;
+        installing = true;
+        UpdateButton.IsEnabled = false;
+        updateTimer.Stop();
         try
         {
+            var ready = !InUse && (await engine.Request(new { op = "canRestart" })).GetBoolean();
+            if (stopped || (!manual && (IsVisible || !Automatic))) return;
+            if (!ready || InUse)
+            {
+                if (manual) UpdateStatus.Text = "Finish your transfer, draft or call before restarting.";
+                return;
+            }
+
             var mode = manual ? "window" : "tray";
             Process.Start(new ProcessStartInfo(pending.Name, $"/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /UPDATE={mode}")
             {
@@ -140,6 +150,12 @@ public partial class MainWindow
         catch (Exception)
         {
             UpdateStatus.Text = "Could not start the installer. Try again.";
+        }
+        finally
+        {
+            installing = false;
+            UpdateButton.IsEnabled = true;
+            ScheduleUpdate();
         }
     }
 }
