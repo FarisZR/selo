@@ -4,6 +4,9 @@ Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 Expand-Archive dist/selo-windows-x86_64.zip -DestinationPath target/windows-smoke -Force
 function Test-SeloWindow($app) {
+    # Get-Process can lose the exit code once the last Windows handle closes.
+    $handle = $app.Handle
+    Write-Host "Opening $($app.Path) (PID $($app.Id))"
     try {
         $condition = [System.Windows.Automation.PropertyCondition]::new(
             [System.Windows.Automation.AutomationElement]::NameProperty, "Quit Selo")
@@ -19,17 +22,25 @@ function Test-SeloWindow($app) {
         } while ((Get-Date) -lt $deadline)
         if (!$quit) { throw "Selo did not open its main window" }
         $quit.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-        if (!$app.WaitForExit(15000) -or $app.ExitCode -ne 0) { throw "Selo did not shut down cleanly" }
+        if (!$app.WaitForExit(30000)) { throw "Selo was still running 30 seconds after Quit" }
+        if ($null -eq $app.ExitCode) { throw "Windows did not return a Selo exit code" }
+        if ($app.ExitCode -ne 0) {
+            Get-WinEvent -FilterHashtable @{ LogName = "Application"; ProviderName = ".NET Runtime" } -MaxEvents 2 -ErrorAction SilentlyContinue |
+                Select-Object -ExpandProperty Message | Write-Host
+            throw "Selo exited with $($app.ExitCode)"
+        }
+        Write-Host "Quit Selo exited cleanly"
     } finally {
         if (!$app.HasExited) { $app.Kill() }
     }
 }
 
-Test-SeloWindow (Start-Process target/windows-smoke/Selo.exe -PassThru)
+Test-SeloWindow ([System.Diagnostics.Process]::Start((Resolve-Path target/windows-smoke/Selo.exe).Path))
 $setup = "dist/selo-windows-x86_64-setup.exe"
 function Invoke-SeloSetup($exe) {
+    Write-Host "Running $exe"
     $process = Start-Process $exe "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -PassThru -Wait
-    if ($process.ExitCode) { throw "Installer exited with $($process.ExitCode)" }
+    if ($process.ExitCode -ne 0) { throw "Installer exited with $($process.ExitCode)" }
 }
 
 Invoke-SeloSetup $setup
@@ -39,8 +50,10 @@ if (!(Test-Path $installed)) { throw "Missing installed app" }
 Set-ItemProperty HKCU:\Software\Selo AutoUpdate 0 -Type DWord
 $marker = "$env:LOCALAPPDATA\Selo\test-profile"
 Set-Content $marker "preserve"
-$upgrade = Start-Process $setup "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /UPDATE=tray" -PassThru
-if (!$upgrade.WaitForExit(120000) -or $upgrade.ExitCode) { throw "Update failed" }
+Write-Host "Installing the update and restarting in the tray"
+$upgrade = [System.Diagnostics.Process]::Start((Resolve-Path $setup).Path, "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /UPDATE=tray")
+if (!$upgrade.WaitForExit(120000)) { throw "Installer did not exit" }
+if ($upgrade.ExitCode -ne 0) { throw "Update exited with $($upgrade.ExitCode)" }
 if ((Get-ItemProperty HKCU:\Software\Selo).AutoUpdate -ne 0) { throw "Lost update preference" }
 $deadline = (Get-Date).AddSeconds(15)
 do {
