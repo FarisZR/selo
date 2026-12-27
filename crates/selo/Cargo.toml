@@ -8,7 +8,7 @@ repository.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
+selo-commands = { path = "../commands" }
 qrcode = { version = "0.15", default-features = false }
 tokio = { workspace = true, features = ["signal"] }
 tracing.workspace = true

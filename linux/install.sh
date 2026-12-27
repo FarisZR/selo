@@ -198,7 +198,7 @@ install_gnome() {
         printf 'For the Files context menu, install %s and restart Files.\n' "$pkg"
     fi
     if ! command -v selo >/dev/null 2>&1 && [ ! -x "${BIN_DIR}/selo" ]; then
-        printf 'Install the CLI separately with `./linux/install.sh --cli` or `brew install --cask fariszr/tap/selo-cli`.\n'
+        printf 'Install the CLI separately with `./linux/install.sh --cli` or `brew install --cask fariszr/tap/selo`.\n'
     fi
 }
 

@@ -69,6 +69,8 @@ pub struct PeerRecord {
     pub kind: DeviceKind,
     #[serde(default)]
     pub version: PeerVersion,
+    #[serde(default)]
+    pub private_clipboard: bool,
     pub addr: EndpointAddr,
     #[serde(default)]
     pub wake: Option<WakeTarget>,
@@ -103,6 +105,7 @@ impl PeerRecord {
             kind: device.kind,
             // An introduction from a third device is not a direct greeting.
             version: PeerVersion::Unknown,
+            private_clipboard: false,
             addr: EndpointAddr {
                 id,
                 addrs: device.addr.addrs,
@@ -122,6 +125,7 @@ impl PeerRecord {
             name: self.name.clone(),
             kind: self.kind,
             version: None,
+            private_clipboard: false,
             addr: self.addr.clone(),
             wake: self.wake.clone(),
             accepts: Some(self.accepts),
@@ -136,6 +140,17 @@ pub fn clean_name(name: &str) -> String {
         .collect::<String>()
         .trim()
         .to_owned()
+}
+
+/// Keep file failures visible without retaining content or retrying the send.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FailedSend {
+    pub id: String,
+    pub peer: EndpointId,
+    pub peer_name: String,
+    pub names: Vec<String>,
+    pub file_count: usize,
+    pub error: String,
 }
 
 /// An outgoing transfer that survives a restart.
@@ -153,6 +168,8 @@ pub struct Queued {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QueuedFile {
+    #[serde(default)]
+    pub version: Option<crate::files::FileVersion>,
     pub path: PathBuf,
     pub name: String,
 }
@@ -168,6 +185,8 @@ pub struct State {
     pub peers: Vec<PeerRecord>,
     #[serde(default)]
     pub queue: Vec<Queued>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failed_sends: Vec<FailedSend>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub claims: Vec<crate::once::Claim>,
     /// Ids of received transfers, so a sender that missed our confirmation
@@ -254,7 +273,9 @@ impl Store {
     /// Adds a peer, or replaces what we knew about it.
     pub fn put_peer(&mut self, id: EndpointId, device: DeviceInfo) -> Peer {
         let version = PeerVersion::from_greeting(device.version.as_deref());
+        let private_clipboard = device.private_clipboard;
         let mut record = self.state.record(id, device);
+        record.private_clipboard = private_clipboard;
         record.version = version;
         if let Some(old) = self.peer(&id) {
             record.share = old.share;

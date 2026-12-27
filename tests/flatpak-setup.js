@@ -48,7 +48,7 @@ async function checkSetup() {
     findCopyButton(win._mainStack.visible_child).emit('clicked');
     Gio._promisify(Gdk.Clipboard.prototype, 'read_text_async', 'read_text_finish');
     const commands = await win.get_clipboard().read_text_async(null);
-    if (commands !== 'brew tap fariszr/tap\nbrew trust --cask fariszr/tap/selo-cli\nbrew install --cask selo-cli')
+    if (commands !== 'brew tap fariszr/tap\nbrew trust --cask fariszr/tap/selo\nbrew install --cask fariszr/tap/selo')
         throw new Error('Incorrect Homebrew commands');
 
     // Signal the host test to start the real daemon. No manual refresh.

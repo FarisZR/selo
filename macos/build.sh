@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+export MACOSX_DEPLOYMENT_TARGET=14.0
+mode=${1:-debug}
+app=build/Selo.app
+arch=$(uname -m)
+arches=("$arch")
+flags=(-whole-module-optimization -I build -L build -lselo_ffi
+       -Xlinker -rpath -Xlinker @executable_path/../Frameworks)
+gui=()
+sign=(-fs -)
+case "$mode" in
+    distribution)
+        : "${DEVELOPER_ID:?Set the Developer ID Application identity}" "${TEAM_ID:?Set the Apple team ID}"
+        [[ $TEAM_ID =~ ^[A-Z0-9]{10}$ ]] || exit 1
+        arches=(arm64 x86_64)
+        sign=(-fs "$DEVELOPER_ID" --timestamp --options runtime)
+        ./sparkle.sh
+        key=$(build/sparkle/bin/generate_keys -p)
+        [[ $key =~ ^[A-Za-z0-9+/]{43}=$ ]] || { echo "Missing Sparkle public key." >&2; exit 1; }
+        gui+=(-F build/sparkle -framework Sparkle -D SPARKLE)
+        ./native.sh release
+        flags+=(-O)
+        if [[ $arch == arm64 ]]; then other=x86_64; else other=aarch64; fi
+        cargo build --manifest-path ../Cargo.toml --locked --release --config 'profile.release.strip="debuginfo"' \
+            --target "$other-apple-darwin" -p selo-ffi --lib --features desktop-cli
+        cp "${CARGO_TARGET_DIR:-../target}/$other-apple-darwin/release/libselo_ffi.dylib" build/other.dylib
+        install_name_tool -id @rpath/libselo_ffi.dylib build/other.dylib
+        lipo -create build/libselo_ffi.dylib build/other.dylib -output build/universal.dylib
+        mv build/universal.dylib build/libselo_ffi.dylib
+        ;;
+    release) ./native.sh release; flags+=(-O) ;;
+    debug) ./native.sh ;;
+    screenshots) ./native.sh; app=build/Gallery.app; gui+=(-D SCREENSHOTS Tests/Gallery.swift) ;;
+    *) echo 'Usage: macos/build.sh [debug|release|screenshots|distribution]' >&2; exit 2 ;;
+esac
+bundle="$app/Contents"
+rm -rf "$app"
+mkdir -p "$bundle"/{MacOS,Frameworks,Resources}
+info="$bundle/Info.plist"
+cp Info.plist "$info"
+if [[ $mode == screenshots ]]; then
+    plutil -replace CFBundleIdentifier -string io.github.fariszr.Selo.Gallery "$info"
+    for name in CFBundleDocumentTypes CFBundleURLTypes NSServices; do plutil -remove "$name" "$info"; done
+fi
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' ../Cargo.toml)
+plutil -insert CFBundleShortVersionString -string "$version" "$info"
+plutil -insert CFBundleVersion -string "$version" "$info"
+echo 'let signingRequirement = ""' > build/Signing.swift
+if [[ $mode == distribution ]]; then
+    echo "let signingRequirement = \"anchor apple generic and certificate leaf[subject.OU] = \\\"$TEAM_ID\\\" and \"" > build/Signing.swift
+    plutil -insert SUFeedURL -string 'https://github.com/FarisZR/selo/releases/download/macos-updates/appcast.xml' "$info"
+    plutil -insert SUPublicEDKey -string "$key" "$info"
+    for name in SURequireSignedFeed SUVerifyUpdateBeforeExtraction SUEnableAutomaticChecks SUAutomaticallyUpdate; do
+        plutil -insert "$name" -bool YES "$info"
+    done
+    framework="$bundle/Frameworks/Sparkle.framework"
+    ditto build/sparkle/Sparkle.framework "$framework"
+    cp build/sparkle/LICENSE "$bundle/Resources/Sparkle-LICENSE"
+    for item in XPCServices/Downloader.xpc XPCServices/Installer.xpc Autoupdate Updater.app; do
+        codesign "${sign[@]}" "$framework/Versions/B/$item"
+    done
+    codesign "${sign[@]}" "$framework"
+fi
+echo "let buildVersion = \"$version\"" >> build/Signing.swift
+cp build/libselo_ffi.dylib "$bundle/Frameworks/"
+codesign "${sign[@]}" "$bundle/Frameworks/libselo_ffi.dylib"
+icons=build/Selo.iconset
+mkdir -p "$icons"
+for size in 16 32 128 256 512; do
+    for scale in 1 2; do
+        pixels=$((size * scale))
+        suffix=""
+        if [[ $scale = 2 ]]; then suffix="@2x"; fi
+        sips -s format png -z "$pixels" "$pixels" ../linux/data/icons/hicolor/scalable/apps/io.github.fariszr.Selo.svg \
+            --out "$icons/icon_${size}x${size}$suffix.png" >/dev/null
+    done
+done
+iconutil -c icns "$icons" -o "$bundle/Resources/Selo.icns"
+
+compile() {
+    local dest=$1 cpu
+    shift
+    local slices=()
+    for cpu in "${arches[@]}"; do
+        swiftc "${flags[@]}" -target "$cpu-apple-macosx14.0" build/SeloEngine.swift Events.swift \
+            AgentAPI.swift XPC.swift build/Signing.swift "$@" -o "build/$cpu.bin"
+        slices+=("build/$cpu.bin")
+    done
+    lipo -create "${slices[@]}" -output "$dest"
+    chmod +x "$dest"
+}
+if [[ $mode != screenshots ]]; then
+    mkdir -p "$bundle"/{Helpers,Library/LaunchAgents}
+    cp io.github.fariszr.Selo.agent.plist "$bundle/Library/LaunchAgents/"
+    compile "$bundle/Helpers/selo-agent" Agent.swift
+    compile "$bundle/Helpers/selo" build/SeloCLI.swift CLI.swift CommandMain.swift
+    codesign "${sign[@]}" -i io.github.fariszr.Selo.agent "$bundle/Helpers/selo-agent"
+    codesign "${sign[@]}" -i io.github.fariszr.Selo.cli "$bundle/Helpers/selo"
+fi
+compile "$bundle/MacOS/Selo" ${gui[@]+"${gui[@]}"} App/*.swift
+codesign "${sign[@]}" --entitlements Selo.entitlements "$app"
+codesign --verify --deep --strict "$app"
+if [[ $mode == distribution ]]; then
+    codesign -dv "$app" 2>&1 | grep -Fx "TeamIdentifier=$TEAM_ID"
+    lipo -verify_arch arm64 x86_64 "$bundle/Frameworks/libselo_ffi.dylib"
+fi
+echo "$app"

@@ -32,7 +32,7 @@ use crate::{
     proto::{
         self, ALPN_INTRO, ALPN_LINK, ALPN_PAIR, DeviceInfo, Msg, TOPIC_WAKE, Wake, WakeTarget,
     },
-    store::{PeerVersion, Queued, QueuedFile, Store, clean_name, load_or_create_key},
+    store::{FailedSend, PeerVersion, Queued, Store, clean_name, load_or_create_key},
     transfer::Job,
     wake::{self, PushResult, Urgency},
 };
@@ -188,6 +188,7 @@ impl Engine {
             .build()?;
 
         let queue = std::mem::take(&mut store.state.queue);
+        let failures = store.state.failed_sends.clone();
         let inner = Arc::new(Inner {
             config,
             store: Mutex::new(store),
@@ -213,12 +214,20 @@ impl Engine {
             started: tokio::time::Instant::now(),
             shutdown: CancellationToken::new(),
         });
+        for failure in failures {
+            inner.add_job(Job::from_failure(failure));
+        }
+        // No transfer may rewrite the queue until the entire batch is in memory.
+        if !queue.is_empty() {
+            let pending: Vec<_> = queue.into_iter().filter_map(|q| inner.resume(q)).collect();
+            inner.save_queue();
+            for job in pending {
+                tokio::spawn(inner.clone().run_outgoing(job));
+            }
+        }
         tokio::spawn(inner.clone().accept_loop());
         if matches!(inner.config.network, Network::Internet { .. }) {
             tokio::spawn(inner.clone().watch_relay());
-        }
-        for queued in queue {
-            inner.resume(queued);
         }
         Ok(Self { inner })
     }
@@ -296,6 +305,7 @@ impl Engine {
             .lock()
             .unwrap()
             .retain(|j| !j.snapshot().phase.is_final());
+        self.inner.save_queue();
     }
 
     /// Opens this device for pairing and returns the link to show. Each link
@@ -507,7 +517,11 @@ impl Engine {
         let jobs = self.inner.jobs.lock().unwrap().clone();
         for job in jobs {
             if let Err(e) = job.park(&self.spool_dir()) {
-                warn!("could not keep transfer for later: {e:#}");
+                job.fail(
+                    &self.inner,
+                    format!("Could not keep transfer for later: {e:#}"),
+                );
+                job.cancel.cancel();
             }
         }
         self.inner.save_queue();
@@ -766,6 +780,7 @@ impl Inner {
             name,
             kind: self.config.kind,
             version: Some(env!("CARGO_PKG_VERSION").into()),
+            private_clipboard: true,
             addr,
             wake,
             accepts,
@@ -1072,6 +1087,7 @@ impl Inner {
                 || peer.addr.addrs != device.addr.addrs
                 || peer.wake != device.wake
                 || peer.informed != informed
+                || peer.private_clipboard != device.private_clipboard
                 || peer.accepts != accepts;
             if !changed {
                 return;
@@ -1079,6 +1095,7 @@ impl Inner {
             peer.name = name;
             peer.kind = device.kind;
             peer.version = version;
+            peer.private_clipboard = device.private_clipboard;
             peer.addr = EndpointAddr {
                 id: *id,
                 addrs: device.addr.addrs,
@@ -1839,33 +1856,47 @@ impl Inner {
         Ok(id)
     }
 
-    fn resume(self: &Arc<Self>, queued: Queued) {
+    fn resume(&self, queued: Queued) -> Option<Arc<Job>> {
+        let name = if queued.once.is_some() {
+            "Guest".to_owned()
+        } else {
+            self.store.lock().unwrap().peer(&queued.peer)?.name.clone()
+        };
         let sources: Result<Vec<_>> = queued
             .files
             .iter()
-            .map(|f| Source::open(&f.path, f.name.clone()))
-            .collect();
-        match sources {
-            Ok(sources) => {
-                if let Err(e) =
-                    self.enqueue(queued.peer, queued.id, sources, queued.text, queued.once)
-                {
-                    warn!("dropping a queued transfer: {e:#}");
+            .map(|f| {
+                let source = Source::open(&f.path, f.name.clone())?;
+                if let Some(version) = &f.version {
+                    version.check(&source.version, &f.name)?;
                 }
-            }
+                Ok(source)
+            })
+            .collect();
+        let job = match sources {
+            Ok(files) => Job::outgoing(
+                queued.id,
+                queued.peer,
+                name,
+                files,
+                queued.text,
+                queued.once,
+            ),
             Err(e) => {
-                let name = self
-                    .store
-                    .lock()
-                    .unwrap()
-                    .peer(&queued.peer)
-                    .map(|p| p.name.clone())
-                    .unwrap_or_default();
-                let job = Job::outgoing(queued.id, queued.peer, name, Vec::new(), None, None);
-                self.add_job(job.clone());
-                job.fail(self, format!("{e:#}"));
+                let _ = std::fs::remove_dir_all(spool_dir(&self.config.data_dir).join(&queued.id));
+                self.add_job(Job::from_failure(FailedSend {
+                    id: queued.id,
+                    peer: queued.peer,
+                    peer_name: name,
+                    names: crate::transfer::top_level(queued.files.iter().map(|f| f.name.as_str())),
+                    file_count: queued.files.len(),
+                    error: format!("{e:#}"),
+                }));
+                return None;
             }
-        }
+        };
+        self.add_job(job.clone());
+        Some(job)
     }
 
     pub fn add_job(&self, job: Arc<Job>) {
@@ -1881,15 +1912,15 @@ impl Inner {
     }
 
     pub fn save_queue(&self) {
-        let queue = self
-            .jobs
-            .lock()
-            .unwrap()
-            .iter()
-            .filter_map(|job| job.queued())
-            .collect();
+        let jobs = self.jobs.lock().unwrap();
         let mut store = self.store.lock().unwrap();
-        store.state.queue = queue;
+        let mut failures = Vec::new();
+        store.state.queue = jobs
+            .iter()
+            .filter_map(|job| job.queued(&mut failures))
+            .collect();
+        store.state.failed_sends = failures;
+        drop(jobs);
         store.save_logged();
     }
 }
@@ -1917,13 +1948,6 @@ pub fn wake_is_ready_notice(body: &[u8]) -> bool {
 
 pub(crate) fn spool_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("spool")
-}
-
-pub(crate) fn queued_file(path: &Path, name: &str) -> QueuedFile {
-    QueuedFile {
-        path: path.to_owned(),
-        name: name.to_owned(),
-    }
 }
 
 pub(crate) fn is_not_paired(conn: &Connection) -> bool {
@@ -2303,6 +2327,34 @@ mod tests {
         assert!(greet(device).is_empty());
         phone.inner.link(id, false).await.unwrap();
         assert!(phone.peers()[0].version_note.is_empty());
+        phone.shutdown().await;
+        laptop.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn named_clipboard_requires_a_recipient_that_will_not_forward_it() {
+        let (phone, laptop, _home) = paired_engines(crate::DeviceKind::Laptop).await;
+        let id = laptop.id();
+        let mut old = serde_json::to_value(laptop.inner.device_info_now()).unwrap();
+        old.as_object_mut().unwrap().remove("private_clipboard");
+        let greet = || {
+            phone
+                .inner
+                .update_peer(&id, serde_json::from_value(old.clone()).unwrap(), &None)
+        };
+        greet();
+        let send = || phone.set_clipboard("selected".into(), Some(vec![id]), true);
+        assert!(send().unwrap_err().to_string().contains("Update Selo"));
+        assert!(phone.latest_clipboard().is_none());
+        phone
+            .inner
+            .update_peer(&id, laptop.inner.device_info_now(), &None);
+        send().unwrap();
+        assert!(phone.inner.clipboard_for_greeting(&id).is_some());
+        greet();
+        assert!(phone.inner.clipboard_for_greeting(&id).is_none());
+        phone.set_clipboard("everyone".into(), None, true).unwrap();
+        assert!(phone.inner.clipboard_for_greeting(&id).is_some());
         phone.shutdown().await;
         laptop.shutdown().await;
     }

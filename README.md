@@ -181,6 +181,9 @@ notifications and CLI. Direct local transfers can still work during an outage.
   connection open. Some keyboards and Android versions suppress the preview.
   Open Selo or use the **Send clipboard** Quick Settings tile if a copy was
   missed. Automatic sync skips text marked sensitive and Selo invitation links.
+  Only the device where you copied the text offers it when another device
+  reconnects. To send clipboard text to a named device, update Selo there
+  and reconnect first. Older versions can forward received text to other devices.
 - **Notifications and calls:** opt in to Android Notification Access to mirror
   notifications and incoming call alerts (including VoIP apps) to your other
   devices. Dismissing a notification dismisses it on the other side, and
@@ -214,6 +217,36 @@ selo notifications --device Phone --all off
 selo notifications --device Phone --app org.example.chat on
 ```
 
+## Install on macOS
+
+The [native Mac app](macos/README.md) requires macOS 14 or newer. It includes
+the `selo` command and a per-user background agent. Both the window and the
+command line use the same paired devices and queue.
+
+Until the first Mac release, [build from source](macos/README.md#build-from-source).
+Once published, download `Selo-macOS.dmg` from [GitHub Releases](https://github.com/FarisZR/selo/releases)
+and drag Selo to Applications, or use Homebrew 6+.
+
+```sh
+brew tap fariszr/tap
+brew trust --cask fariszr/tap/selo
+brew install --cask fariszr/tap/selo
+open -a Selo
+```
+
+The Mac cask links the bundled command. For a disk image install, choose
+**Selo → Settings → General → Install in ~/.local/bin**. The signed app checks
+for updates to the whole bundle. Homebrew selects the package for your operating system.
+
+Drop files on a device, use **Services → Send with Selo** in Finder or send
+from the terminal. Received files appear in `~/Downloads/Selo`.
+
+```sh
+selo devices --json
+selo send --background --json -d Phone report.pdf
+selo transfers --json
+```
+
 ## Install on Linux
 
 ### CLI and background service
@@ -224,9 +257,12 @@ service, paired devices and transfer queue.
 
 ```sh
 brew tap fariszr/tap
-brew trust --cask fariszr/tap/selo-cli
-brew install --cask selo-cli
+brew trust --cask fariszr/tap/selo
+brew install --cask fariszr/tap/selo
 ```
+
+Homebrew maps the old `selo-cli` name to `selo`. If you already have the CLI,
+run `brew update` before upgrading. Your devices and queue stay in place.
 
 Homebrew sets up, enables, and starts `selo.service` automatically. Check or
 toggle it anytime from the CLI (or from Preferences in the desktop app):
@@ -247,7 +283,7 @@ flatpak install --user https://flatpak.fariszr.com/selo.flatpakref
 flatpak run io.github.fariszr.Selo
 ```
 
-If you open the app before installing `selo-cli`, choose **Copy commands**
+If you open the app before installing the service, choose **Copy commands**
 and run them in a terminal with [Homebrew](https://brew.sh) installed.
 Leave the window open. Selo connects automatically when the service starts.
 
@@ -258,11 +294,11 @@ to Downloads to open received files. If the service uses a custom
 `SELO_DOWNLOAD_DIR`, grant the Flatpak read access to that folder too.
 
 **Moving from Homebrew?** Run `brew uninstall --cask selo-gnome` before
-installing the Flatpak. Keep `selo-cli` installed and run
-`brew update && brew upgrade --cask selo-cli`. You don't need to pair again.
+installing the Flatpak. Keep `selo` installed and run
+`brew update && brew upgrade --cask selo`. You don't need to pair again.
 
 Selo automatically enables the matching integration on GNOME or KDE Plasma
-once the Flatpak and the running `selo-cli` service are both present. You
+once the Flatpak and the running `selo` service are both present. You
 can install them in either order. Other desktops use the same GTK window
 without automatic integration.
 
@@ -319,7 +355,7 @@ selo clip "https://example.com"
 To update later:
 
 ```sh
-brew update && brew upgrade --cask selo-cli
+brew update && brew upgrade --cask selo
 flatpak update --user io.github.fariszr.Selo  # desktop app
 ```
 

@@ -89,6 +89,9 @@ pub struct DeviceInfo {
     /// Informational only. The negotiated protocol decides compatibility.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
+    /// This device never forwards a received clipboard in a greeting.
+    #[serde(default)]
+    pub private_clipboard: bool,
     pub addr: EndpointAddr,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wake: Option<WakeTarget>,
@@ -156,6 +159,9 @@ pub struct Clipboard {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoteNotification {
     pub id: String,
+    /// The display key stays the same when a phone replaces a notification.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dismiss_id: Option<String>,
     /// A stable identifier even when two apps have the same display name.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub app_id: String,

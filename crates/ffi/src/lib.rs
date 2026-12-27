@@ -100,6 +100,7 @@ pub struct ClipboardEvent {
 #[derive(uniffi::Record)]
 pub struct RemoteNotification {
     pub id: String,
+    pub dismiss_id: Option<String>,
     pub app_id: String,
     pub app: String,
     pub title: String,
@@ -224,7 +225,7 @@ impl Selo {
                 DeviceKind::Desktop => engine::DeviceKind::Desktop,
             },
             network: Network::Internet { relays: Vec::new() },
-            resident: false,
+            resident: cfg!(target_os = "macos"),
         }))?;
         let mut events = engine.events();
         runtime.spawn(async move {
@@ -292,6 +293,7 @@ impl Selo {
     }
 
     pub fn set_features(&self, features: Features) {
+        let _guard = self.runtime.enter();
         self.engine.set_features(features.into());
     }
 
@@ -484,6 +486,11 @@ impl Selo {
         self.engine.sync();
     }
 
+    pub fn announce_ready(&self) {
+        let _guard = self.runtime.enter();
+        self.engine.announce_ready();
+    }
+
     pub fn probe(&self) {
         let _guard = self.runtime.enter();
         self.engine.probe();
@@ -491,6 +498,59 @@ impl Selo {
 
     pub fn network_changed(&self) {
         self.runtime.block_on(self.engine.network_changed());
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct NotificationApp {
+    pub id: String,
+    pub name: String,
+    pub enabled: bool,
+}
+
+#[derive(uniffi::Record)]
+pub struct NotificationApps {
+    pub block_new: bool,
+    pub apps: Vec<NotificationApp>,
+}
+
+#[uniffi::export]
+impl Selo {
+    /// Desktop paths can be reopened after a restart, including folder contents.
+    pub fn send_paths_many(&self, devices: Vec<String>, paths: Vec<String>) -> Result<Vec<String>> {
+        let ids = parse_ids(&devices)?;
+        let paths = paths.into_iter().map(PathBuf::from).collect::<Vec<_>>();
+        let _guard = self.runtime.enter();
+        Ok(self.engine.send_paths_many(&ids, &paths)?)
+    }
+
+    pub fn send_paths_once(&self, code: String, paths: Vec<String>) -> Result<String> {
+        let paths = paths.into_iter().map(PathBuf::from).collect::<Vec<_>>();
+        let _guard = self.runtime.enter();
+        Ok(self.engine.send_paths_once(&code, &paths)?)
+    }
+
+    pub fn notification_apps(&self, device: String) -> Result<NotificationApps> {
+        let filter = self.engine.notification_apps(parse_id(&device)?)?;
+        Ok(NotificationApps {
+            block_new: filter.block_new,
+            apps: filter
+                .apps
+                .into_iter()
+                .map(|(id, (name, enabled))| NotificationApp { id, name, enabled })
+                .collect(),
+        })
+    }
+
+    pub fn set_notification_app(
+        &self,
+        device: String,
+        app: Option<String>,
+        enabled: bool,
+    ) -> Result<()> {
+        Ok(self
+            .engine
+            .set_notification_app(parse_id(&device)?, app.as_deref(), enabled)?)
     }
 }
 
@@ -650,6 +710,7 @@ impl From<engine::RemoteNotification> for RemoteNotification {
     fn from(n: engine::RemoteNotification) -> Self {
         Self {
             id: n.id,
+            dismiss_id: n.dismiss_id,
             app_id: n.app_id,
             app: n.app,
             title: n.title,
@@ -663,6 +724,7 @@ impl From<RemoteNotification> for engine::RemoteNotification {
     fn from(n: RemoteNotification) -> Self {
         Self {
             id: n.id,
+            dismiss_id: n.dismiss_id,
             app_id: n.app_id,
             app: n.app,
             title: n.title,
@@ -740,3 +802,6 @@ pub extern "system" fn Java_io_github_fariszr_selo_Native_init(
         };
     }
 }
+
+#[cfg(feature = "desktop-cli")]
+selo_commands::uniffi_reexport_scaffolding!();

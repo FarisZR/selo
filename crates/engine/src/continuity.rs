@@ -33,6 +33,7 @@ pub(crate) struct Continuity {
 
 struct LastClipboard {
     event: ClipboardEvent,
+    recipients: Option<Vec<EndpointId>>,
     /// Setting the system clipboard reports it as a new copy. Recognising the
     /// text is what keeps two devices from sending it back and forth.
     hash: [u8; 32],
@@ -151,9 +152,20 @@ impl Engine {
         if !is_shareable(&text) || (!explicit && !self.features().clipboard) {
             return Ok(None);
         }
+        let recipients = targets.clone();
         let targets = match targets {
             Some(ids) => {
-                self.inner.check_paired(&ids)?;
+                // Older recipients can forward this text to a third device on reconnect.
+                let store = self.inner.store.lock().unwrap();
+                for id in &ids {
+                    let peer = store.peer(id).context("this device is not paired")?;
+                    if !peer.private_clipboard {
+                        bail!(
+                            "Update Selo on {} and reconnect before sending clipboard text to just that device.",
+                            peer.name
+                        );
+                    }
+                }
                 ids
             }
             None if explicit => self.inner.peer_ids(),
@@ -178,6 +190,7 @@ impl Engine {
                 origin: self.id(),
             };
             *last = Some(LastClipboard {
+                recipients,
                 event: ClipboardEvent {
                     peer: self.id(),
                     peer_name: from_name.clone(),
@@ -326,9 +339,26 @@ impl Inner {
 
     /// What a greeting carries for a device that was away.
     pub fn clipboard_for_greeting(&self, peer: &EndpointId) -> Option<Clipboard> {
-        self.latest_clipboard()
-            .filter(|_| self.features().clipboard && self.allows_peer(peer, |f| f.clipboard))
-            .map(|event| event.item)
+        let private = {
+            let store = self.store.lock().unwrap();
+            let record = store.peer(peer)?;
+            if !store.state.features.clipboard
+                || !record.share.clipboard
+                || !record.accepts.clipboard
+            {
+                return None;
+            }
+            record.private_clipboard
+        };
+        // Only the origin knows which devices were selected for this copy.
+        let last = self.continuity.clipboard.lock().unwrap();
+        let last = last.as_ref()?;
+        (last.event.item.origin == self.id()
+            && last
+                .recipients
+                .as_ref()
+                .is_none_or(|ids| private && ids.contains(peer)))
+        .then(|| last.event.item.clone())
     }
 
     // Sending
@@ -480,6 +510,7 @@ impl Inner {
             }
             *last = Some(LastClipboard {
                 event: event.clone(),
+                recipients: None,
                 hash,
             });
         }
@@ -573,13 +604,6 @@ impl Inner {
             .filter(|p| allowed(p.share) && allowed(p.accepts))
             .map(|p| p.id)
             .collect()
-    }
-
-    fn allows_peer(&self, id: &EndpointId, allowed: impl Fn(Features) -> bool) -> bool {
-        let store = self.store.lock().unwrap();
-        store
-            .peer(id)
-            .is_some_and(|p| allowed(p.share) && allowed(p.accepts))
     }
 
     pub fn check_paired(&self, ids: &[EndpointId]) -> Result<()> {
@@ -731,6 +755,7 @@ mod tests {
             from_name: "Ana".into(),
             notification: RemoteNotification {
                 id: "n1".into(),
+                dismiss_id: None,
                 app_id: "org.example.chat".into(),
                 app: "Chat".into(),
                 title: "Dana".into(),

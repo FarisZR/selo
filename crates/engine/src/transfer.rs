@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -22,10 +22,10 @@ use tracing::{debug, info};
 
 use crate::{
     Direction, Event, Phase, Source, Transfer,
-    engine::{Inner, NotPaired, is_not_paired, queued_file, spool_dir},
+    engine::{Inner, NotPaired, is_not_paired, spool_dir},
     files,
     proto::{self, Msg, Offer, OfferFile, RESET_CANCELLED},
-    store::Queued,
+    store::{FailedSend, Queued, QueuedFile},
 };
 
 const CHUNK: usize = 256 * 1024;
@@ -53,7 +53,6 @@ pub(crate) struct Job {
     outgoing: bool,
     once: Option<crate::once::Destination>,
     sources: Mutex<Arc<Vec<Source>>>,
-    spooled: AtomicBool,
 }
 
 /// Why an attempt ended.
@@ -92,7 +91,6 @@ impl Job {
             last_emit: Mutex::new(Instant::now()),
             last_progress: Mutex::new(Instant::now()),
             sources: Mutex::new(Arc::new(sources)),
-            spooled: AtomicBool::new(false),
         })
     }
 
@@ -162,7 +160,14 @@ impl Job {
     }
 
     fn update(&self, inner: &Inner, change: impl FnOnce(&mut Transfer)) {
-        change(&mut self.info.lock().unwrap());
+        {
+            let mut info = self.info.lock().unwrap();
+            // A failed parking attempt cancels the sender. Keep the original error.
+            if self.outgoing && info.phase.is_final() {
+                return;
+            }
+            change(&mut info);
+        }
         inner.touch();
         inner.emit(Event::Transfer(self.snapshot()));
     }
@@ -219,15 +224,31 @@ impl Job {
     }
 
     /// The part that must survive a restart, if this job still has work.
-    pub fn queued(&self) -> Option<Queued> {
+    pub fn queued(&self, failures: &mut Vec<FailedSend>) -> Option<Queued> {
         let info = self.info.lock().unwrap();
+        if self.outgoing && info.phase == Phase::Failed && info.file_count > 0 {
+            failures.push(FailedSend {
+                id: self.id.clone(),
+                peer: self.peer,
+                peer_name: info.peer_name.clone(),
+                names: info.names.clone(),
+                file_count: info.file_count,
+                error: info.error.clone()?,
+            });
+        }
         if !self.outgoing || info.phase.is_final() {
             return None;
         }
         let sources = self.sources.lock().unwrap().clone();
         let files = sources
             .iter()
-            .map(|s| s.path.as_deref().map(|p| queued_file(p, &s.name)))
+            .map(|s| {
+                Some(QueuedFile {
+                    version: Some(s.version.clone()),
+                    path: s.path.clone()?,
+                    name: s.name.clone(),
+                })
+            })
             .collect::<Option<Vec<_>>>()?;
         Some(Queued {
             once: self.once.clone(),
@@ -236,6 +257,25 @@ impl Job {
             files,
             text: info.text.clone(),
         })
+    }
+
+    pub fn from_failure(failure: FailedSend) -> Arc<Self> {
+        let job = Self::outgoing(
+            failure.id,
+            failure.peer,
+            failure.peer_name,
+            vec![],
+            None,
+            None,
+        );
+        {
+            let mut info = job.info.lock().unwrap();
+            info.phase = Phase::Failed;
+            info.error = Some(failure.error);
+            info.names = failure.names;
+            info.file_count = failure.file_count;
+        }
+        job
     }
 
     pub fn park(&self, spool: &Path) -> Result<()> {
@@ -247,12 +287,12 @@ impl Job {
             return Ok(());
         }
         let dir = spool.join(&self.id);
-        self.spooled.store(true, Ordering::Relaxed);
         let parked = sources
             .iter()
             .map(|s| match &s.path {
-                Some(path) => Source::open(path, s.name.clone()),
+                Some(_) => s.try_clone(),
                 None => {
+                    s.check_version()?;
                     let path = files::spool(
                         &mut Positioned {
                             file: &s.file,
@@ -261,6 +301,7 @@ impl Job {
                         &dir,
                         &s.name,
                     )?;
+                    s.check_version()?;
                     if let Some(mtime) = s.mtime {
                         let time = std::time::UNIX_EPOCH + Duration::from_secs(mtime);
                         File::options()
@@ -298,7 +339,7 @@ impl std::io::Read for Positioned<'_> {
     }
 }
 
-fn top_level<'a>(names: impl Iterator<Item = &'a str>) -> Vec<String> {
+pub(crate) fn top_level<'a>(names: impl Iterator<Item = &'a str>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for name in names {
         let top = name.split('/').next().unwrap_or(name);
@@ -451,20 +492,10 @@ impl Inner {
         let sources = job.sources.lock().unwrap().clone();
         let mut offered = Vec::with_capacity(sources.len());
         for source in sources.iter() {
-            let meta = source
-                .file
-                .metadata()
-                .map_err(|e| Stop::Fatal(format!("Could not read {}: {e}", source.name)))?;
-            let mtime = meta
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| d.as_secs());
-            offered.push(OfferFile {
-                path: source.name.clone(),
-                size: meta.len(),
-                mtime,
-            });
+            source
+                .check_version()
+                .map_err(|e| Stop::Fatal(format!("{e:#}")))?;
+            offered.push(source.offer());
         }
         let total: u64 = offered.iter().map(|f| f.size).sum();
         let text = job.info.lock().unwrap().text.clone();

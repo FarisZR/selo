@@ -1,6 +1,6 @@
 [package]
 name = "selo-ffi"
-description = "The Selo engine for Kotlin, and later Swift"
+description = "The Selo engine for Kotlin and Swift"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -16,9 +16,11 @@ path = "src/bindgen.rs"
 required-features = ["bindgen"]
 
 [features]
+desktop-cli = ["dep:selo-commands"]
 bindgen = ["uniffi/cli"]
 
 [dependencies]
+selo-commands = { path = "../commands", features = ["swift"], optional = true }
 anyhow.workspace = true
 thiserror = "2"
 tokio.workspace = true

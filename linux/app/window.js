@@ -9,8 +9,8 @@ import {cleanBusError, SeloClient} from './bus.js';
 import {QrCodeWidget} from './qr.js';
 
 const INSTALL_COMMANDS = `brew tap fariszr/tap
-brew trust --cask fariszr/tap/selo-cli
-brew install --cask selo-cli`;
+brew trust --cask fariszr/tap/selo
+brew install --cask fariszr/tap/selo`;
 
 // Read the app's own version from the source tree or installed package,
 // even if the host service is stopped or has a different version.
@@ -1618,7 +1618,7 @@ class SeloWindow extends Adw.ApplicationWindow {
                 }
             })
             .catch(() => {
-                serviceRow.subtitle = 'Install or update selo-cli on this computer';
+                serviceRow.subtitle = 'Install or update the Selo service on this computer';
             });
         group.add(serviceRow);
 
@@ -1675,7 +1675,7 @@ class SeloWindow extends Adw.ApplicationWindow {
                 }
             });
         }).catch(() => {
-            row.subtitle = 'Install or update selo-cli on this computer';
+            row.subtitle = 'Install or update the Selo service on this computer';
         });
         return row;
     }

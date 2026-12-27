@@ -1,13 +1,14 @@
 //! Reading what is sent and placing what is received.
 
 use std::{
-    fs::File,
+    fs::{File, Metadata},
     io::{self, Read, Write},
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
 
 use crate::proto::OfferFile;
 
@@ -16,11 +17,39 @@ use crate::proto::OfferFile;
 pub const PARTIAL_DIR: &str = ".selo-partial";
 const PARTIAL_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
 
+/// A queued file can be edited in place or replaced before a restart.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct FileVersion {
+    size: u64,
+    modified: Option<SystemTime>,
+    #[cfg(unix)]
+    inode: u64,
+}
+
+impl FileVersion {
+    pub fn of(meta: &Metadata) -> Self {
+        Self {
+            size: meta.len(),
+            modified: meta.modified().ok().filter(|t| *t >= UNIX_EPOCH),
+            #[cfg(unix)]
+            inode: std::os::unix::fs::MetadataExt::ino(meta),
+        }
+    }
+
+    pub fn check(&self, current: &Self, name: &str) -> Result<()> {
+        if self != current {
+            bail!("{name} changed. Send it again.");
+        }
+        Ok(())
+    }
+}
+
 /// One file to send, opened up front so that later changes to permissions or
 /// names do not break a transfer that is already queued.
 #[derive(Debug)]
 pub struct Source {
     pub file: File,
+    pub(crate) version: FileVersion,
     pub name: String,
     pub size: u64,
     pub mtime: Option<u64>,
@@ -34,13 +63,14 @@ impl Source {
         if !meta.is_file() {
             bail!("{name} is not a regular file");
         }
-        let mtime = meta
-            .modified()
-            .ok()
+        let version = FileVersion::of(&meta);
+        let mtime = version
+            .modified
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
             .map(|d| d.as_secs());
         Ok(Self {
-            size: meta.len(),
+            size: version.size,
+            version,
             file,
             name,
             mtime,
@@ -58,11 +88,20 @@ impl Source {
     pub fn try_clone(&self) -> Result<Self> {
         Ok(Self {
             file: self.file.try_clone()?,
+            version: self.version.clone(),
             name: self.name.clone(),
             size: self.size,
             mtime: self.mtime,
             path: self.path.clone(),
         })
+    }
+
+    pub(crate) fn check_version(&self) -> Result<()> {
+        let meta = self
+            .file
+            .metadata()
+            .with_context(|| format!("Could not read {}", self.name))?;
+        self.version.check(&FileVersion::of(&meta), &self.name)
     }
 
     pub fn offer(&self) -> OfferFile {
