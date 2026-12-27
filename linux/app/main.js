@@ -71,6 +71,9 @@ app.add_main_option(
     null
 );
 
+app.add_main_option('send', 0, GLib.OptionFlags.NONE, GLib.OptionArg.NONE,
+    'Choose a device for the selected files', null);
+
 app.connect('startup', () => {
     loadCssAndIcons();
     app.set_accels_for_action('win.pair', ['<Control>n']);
@@ -90,7 +93,9 @@ app.connect('command-line', (_app, cmdline) => {
         win = new SeloWindow(app);
     win.present();
 
-    if (openPair || pairLink)
+    if (options.contains('send') && argv.length && argv.every(path => GLib.path_is_absolute(path)))
+        win.selectFiles(argv);
+    else if (openPair || pairLink)
         win.openRequest(pairLink);
 
     return 0;

@@ -12,18 +12,23 @@ const app = new Adw.Application({
 app.register(null);
 const win = new SeloWindow(app);
 win.present();
-win.openRequest('selo://receive/test');
+if (ARGV[0] !== 'KDE')
+    win.openRequest('selo://receive/test');
 
-async function waitForPage(name) {
+async function waitUntil(ready, description) {
     for (let i = 0; i < 150; i++) {
-        if (win._mainStack.visible_child_name === name)
+        if (ready())
             return;
         await new Promise(resolve => GLib.timeout_add(GLib.PRIORITY_DEFAULT, 100, () => {
             resolve();
             return GLib.SOURCE_REMOVE;
         }));
     }
-    throw new Error(`Expected ${name}, got ${win._mainStack.visible_child_name}`);
+    throw new Error(`Timed out waiting for ${description}`);
+}
+
+function waitForPage(name) {
+    return waitUntil(() => win._mainStack.visible_child_name === name, `the ${name} page`);
 }
 
 function findCopyButton(widget) {
@@ -52,9 +57,33 @@ async function checkSetup() {
     await waitForPage('empty');
     if (win.visible_dialog?.title !== 'One-time transfer' || !win.lookup_action('pair').enabled)
         throw new Error('The app did not resume the original request');
+
+    const paths = ['/home/user/report & draft.pdf', '/media/Photos'];
+    win.selectFiles(paths);
+    if (!win._selection.revealed)
+        throw new Error('Missing Dolphin selection');
+    let sent;
+    win._client.sendMany = async (ids, files) => { sent = {ids, files}; };
+    await win._chooseAndSend([{id: 'phone'}, {id: 'laptop'}]);
+    if (sent?.ids.join() !== 'phone,laptop' || sent.files.join() !== paths.join() || win._selection.revealed)
+        throw new Error('Dolphin selection was not sent exactly once');
+    win.selectFiles(paths);
+    win._selection.emit('button-clicked');
+    if (win._selectedFiles.length || win._selection.revealed)
+        throw new Error('Cancelling kept the Dolphin selection');
 }
 
-if (ARGV[0]) {
+if (ARGV[0] === 'KDE') {
+    await waitForPage('empty');
+    const tip = win._desktopNotice;
+    await waitUntil(() => tip.revealed, 'the KDE setup tip');
+    if (!tip.visible || !tip.title.includes('Dolphin') || !tip.title.includes('log out and back in')
+        || tip.title.includes('nautilus') || win.visible_dialog)
+        throw new Error('Missing or incorrect KDE setup tip');
+    tip.emit('button-clicked');
+    if (tip.revealed || await win._client.ensureDesktop('KDE'))
+        throw new Error('The setup tip was not dismissed');
+} else if (ARGV[0]) {
     await waitForPage('offline');
     if (!win._enableServiceBtn.visible || win._enableServiceBtn.label !== ARGV[0] || win.visible_dialog)
         throw new Error(`Expected an option to ${ARGV[0]}`);

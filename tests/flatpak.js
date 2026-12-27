@@ -13,10 +13,25 @@ if (!status.disabled || !status.installed)
 await client.setServiceEnabled(true);
 if ((await client.getServiceStatus()).disabled)
     throw new Error('Host service was not enabled');
-await client.setGnomeInstalled(true);
-if (!await client.gnomeInstalled())
-    throw new Error('GNOME extensions were not linked');
-await client.setGnomeInstalled(false);
-if (await client.gnomeInstalled())
-    throw new Error('GNOME extensions were not removed');
-await client.setGnomeInstalled(true);
+if (await client.ensureDesktop('XFCE'))
+    throw new Error('Unexpected setup notice on another desktop');
+if (await client.integrationInstalled('Gnome'))
+    throw new Error('An unknown desktop enabled the GNOME extension');
+const tip = await client.ensureDesktop('ubuntu:GNOME');
+const pkg = await client.missingFilesPackage();
+if (!tip.includes('log out and back in') || (pkg ? !tip.includes(pkg) : tip.includes('Install')))
+    throw new Error('Incorrect GNOME setup notice');
+if (await client.ensureDesktop('GNOME'))
+    throw new Error('Repeated the GNOME setup notice');
+for (const desktop of ['Gnome', 'Kde']) {
+    if (!await client.integrationInstalled(desktop))
+        throw new Error(`${desktop} integration was not linked`);
+    await client.setIntegrationInstalled(desktop, false);
+    if (await client.ensureDesktop(desktop))
+        throw new Error(`Unwanted ${desktop} notice after opting out`);
+    if (await client.integrationInstalled(desktop))
+        throw new Error(`${desktop} integration did not stay off`);
+    await client.setIntegrationInstalled(desktop, true);
+}
+if (!await client.integrationInstalled('Gnome'))
+    throw new Error('Changing KDE integration removed GNOME integration');

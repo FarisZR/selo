@@ -218,6 +218,12 @@ impl Notifier {
         self.show(0, "Selo connection", message, &[]).await;
     }
 
+    pub async fn desktop_setup(&self, notice: &str) -> bool {
+        self.show(0, "Selo desktop integration", notice, &[])
+            .await
+            .is_some()
+    }
+
     pub async fn paired(&self, name: &str) {
         self.show(
             0,

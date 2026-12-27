@@ -7,7 +7,7 @@ mod cli;
 #[cfg(target_os = "linux")]
 mod daemon;
 #[cfg(target_os = "linux")]
-mod gnome;
+mod desktop;
 #[cfg(target_os = "linux")]
 mod notify;
 #[cfg(target_os = "linux")]

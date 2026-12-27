@@ -1,16 +1,18 @@
 //! Enable, disable, inspect, and set up the `selo.service` systemd user unit.
 
 use std::{
-    fs,
     io::ErrorKind,
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::{Command, Output},
 };
 
 use anyhow::{Result, bail};
 use clap::Subcommand;
 
-use crate::system;
+use crate::{
+    desktop::{self, Desktop},
+    system::{self, set_marker},
+};
 
 const UNIT: &str = "selo.service";
 const DISABLED_MARKER: &str = "service-disabled";
@@ -49,22 +51,6 @@ fn unit_path() -> PathBuf {
 
 pub fn is_disabled() -> bool {
     disabled_marker().exists()
-}
-
-fn set_disabled(path: &Path, disabled: bool) -> Result<()> {
-    if disabled {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::write(path, b"")?;
-    } else {
-        match fs::remove_file(path) {
-            Ok(()) => {}
-            Err(e) if e.kind() == ErrorKind::NotFound => {}
-            Err(e) => return Err(e.into()),
-        }
-    }
-    Ok(())
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -190,12 +176,32 @@ impl Control {
         result.map_err(|e| zbus::fdo::Error::Failed(e.to_string()))
     }
 
+    fn ensure_desktop(&mut self, session: &str) -> zbus::fdo::Result<String> {
+        desktop::ensure_desktop(session).map_err(|e| zbus::fdo::Error::Failed(e.to_string()))
+    }
+
+    fn missing_files_package(&self) -> &'static str {
+        desktop::missing_files_package()
+    }
+
     fn gnome_installed(&self) -> bool {
-        crate::gnome::installed()
+        Desktop::Gnome.installed()
     }
 
     fn set_gnome_installed(&mut self, enabled: bool) -> zbus::fdo::Result<()> {
-        crate::gnome::set_installed(enabled).map_err(|e| zbus::fdo::Error::Failed(e.to_string()))
+        Desktop::Gnome
+            .set_installed(enabled)
+            .map_err(|e| zbus::fdo::Error::Failed(e.to_string()))
+    }
+
+    fn kde_installed(&self) -> bool {
+        Desktop::Kde.installed()
+    }
+
+    fn set_kde_installed(&mut self, enabled: bool) -> zbus::fdo::Result<()> {
+        Desktop::Kde
+            .set_installed(enabled)
+            .map_err(|e| zbus::fdo::Error::Failed(e.to_string()))
     }
 }
 
@@ -215,7 +221,7 @@ async fn control() -> Result<()> {
 }
 
 fn enable() -> Result<()> {
-    set_disabled(&disabled_marker(), false)?;
+    set_marker(&disabled_marker(), false)?;
     if !unit_installed() {
         bail!("Selo service is not installed. Reinstall selo-cli or run ./linux/install.sh --cli.");
     }
@@ -235,7 +241,7 @@ fn enable() -> Result<()> {
 
 fn disable() -> Result<()> {
     // Persist the preference first so it sticks even in containers without systemd.
-    set_disabled(&disabled_marker(), true)?;
+    set_marker(&disabled_marker(), true)?;
     stop_and_disable(false)?;
     println!("Background service disabled");
     Ok(())
@@ -349,7 +355,7 @@ fn teardown(_quiet: bool) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{SetupPlan, format_status, plan_setup, set_disabled};
+    use super::{SetupPlan, format_status, plan_setup, set_marker};
 
     #[test]
     fn disabled_marker_is_idempotent() {
@@ -358,15 +364,15 @@ mod tests {
         let marker = dir.join("selo/service-disabled");
 
         assert!(!marker.exists());
-        set_disabled(&marker, false).unwrap();
+        set_marker(&marker, false).unwrap();
         assert!(!marker.exists());
 
-        set_disabled(&marker, true).unwrap();
+        set_marker(&marker, true).unwrap();
         assert!(marker.exists());
-        set_disabled(&marker, true).unwrap();
+        set_marker(&marker, true).unwrap();
         assert!(marker.exists());
 
-        set_disabled(&marker, false).unwrap();
+        set_marker(&marker, false).unwrap();
         assert!(!marker.exists());
 
         let _ = std::fs::remove_dir_all(&dir);
