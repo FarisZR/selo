@@ -1,0 +1,77 @@
+import AppIntents
+import BackgroundTasks
+import SwiftUI
+import UserNotifications
+
+@main
+struct SeloApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) var delegate
+    @Environment(\.scenePhase) private var phase
+    @StateObject private var client = Client.shared
+
+    var body: some Scene {
+        WindowGroup {
+            HomeView(client: client)
+                .onOpenURL { url in
+                    // External links grant ongoing access. Always show the decision in Selo.
+                    if url.absoluteString.hasPrefix("selo://pair/") { client.invitation = url.absoluteString }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
+                    if phase == .active { client.shareOnFocus() }
+                }
+        }
+        .onChange(of: phase, initial: true) {
+            if phase == .active { client.activate() }
+            if phase == .background { client.deactivate() }
+        }
+    }
+}
+
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    private let alerts = Alerts()
+
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        if Gallery.configure(Client.shared) { return true }
+        #endif
+        alerts.install()
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: Client.retryID, using: .main) { task in
+            Task { @MainActor in Client.shared.retry(task) }
+        }
+        return true
+    }
+
+    func application(_ application: UIApplication, configurationForConnecting session: UISceneSession,
+                     options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        if let shortcut = options.shortcutItem { Client.shared.handleShortcut(shortcut.type) }
+        let config = UISceneConfiguration(name: nil, sessionRole: session.role)
+        config.delegateClass = ShortcutDelegate.self
+        return config
+    }
+}
+
+final class ShortcutDelegate: NSObject, UIWindowSceneDelegate {
+    func windowScene(_ windowScene: UIWindowScene, performActionFor shortcutItem: UIApplicationShortcutItem,
+                     completionHandler: @escaping (Bool) -> Void) {
+        Client.shared.handleShortcut(shortcutItem.type)
+        completionHandler(true)
+    }
+}
+
+struct SendClipboard: AppIntent {
+    static let title: LocalizedStringResource = "Send clipboard to all devices"
+    static let openAppWhenRun = true
+
+    @MainActor func perform() async throws -> some IntentResult {
+        Client.shared.handleShortcut("clipboard")
+        return .result()
+    }
+}
+
+struct SeloShortcuts: AppShortcutsProvider {
+    static var appShortcuts: [AppShortcut] {
+        AppShortcut(intent: SendClipboard(), phrases: ["Send my clipboard with \(.applicationName)"],
+                    shortTitle: "Send clipboard", systemImageName: "doc.on.clipboard")
+    }
+}

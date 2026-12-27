@@ -274,6 +274,7 @@ impl Selo {
     }
 
     pub fn set_features(&self, features: Features) {
+        let _guard = self.runtime.enter();
         self.engine.set_features(engine::Features {
             clipboard: features.clipboard,
             notifications: features.notifications,

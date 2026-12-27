@@ -21,4 +21,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.event_name == 'push' }}
+          cache-on-failure: true
       - run: ios/native.sh simulator
+      - run: brew install xcodegen
+      - name: Build app and share extension, launch and capture screens
+        run: ios/simulator.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-simulator
+          path: ios/Screenshots/
+          if-no-files-found: error

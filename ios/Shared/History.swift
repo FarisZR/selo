@@ -1,0 +1,117 @@
+import Foundation
+
+extension Transfer {
+    var finished: Bool { phase == .done || phase == .failed || phase == .cancelled }
+
+    var title: String {
+        if let text { return String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(100)) }
+        if names.count == 1 { return names[0] }
+        return "\(fileCount) files"
+    }
+
+    var webURL: URL? {
+        guard let text, let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              url.host != nil else { return nil }
+        return url
+    }
+
+    var detail: String {
+        let peer = incoming ? "From \(deviceName)" : "To \(deviceName)"
+        func size(_ value: UInt64) -> String {
+            ByteCountFormatter.string(fromByteCount: Int64(clamping: value), countStyle: .file)
+        }
+        switch phase {
+        case .connecting: return "\(peer) · Connecting"
+        case .waiting: return "Waiting for \(deviceName)"
+        case .active: return "\(peer) · \(size(bytesDone)) of \(size(bytesTotal))"
+        case .done: return bytesTotal == 0 ? peer : "\(peer) · \(size(bytesTotal))"
+        case .failed: return error ?? "\(peer) · Failed"
+        case .cancelled: return "\(peer) · Cancelled"
+        }
+    }
+}
+
+// The Rust engine remembers unfinished jobs. Keep completed items (including
+// received text) across the short sessions iOS permits in the background.
+struct Receipt: Codable {
+    let id, peer, name: String
+    let incoming: Bool
+    let names: [String]
+    let count: UInt32
+    let text: String?
+    let bytes: UInt64
+    var files: [String]
+    var inInbox: Bool
+
+    init(_ item: Transfer) {
+        id = item.id
+        peer = item.deviceId
+        name = item.deviceName
+        incoming = item.incoming
+        names = item.names
+        count = item.fileCount
+        text = item.text
+        bytes = item.bytesTotal
+        files = item.saved.map { URL(fileURLWithPath: $0).lastPathComponent }
+        inInbox = !files.isEmpty
+    }
+
+    func transfer(in inbox: URL) -> Transfer {
+        let location = inInbox ? inbox : URL.documentsDirectory
+        return Transfer(id: id, deviceId: peer, deviceName: name, incoming: incoming, phase: .done,
+                        names: names, fileCount: count, text: text, bytesDone: bytes, bytesTotal: bytes,
+                        direct: false, saved: files.map { location.appendingPathComponent($0).path }, error: nil)
+    }
+}
+
+struct History {
+    let root: URL
+    var inbox: URL { root.appendingPathComponent("Received") }
+    private var path: URL { root.appendingPathComponent("Recent.json") }
+    private var items: [Receipt] = []
+
+    init(root: URL) {
+        self.root = root
+        items = (try? JSONDecoder().decode([Receipt].self, from: Data(contentsOf: path))) ?? []
+    }
+
+    mutating func update(_ transfers: [Transfer], export: Bool) throws -> [Transfer] {
+        var changed = false
+        for item in transfers where item.phase == .done && !items.contains(where: { $0.id == item.id }) {
+            items.insert(Receipt(item), at: 0)
+            changed = true
+        }
+        if items.count > 50 { items.removeLast(items.count - 50) }
+        if export {
+            // Only the containing app can put downloads in its Files folder.
+            let fm = FileManager.default
+            for index in items.indices where items[index].inInbox {
+                for i in items[index].files.indices {
+                    let source = inbox.appendingPathComponent(items[index].files[i])
+                    guard fm.fileExists(atPath: source.path) else { continue }
+                    var target = URL.documentsDirectory.appendingPathComponent(source.lastPathComponent)
+                    var n = 2
+                    while fm.fileExists(atPath: target.path) {
+                        let ext = source.pathExtension
+                        let base = source.deletingPathExtension().lastPathComponent
+                        let name = "\(base) (\(n))" + (ext.isEmpty ? "" : ".\(ext)")
+                        target = URL.documentsDirectory.appendingPathComponent(name)
+                        n += 1
+                    }
+                    try fm.moveItem(at: source, to: target)
+                    items[index].files[i] = target.lastPathComponent
+                }
+                items[index].inInbox = false
+                changed = true
+            }
+        }
+        if changed { try JSONEncoder().encode(items).write(to: path, options: .atomic) }
+        return transfers.reversed().filter { $0.phase != .done } + items.map { $0.transfer(in: inbox) }
+    }
+
+    mutating func clear() throws {
+        try JSONEncoder().encode([Receipt]()).write(to: path, options: .atomic)
+        items.removeAll()
+    }
+}

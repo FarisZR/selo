@@ -1,0 +1,237 @@
+import QuickLook
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct HomeView: View {
+    @ObservedObject var client: Client
+    @Environment(\.openURL) private var openURL
+    @State private var showingFiles = false
+    @State private var fileTargets: [Device] = []
+    @State private var previewFile: URL?
+
+    private var devices: [Device] { client.state.devices }
+    private var transfers: [Transfer] { client.state.transfers }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if !client.ready {
+                    if let error = client.error {
+                        ContentUnavailableView {
+                            Label("Couldn’t start Selo", systemImage: "exclamationmark.triangle")
+                        } description: { Text(error) } actions: {
+                            Button("Try again") { client.activate() }
+                        }
+                    } else { ProgressView("Starting Selo") }
+                } else if devices.isEmpty && transfers.isEmpty {
+                    welcome
+                } else {
+                    dashboard
+                }
+            }
+            .navigationTitle("Selo")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Settings", systemImage: "gearshape") { client.sheet = .settings }
+                        .disabled(!client.ready)
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                VStack(spacing: 12) {
+                    if let notice = client.notice {
+                        Text(notice).font(.callout.weight(.medium))
+                            .padding(.horizontal, 20).padding(.vertical, 12)
+                            .glassEffect().transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                    if client.ready && (!devices.isEmpty || !transfers.isEmpty) { actions }
+                }
+                .padding(.bottom, 8)
+            }
+        }
+        .sheet(item: $client.sheet) { sheet in
+            Group {
+                switch sheet {
+                case .pairing: PairView(client: client)
+                case .settings: SettingsView(client: client)
+                case .setup: GuideView(client: client)
+                case .sharing(let device): SharingView(client: client, device: device)
+                case .text(let targets): TextComposer(client: client, targets: targets)
+                case .detail(let item): TransferDetail(client: client, item: item)
+                }
+            }
+            .seloErrors(client, presented: true)
+        }
+        .seloErrors(client, presented: false)
+        .alert("Pair with this device?", isPresented: Binding(get: { client.invitation != nil },
+                set: { if !$0 { client.invitation = nil } }), presenting: client.invitation) { link in
+            Button("Pair") { client.pair(link) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in Text("Pair only your own devices. They can send files without asking.") }
+        .alert("Remove \(client.remove?.name ?? "device")?", isPresented: Binding(
+            get: { client.remove != nil }, set: { if !$0 { client.remove = nil } }),
+            presenting: client.remove) { device in
+            Button("Remove", role: .destructive) { client.perform { try $0.unpair(device: device.id) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in Text("This disconnects it from all your devices.") }
+        .onChange(of: client.picker) {
+            if !client.picker.isEmpty {
+                fileTargets = client.picker
+                client.picker = []
+                showingFiles = true
+            }
+        }
+        .fileImporter(isPresented: $showingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            do { client.sendFiles(try result.get(), to: fileTargets) }
+            catch { client.report(error) }
+        }
+        .quickLookPreview($previewFile)
+    }
+
+    private var welcome: some View {
+        ContentUnavailableView {
+            Image(systemName: "laptopcomputer.and.iphone")
+                .font(.system(size: 60, weight: .medium))
+                .foregroundStyle(.blue.gradient)
+                .padding(.bottom, 10)
+            Text("Connect your devices")
+        } description: {
+            Text("Pair once to send files, links and copied text between your devices.")
+        } actions: {
+            addButton.controlSize(.large)
+        }
+    }
+
+    private var addButton: some View {
+        Button { client.sheet = .pairing } label: {
+            Label("Add device", systemImage: "plus").fontWeight(.semibold)
+        }
+        .buttonStyle(.glassProminent)
+        .accessibilityIdentifier("add")
+    }
+
+    private var actions: some View {
+        GlassEffectContainer(spacing: 12) {
+            HStack(spacing: 12) {
+                if !devices.isEmpty {
+                    Button { client.sendClipboard(to: devices) } label: {
+                        Label("Clipboard", systemImage: "doc.on.clipboard").fontWeight(.medium)
+                    }
+                    .buttonStyle(.glass)
+                    .disabled(client.sendingClipboard)
+                    .accessibilityLabel("Send clipboard to all devices")
+                }
+                addButton
+            }
+            .controlSize(.large)
+        }
+        .padding(.horizontal)
+    }
+
+    private var dashboard: some View {
+        List {
+            if client.state.pendingShare {
+                Section {
+                    Label("Choose a device for your shared items", systemImage: "square.and.arrow.up")
+                    Button("Discard shared items", role: .destructive) { client.discardPending() }
+                }
+            }
+            if !devices.isEmpty {
+                Section {
+                    ForEach(devices, id: \.id) { device in destination([device]) }
+                    if devices.count > 1 { destination(devices) }
+                } header: {
+                    Text("Devices")
+                } footer: {
+                    if client.importing { ProgressView("Preparing files") }
+                    else if transfers.isEmpty { Text("Tap a device to send files.") }
+                }
+                .disabled(client.importing)
+            }
+            if !transfers.isEmpty {
+                Section {
+                    ForEach(transfers, id: \.id) { item in
+                        TransferRow(item: item, open: { open(item) }) {
+                            client.perform { $0.cancel(transfer: item.id) }
+                        }
+                    }
+                } header: {
+                    HStack {
+                        Text("Recent")
+                        Spacer()
+                        if transfers.contains(where: \.finished) {
+                            Button("Clear") { client.clear() }.font(.subheadline)
+                        }
+                    }
+                }
+            }
+        }
+        .refreshable { try? await client.session.run { $0.sync(); $0.probe() } }
+    }
+
+    private func destination(_ targets: [Device]) -> some View {
+        let one = targets.count == 1 ? targets.first : nil
+        let name = one?.name ?? "All devices"
+        return HStack {
+            Button { client.pick(targets) } label: {
+                HStack(spacing: 14) {
+                    Image(systemName: one.map { Destination($0).symbol } ?? "laptopcomputer.and.iphone")
+                        .font(.system(size: 23, weight: .medium))
+                        .foregroundStyle(.white)
+                        .frame(width: 48, height: 48)
+                        .background((one == nil ? Color.indigo : Color.blue).gradient, in: .rect(cornerRadius: 14))
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(name).font(.headline).foregroundStyle(.primary)
+                        HStack(spacing: 5) {
+                            if let one {
+                                Circle().fill(one.connected ? Color.green : Color.secondary).frame(width: 7, height: 7)
+                                Text(one.connected ? "Connected" : "Offline")
+                            } else { Text("\(targets.count) devices") }
+                        }
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Choose files to send")
+            Menu {
+                Button("Send files", systemImage: "folder") { client.pick(targets) }
+                Button("Send text", systemImage: "text.bubble") { client.sheet = .text(targets) }
+                Button("Send clipboard", systemImage: "doc.on.clipboard") { client.sendClipboard(to: targets) }
+                    .disabled(client.sendingClipboard)
+                if let one {
+                    Divider()
+                    Button("Sharing", systemImage: "slider.horizontal.3") { client.sheet = .sharing(one) }
+                    Button("Remove", systemImage: "trash", role: .destructive) { client.remove = one }
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle").font(.title2).frame(width: 44, height: 44)
+                    .foregroundStyle(.secondary)
+            }
+            .accessibilityLabel("Options for \(name)")
+        }
+        .padding(.vertical, 5)
+    }
+
+    private func open(_ item: Transfer) {
+        if item.phase == .done && item.incoming {
+            if let url = item.webURL { openURL(url); return }
+            if let text = item.text { client.copy(text); client.message("Copied"); return }
+            if item.saved.count == 1, let path = item.saved.first, FileManager.default.fileExists(atPath: path) {
+                let url = URL(fileURLWithPath: path)
+                if QLPreviewController.canPreview(url as NSURL) { previewFile = url; return }
+            }
+        }
+        client.sheet = .detail(item)
+    }
+}
+
+extension View {
+    func seloErrors(_ client: Client, presented: Bool) -> some View {
+        alert("Selo", isPresented: Binding(
+            get: { client.ready && client.error != nil && (client.sheet != nil) == presented },
+            set: { if !$0 { client.error = nil } }
+        )) { Button("OK", role: .cancel) {} } message: { Text(client.error ?? "") }
+    }
+}
