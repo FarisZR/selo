@@ -1,0 +1,84 @@
+# Selo for iPhone and iPad
+
+Requires iOS or iPadOS 26. The SwiftUI app and Share extension use the same
+Rust engine as Android and Linux, through generated UniFFI bindings.
+
+## Run on a simulator
+
+Use Xcode 26 with an iOS 26 Simulator runtime, XcodeGen and stable Rust.
+From the repository root on an Apple silicon Mac, run
+
+```sh
+brew install xcodegen
+rustup target add aarch64-apple-ios-sim
+./ios/native.sh simulator
+cd ios
+xcodegen generate
+open Selo.xcodeproj
+```
+
+Choose the Selo scheme and an iPhone or iPad. On an Intel Mac use the
+`x86_64-apple-ios` Rust target. Regenerate the project when source files
+are added or removed. Run the native script again after changing Rust.
+The archives for the device and simulator use separate directories.
+
+To run the CI walkthrough from the repository root, build the simulator
+archive and run `./ios/simulator.sh`. It checks that the extension is embedded,
+captures example screens and launches the app with a fresh Rust identity. See
+`ios/Screenshots`. Sample devices and the nonfunctional QR code are compiled
+only for debug simulator builds. The script uses an iPhone 17 Pro simulator.
+
+## Run on a device
+
+```sh
+rustup target add aarch64-apple-ios
+./ios/native.sh device release
+cd ios
+xcodegen generate
+open Selo.xcodeproj
+```
+
+Select your development team for both targets. Set `SELO_ID` in
+`project.yml` to a bundle identifier you control and regenerate. Register the
+App Group `group.<SELO_ID>` for the app and `.share` extension. Both must have
+the same group for a shared identity, device list, queue and inbox. Unsigned
+simulator builds can run with private storage when groups are unavailable.
+
+## Use
+
+- Choose **Add device** on either device. Keep the code visible and scan
+  it on the other device, or copy and paste the pairing link. Opening a
+  `selo://pair/…` link from outside Selo asks before granting trust.
+- Tap a device or **All devices** to pick files. The menu also sends photos,
+  videos, text and clipboard contents. From other apps choose **Share → Selo**.
+  If no device is paired yet, save the items and select a recipient in Selo
+  after pairing.
+- Received files appear in **Files → On My iPhone → Selo** (or **On My iPad**).
+  Tap a transfer to preview it, copy text or open a web link. Clearing Recent
+  keeps the files. Offline transfers stay queued until delivered or cancelled.
+- Long-press the app icon to send to a paired device. Add Selo’s **Send
+  clipboard** action to Shortcuts for use in Control Center. Automatic reads
+  on open are opt-in because iOS may ask for paste access and copied secrets
+  cannot always be distinguished from ordinary text.
+- Under **Settings**, rename the device, review notification access and choose
+  what to share globally or with each paired device.
+
+## Background and notification limits
+
+Open Selo on the receiving iPhone or iPad. There is no push provider server.
+Selo can wake Android peers, but their Web Push subscriptions cannot wake a
+suspended native iOS app. A send can continue with system-granted background
+time. The queue retries when iOS schedules processing or when Selo reopens.
+
+While running, Selo receives mirrored peer notifications, sends dismissals
+back and shows incoming call alerts. CallKit supplies active call state,
+without caller information. Selo cannot read ordinary notifications posted
+by other iOS apps. Check camera scanning, the share sheet, call transitions,
+background time and paste permissions on a signed device.
+
+## Swift integration check
+
+Run `ios/test.sh` on Linux with Swift 6 and Rust installed. It builds the
+host archive, generates Swift bindings, starts two real engines and checks
+pairing, preferences, importing a file, preserving same-name downloads,
+clearing history, sending text, clipboard confirmation and unpairing.

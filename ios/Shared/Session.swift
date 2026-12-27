@@ -1,7 +1,19 @@
 import Foundation
 import Darwin
+import BackgroundTasks
 
 enum Storage {
+    static var retryID: String {
+        let group = Bundle.main.object(forInfoDictionaryKey: "SeloGroup") as! String
+        return String(group.dropFirst("group.".count)) + ".retry"
+    }
+
+    static func scheduleRetry() {
+        let job = BGProcessingTaskRequest(identifier: retryID)
+        job.requiresNetworkConnectivity = true
+        try? BGTaskScheduler.shared.submit(job)
+    }
+
     static func directory() throws -> URL {
         let group = Bundle.main.object(forInfoDictionaryKey: "SeloGroup") as? String
         var base = group.flatMap { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) }
@@ -48,7 +60,8 @@ actor Session {
             return false
         }
         do {
-            let log = History(root: root)
+            var log = History(root: root, documents: .documentsDirectory)
+            if exporting { try log.recover() }
             let client = try Selo.start(dataDir: root.path, downloadDir: log.inbox.path,
                                         defaultName: tablet ? "iPad" : "iPhone",
                                         kind: tablet ? .tablet : .phone, listener: events)
@@ -89,18 +102,20 @@ actor Session {
         engine?.clearFinished()
     }
 
-    func submit(_ box: Outbox, devices: [String], text: String?) throws {
-        try run { client in
+    @discardableResult
+    func submit(_ box: Outbox, devices: [String], text: String?) throws -> [String] {
+        let ids = try run { client in
             let paths = try box.files()
             if !paths.isEmpty {
-                _ = try client.sendStagedMany(devices: devices, paths: paths)
+                return try client.sendStagedMany(devices: devices, paths: paths)
             } else if let text, !text.isEmpty {
-                _ = try client.sendTextMany(devices: devices, text: text)
+                return try client.sendTextMany(devices: devices, text: text)
             } else {
                 throw Problem("Choose something to send.")
             }
         }
         box.discard()
+        return ids
     }
 
     func drain(to chosen: [String]? = nil) throws {

@@ -3,11 +3,12 @@ import Network
 import BackgroundTasks
 
 enum Sheet: Identifiable {
-    case pairing, settings, setup
+    case pairing, settings, setup, photos([Device])
     case text([Device]), sharing(Device), detail(Transfer)
     var id: String {
         switch self {
         case .pairing: "pairing"
+        case .photos: "photos"
         case .settings: "settings"
         case .setup: "setup"
         case .text: "text"
@@ -42,6 +43,7 @@ final class Client: ObservableObject {
     private var monitor: NWPathMonitor?
     private var opening: Task<Bool, Never>?
     private var pendingShortcut: String?
+    let sendTime = BackgroundSend()
     private let calls = PhoneCalls()
     private var lastChange: Int { get { UserDefaults.standard.integer(forKey: "lastChange") }
         set { UserDefaults.standard.set(newValue, forKey: "lastChange") } }
@@ -148,18 +150,16 @@ final class Client: ObservableObject {
 
     func stop() async {
         guard !foreground else { return }
+        if sendTime.running {
+            endBackgroundTime()
+            return
+        }
+        sendTime.finish(false)
         ready = false
         calls.observe(false)
-        if await session.stop() { scheduleRetry() }
+        if await session.stop() { Storage.scheduleRetry() }
+        else { BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Storage.retryID) }
         endBackgroundTime()
-    }
-
-    static var retryID: String { Bundle.main.bundleIdentifier! + ".retry" }
-
-    func scheduleRetry() {
-        let job = BGProcessingTaskRequest(identifier: Self.retryID)
-        job.requiresNetworkConnectivity = true
-        try? BGTaskScheduler.shared.submit(job)
     }
 
     func retry(_ job: BGTask) {
@@ -211,7 +211,12 @@ final class Client: ObservableObject {
             Task {
                 do {
                     let list = try await session.transfers()
-                    if ready { state.transfers = list }
+                    if ready {
+                        state.transfers = list
+                        let continued = sendTime.running
+                        sendTime.update(list)
+                        if continued && !sendTime.running && !foreground { await stop() }
+                    }
                 } catch { report(error) }
             }
         case .clipboard(let item):
@@ -255,8 +260,7 @@ final class Client: ObservableObject {
             defer { pairing = false }
             guard await open() else { return }
             do {
-                let device = try await session.run { try $0.pair(link: value) }
-                didPair(device)
+                _ = try await session.run { try $0.pair(link: value) }
             } catch { report(error) }
         }
     }
@@ -295,32 +299,49 @@ final class Client: ObservableObject {
         } else { picker = targets }
     }
 
+    func sendPhotos(_ providers: [NSItemProvider], to targets: [Device]) {
+        sheet = nil
+        guard !providers.isEmpty else { return }
+        prepare(targets) { box in
+            for provider in providers {
+                guard try await box.importItem(provider) == nil else { throw Problem("Choose a photo or video.") }
+            }
+        }
+    }
+
     func sendFiles(_ urls: [URL], to targets: [Device]) {
-        guard !urls.isEmpty, !targets.isEmpty else { return }
+        guard !urls.isEmpty else { return }
+        prepare(targets) { box in
+            try await Task.detached(priority: .userInitiated) {
+                for url in urls {
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                    var failure: NSError?
+                    var copyError: Error?
+                    NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges,
+                                                   error: &failure) { item in
+                        do { try box.copy(item) } catch { copyError = error }
+                    }
+                    if let failure { throw failure }
+                    if let copyError { throw copyError }
+                }
+            }.value
+        }
+    }
+
+    private func prepare(_ targets: [Device], load: @escaping (Outbox) async throws -> Void) {
+        guard !targets.isEmpty else { return }
         importing = true
         Task {
             defer { importing = false }
             do {
-                let box = try await Task.detached(priority: .userInitiated) {
-                    let box = Outbox(root: try Storage.directory())
-                    do {
-                        for url in urls {
-                            let scoped = url.startAccessingSecurityScopedResource()
-                            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                            var failure: NSError?
-                            var copyError: Error?
-                            NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges,
-                                                           error: &failure) { item in
-                                do { try box.copy(item) } catch { copyError = error }
-                            }
-                            if let issue = failure ?? copyError { throw issue }
-                        }
-                        return box
-                    } catch { box.discard(); throw error }
-                }.value
+                let box = Outbox(root: try Storage.directory())
                 defer { box.discard() }
-                try await session.submit(box, devices: targets.map(\.id), text: nil)
-                scheduleRetry()
+                try await load(box)
+                let ids = try await session.submit(box, devices: targets.map(\.id), text: nil)
+                state.transfers = try await session.transfers()
+                if foreground { sendTime.track(state.transfers, new: ids) }
+                Storage.scheduleRetry()
             } catch { report(error) }
         }
     }

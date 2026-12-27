@@ -36,7 +36,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         if Gallery.configure(Client.shared) { return true }
         #endif
         alerts.install()
-        BGTaskScheduler.shared.register(forTaskWithIdentifier: Client.retryID, using: .main) { task in
+        Client.shared.sendTime.register()
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: Storage.retryID, using: .main) { task in
             Task { @MainActor in Client.shared.retry(task) }
         }
         return true

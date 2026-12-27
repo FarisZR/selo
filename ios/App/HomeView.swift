@@ -52,6 +52,7 @@ struct HomeView: View {
             Group {
                 switch sheet {
                 case .pairing: PairView(client: client)
+                case .photos(let targets): PhotoPicker { client.sendPhotos($0, to: targets) }.ignoresSafeArea()
                 case .settings: SettingsView(client: client)
                 case .setup: GuideView(client: client)
                 case .sharing(let device): SharingView(client: client, device: device)
@@ -197,6 +198,7 @@ struct HomeView: View {
             .accessibilityHint("Choose files to send")
             Menu {
                 Button("Send files", systemImage: "folder") { client.pick(targets) }
+                Button("Send photos or videos", systemImage: "photo.on.rectangle") { client.sheet = .photos(targets) }
                 Button("Send text", systemImage: "text.bubble") { client.sheet = .text(targets) }
                 Button("Send clipboard", systemImage: "doc.on.clipboard") { client.sendClipboard(to: targets) }
                     .disabled(client.sendingClipboard)

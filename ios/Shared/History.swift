@@ -57,8 +57,8 @@ struct Receipt: Codable {
         inInbox = !files.isEmpty
     }
 
-    func transfer(in inbox: URL) -> Transfer {
-        let location = inInbox ? inbox : URL.documentsDirectory
+    func transfer(in inbox: URL, documents: URL) -> Transfer {
+        let location = inInbox ? inbox : documents
         return Transfer(id: id, deviceId: peer, deviceName: name, incoming: incoming, phase: .done,
                         names: names, fileCount: count, text: text, bytesDone: bytes, bytesTotal: bytes,
                         direct: false, saved: files.map { location.appendingPathComponent($0).path }, error: nil)
@@ -67,13 +67,42 @@ struct Receipt: Codable {
 
 struct History {
     let root: URL
+    let documents: URL
     var inbox: URL { root.appendingPathComponent("Received") }
     private var path: URL { root.appendingPathComponent("Recent.json") }
     private var items: [Receipt] = []
 
-    init(root: URL) {
+    init(root: URL, documents: URL) {
         self.root = root
+        self.documents = documents
         items = (try? JSONDecoder().decode([Receipt].self, from: Data(contentsOf: path))) ?? []
+    }
+
+    private func exportFile(_ source: URL) throws -> String {
+        let fm = FileManager.default
+        var target = documents.appendingPathComponent(source.lastPathComponent)
+        var n = 2
+        while fm.fileExists(atPath: target.path) {
+            let ext = source.pathExtension
+            let base = source.deletingPathExtension().lastPathComponent
+            let name = "\(base) (\(n))" + (ext.isEmpty ? "" : ".\(ext)")
+            target = documents.appendingPathComponent(name)
+            n += 1
+        }
+        try fm.moveItem(at: source, to: target)
+        return target.lastPathComponent
+    }
+
+    // A process can be killed after the engine commits a file and before its
+    // callback is handled. Rescue those downloads before accepting new ones.
+    mutating func recover() throws {
+        _ = try update([], export: true)
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: inbox.path) else { return }
+        for url in try fm.contentsOfDirectory(at: inbox, includingPropertiesForKeys: nil)
+            where url.lastPathComponent != ".selo-partial" {
+            _ = try exportFile(url)
+        }
     }
 
     mutating func update(_ transfers: [Transfer], export: Bool) throws -> [Transfer] {
@@ -90,24 +119,14 @@ struct History {
                 for i in items[index].files.indices {
                     let source = inbox.appendingPathComponent(items[index].files[i])
                     guard fm.fileExists(atPath: source.path) else { continue }
-                    var target = URL.documentsDirectory.appendingPathComponent(source.lastPathComponent)
-                    var n = 2
-                    while fm.fileExists(atPath: target.path) {
-                        let ext = source.pathExtension
-                        let base = source.deletingPathExtension().lastPathComponent
-                        let name = "\(base) (\(n))" + (ext.isEmpty ? "" : ".\(ext)")
-                        target = URL.documentsDirectory.appendingPathComponent(name)
-                        n += 1
-                    }
-                    try fm.moveItem(at: source, to: target)
-                    items[index].files[i] = target.lastPathComponent
+                    items[index].files[i] = try exportFile(source)
                 }
                 items[index].inInbox = false
                 changed = true
             }
         }
         if changed { try JSONEncoder().encode(items).write(to: path, options: .atomic) }
-        return transfers.reversed().filter { $0.phase != .done } + items.map { $0.transfer(in: inbox) }
+        return transfers.reversed().filter { $0.phase != .done } + items.map { $0.transfer(in: inbox, documents: documents) }
     }
 
     mutating func clear() throws {

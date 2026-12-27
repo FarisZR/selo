@@ -1,5 +1,5 @@
 import SwiftUI
-import UniformTypeIdentifiers
+import BackgroundTasks
 
 final class ShareViewController: UIViewController {
     override func viewDidLoad() {
@@ -73,7 +73,7 @@ private struct SendSheet: View {
                 for item in items {
                     if let body = item.attributedContentText?.string { parts.append(body) }
                     for provider in item.attachments ?? [] {
-                        if let part = try await importItem(provider, into: staging), !parts.contains(part) {
+                        if let part = try await staging.importItem(provider), !parts.contains(part) {
                             parts.append(part)
                         }
                     }
@@ -93,37 +93,10 @@ private struct SendSheet: View {
                     let count = paths.count + (value.isEmpty ? 0 : 1)
                     summary = count == 1 ? URL(fileURLWithPath: paths[0]).lastPathComponent : "\(count) files"
                 }
+                try Task.checkCancellation()
                 box = staging
             } catch { staging.discard(); throw error }
         } catch { failure = error.localizedDescription }
-    }
-
-    private func importItem(_ provider: NSItemProvider, into staging: Outbox) async throws -> String? {
-        let types = provider.registeredTypeIdentifiers.compactMap { UTType($0) }
-        let isFile = types.contains(where: { $0.conforms(to: .fileURL) })
-        if !isFile && provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
-            if let url = try await provider.loadItem(forTypeIdentifier: UTType.url.identifier) as? URL,
-               !url.isFileURL { return url.absoluteString }
-        }
-        if !isFile && provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier),
-           let value = try await provider.loadItem(forTypeIdentifier: UTType.plainText.identifier) as? String {
-            return value
-        }
-        guard let type = types.first(where: { $0.conforms(to: .data) && !$0.conforms(to: .url) }) else {
-            throw Problem("Couldn’t read this file. Try sharing it from Files.")
-        }
-        let name = provider.suggestedName
-        // The temporary URL is valid only for the lifetime of the callback.
-        try await withCheckedThrowingContinuation { (result: CheckedContinuation<Void, Error>) in
-            provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, error in
-                do {
-                    guard let url else { throw error ?? Problem("Couldn’t read this file.") }
-                    try staging.copy(url, name: name)
-                    result.resume()
-                } catch { result.resume(throwing: error) }
-            }
-        }
-        return nil
     }
 
     private func send(_ ids: [String]) {
@@ -149,7 +122,9 @@ private struct SendSheet: View {
                     // Selo owns the engine. Its next foreground pass drains the request.
                     queued = true
                 }
-                if !queued { await context.completeRequest(returningItems: nil) }
+                if queued {
+                    Storage.scheduleRetry()
+                } else { _ = await context.completeRequest(returningItems: nil) }
             } catch {
                 _ = await session.stop()
                 failure = error.localizedDescription

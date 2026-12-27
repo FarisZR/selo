@@ -27,6 +27,7 @@ jobs:
       - name: Build app and share extension, launch and capture screens
         run: ios/simulator.sh
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: ios-simulator
           path: ios/Screenshots/

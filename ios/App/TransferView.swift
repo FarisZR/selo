@@ -124,7 +124,7 @@ struct TextComposer: View {
                     Button("Send", systemImage: "arrow.up") {
                         let ids = targets.map(\.id), value = text
                         client.perform { _ = try $0.sendTextMany(devices: ids, text: value) }
-                        client.scheduleRetry()
+                        Storage.scheduleRetry()
                         dismiss()
                     }.disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }

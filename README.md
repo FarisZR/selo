@@ -6,6 +6,7 @@
   <a href="https://github.com/FarisZR/selo/releases/latest"><img src="https://img.shields.io/github/v/release/FarisZR/selo?style=flat-square&color=2457D6&label=release" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/FarisZR/selo?style=flat-square&color=334155" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/Linux-GNOME%2048%E2%80%9351-3584e4?style=flat-square" alt="Linux GNOME 48-51">
+  <img src="https://img.shields.io/badge/iOS-26%2B-2457D6" alt="iOS and iPadOS 26+">
   <img src="https://img.shields.io/badge/Android-11%2B-3ddc84?style=flat-square" alt="Android 11+">
 </p>
 
@@ -187,6 +188,18 @@ selo pair                   # shows a QR code
 
 Pass `--uninstall` with `--cli`, `--gnome`, or neither to remove the matching
 components (your paired devices and keys are kept).
+
+## Build for iPhone and iPad
+
+The [native SwiftUI app](ios/README.md) supports iOS and iPadOS 26. Pair
+with a QR code or link, send items from Files, Photos or the share sheet,
+and find downloads in the Selo folder in Files.
+
+Open Selo to receive. iOS controls background time and cannot wake this
+native client with Android’s Web Push mechanism. Selo can display alerts
+from paired devices and share call activity while running. It cannot forward
+other iOS apps’ notifications. See the [setup and platform notes](ios/README.md)
+for signing, clipboard settings and background retries.
 
 ## Install on Android
 

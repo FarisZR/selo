@@ -49,7 +49,7 @@ targets:
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         UIBackgroundModes: [processing]
-        BGTaskSchedulerPermittedIdentifiers: ["$(SELO_ID).retry"]
+        BGTaskSchedulerPermittedIdentifiers: ["$(SELO_ID).retry", "$(SELO_ID).transfer.*"]
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: $(SELO_ID)
       ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -66,6 +66,7 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         SeloGroup: group.$(SELO_ID)
+        BGTaskSchedulerPermittedIdentifiers: ["$(SELO_ID).retry"]
         NSExtension:
           NSExtensionPointIdentifier: com.apple.share-services
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
