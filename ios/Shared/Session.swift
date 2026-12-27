@@ -1,28 +1,23 @@
 import Foundation
 import Darwin
 
-enum Update: Sendable {
-    case devices
-    case paired(Device)
-    case transfer(Transfer)
-    case clipboard(ClipboardEvent)
-    case notification(NotificationEvent)
-    case dismissed(String, String)
-    case call(CallEvent)
-}
-
-final class Events: Listener {
-    let emit: @Sendable (Update) -> Void
-    init(_ emit: @escaping @Sendable (Update) -> Void) { self.emit = emit }
-    func onDevicesChanged() { emit(.devices) }
-    func onPaired(device: Device) { emit(.paired(device)) }
-    func onFeaturesChanged(features: Features) { emit(.devices) }
-    func onWakeKeyChanged() {}
-    func onTransfer(transfer: Transfer) { emit(.transfer(transfer)) }
-    func onClipboard(event: ClipboardEvent) { emit(.clipboard(event)) }
-    func onNotification(event: NotificationEvent) { emit(.notification(event)) }
-    func onNotificationDismissed(deviceId: String, id: String) { emit(.dismissed(deviceId, id)) }
-    func onCall(event: CallEvent) { emit(.call(event)) }
+enum Storage {
+    static func directory() throws -> URL {
+        let group = Bundle.main.object(forInfoDictionaryKey: "SeloGroup") as? String
+        var base = group.flatMap { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) }
+        #if targetEnvironment(simulator)
+        // Unsigned simulator builds don't have an App Group entitlement.
+        if base == nil { base = .applicationSupportDirectory }
+        #endif
+        guard var root = base?.appendingPathComponent("Selo") else {
+            throw Problem("Check the Selo App Group in Xcode.")
+        }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try root.setResourceValues(values)
+        return root
+    }
 }
 
 struct Snapshot {

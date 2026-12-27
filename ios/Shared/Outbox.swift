@@ -1,24 +1,5 @@
 import Foundation
 
-enum Storage {
-    static func directory() throws -> URL {
-        let group = Bundle.main.object(forInfoDictionaryKey: "SeloGroup") as? String
-        var base = group.flatMap { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) }
-        #if targetEnvironment(simulator)
-        // Unsigned simulator builds don't have an App Group entitlement.
-        if base == nil { base = .applicationSupportDirectory }
-        #endif
-        guard var root = base?.appendingPathComponent("Selo") else {
-            throw Problem("Check the Selo App Group in Xcode.")
-        }
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        try root.setResourceValues(values)
-        return root
-    }
-}
-
 struct Problem: LocalizedError {
     let errorDescription: String?
     init(_ text: String) { errorDescription = text }
