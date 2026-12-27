@@ -13,11 +13,12 @@ Omit `release` for a development build. The script builds for the current Mac, g
 ## Using Selo
 
 - Choose **Add device**. Scan the code on the other device or choose **Use a code** to scan with this Mac’s camera or paste a link. A link opened from another app still requires choosing **Pair**.
-- Click a device to choose files and folders. Drop files onto a device to send immediately, or onto the transfers window to pick a recipient or send to all. In Finder, select files and choose **Services → Send with Selo**. The service also accepts selected text.
+- Select a device to see its history. Drop files on a device to send immediately, or on **All transfers** to pick a recipient or send to all. Use ⌘O to choose files and folders and ⌘N to send text. In Finder, select files and choose **Services → Send with Selo**. The service also accepts selected text.
 - Use **One-time transfer** to send or receive files or text without pairing. Keep the code open while the sender connects. A new code replaces the previous one.
+- Search transfers by device, name or text. Press ⌘1, ⌘2 or ⌘3 to show all transfers, received items or sent items. Control-click the toolbar to customize it.
 - Received files go to `~/Downloads/Selo`. Clearing history leaves them there. The engine stores identity, device settings and outstanding sends under `~/Library/Application Support/Selo`. Leave source files in place until delivery so a restarted Mac can reopen them.
 - Closing the window leaves Selo available in the menu bar. Quitting stops delivery until the next launch. Turn on **Open at login** in Settings to keep it available after a restart.
-- Use **Settings** for relay and continuity preferences. Automatic clipboard sending starts off. When enabled, Selo checks for changes once a second while there is an eligible device. It skips invitations, items marked private or transient, and text over 256 KB. You can also send clipboard text manually.
+- Open **Selo → Settings** (⌘,) for relay and continuity preferences. Automatic clipboard sending starts off. When enabled, Selo checks for changes once a second while there is an eligible device. It skips invitations, items marked private or transient, and text over 256 KB. You can also send clipboard text manually.
 - Allow local network access for direct transfers and notifications for phone alerts. Use the menu beside a device to change **Sharing**, filter notification apps or remove the device from your network. Muting a mirrored app leaves its notifications on the phone. Dismissing one tells the phone to dismiss it too.
 - This client receives other devices’ notifications and call alerts. It does not collect notifications or call state from other Mac apps. Call muting uses the current audio output’s mute control when supported.
 

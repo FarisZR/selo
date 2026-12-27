@@ -1,18 +1,15 @@
 import SwiftUI
 
-enum Filter: String, CaseIterable {
-    case all = "All transfers", incoming = "Received", outgoing = "Sent"
-
-    var icon: String {
-        switch self {
-        case .all: "arrow.up.arrow.down"
-        case .incoming: "tray.and.arrow.down"
-        case .outgoing: "paperplane"
-        }
-    }
+enum Filter: Hashable {
+    case all, incoming, outgoing, device(String)
 
     func matches(_ item: Transfer) -> Bool {
-        self == .all || item.incoming == (self == .incoming)
+        switch self {
+        case .all: true
+        case .incoming: item.incoming
+        case .outgoing: !item.incoming
+        case .device(let id): item.deviceId == id
+        }
     }
 }
 
@@ -29,11 +26,20 @@ extension Device {
 
 struct Home: View {
     @ObservedObject var client: Client
+    @State private var targeted = false
+
+    private var title: String {
+        switch client.filter {
+        case .all: "All transfers"
+        case .incoming: "Received"
+        case .outgoing: "Sent"
+        case .device: client.selectedDevice?.name ?? "All transfers"
+        }
+    }
 
     var body: some View {
         NavigationSplitView {
-            sidebar
-                .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 300)
+            sidebar.navigationSplitViewColumnWidth(min: 190, ideal: 224, max: 320)
         } detail: {
             VStack(spacing: 0) {
                 if let message = client.startupFailure {
@@ -49,25 +55,56 @@ struct Home: View {
                 }
                 Divider()
                 HStack {
-                    Text(client.status ?? summary).lineLimit(2)
+                    Text(client.status ?? summary).lineLimit(2).foregroundStyle(.secondary)
                     Spacer()
                     Button { NSWorkspace.shared.open(client.downloads) } label: {
                         Label("Downloads", systemImage: "folder")
-                    }.buttonStyle(.link).disabled(!client.ready)
+                    }.buttonStyle(.borderless).disabled(!client.ready)
                 }
-                .foregroundStyle(.secondary).font(.callout).padding(.horizontal, 22).padding(.vertical, 11)
+                .font(.callout).padding(.horizontal, 18).padding(.vertical, 9)
             }
-            .navigationTitle(client.filter.rawValue)
-            .toolbar {
-                Button { client.panel = .once() } label: {
-                    Label("One-time transfer", systemImage: "qrcode")
-                }.help("One-time transfer").disabled(!client.ready)
-                Button { client.panel = .pair() } label: {
-                    Label("Add device", systemImage: "plus")
-                }.help("Add device").disabled(!client.ready)
+            .overlay {
+                if targeted {
+                    RoundedRectangle(cornerRadius: 14).strokeBorder(.tint, lineWidth: 3).padding(5)
+                        .allowsHitTesting(false)
+                }
+            }
+            .dropDestination(for: URL.self) { urls, _ in
+                guard client.ready, !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return false }
+                if let device = client.selectedDevice { client.send(urls, to: [device.id]) }
+                else { client.panel = .send(urls) }
+                return true
+            } isTargeted: { targeted = $0 }
+            .navigationTitle(title)
+            .toolbar(id: "transfers") {
+                ToolbarItem(id: "files") {
+                    Button { client.chooseFiles(for: client.targets) } label: {
+                        Label("Send files", systemImage: "folder.badge.plus")
+                    }.help("Send files or folders").disabled(!client.ready)
+                }
+                ToolbarItem(id: "text") {
+                    Button { client.panel = .send([], "", client.selectedDevice?.id) } label: {
+                        Label("Send text", systemImage: "square.and.pencil")
+                    }.help("Send text").disabled(!client.ready)
+                }
+                ToolbarItem(id: "clipboard") {
+                    Menu { ClipboardActions(client: client) } label: {
+                        Label("Send clipboard", systemImage: "doc.on.clipboard")
+                    }.help("Send clipboard").disabled(client.devices.isEmpty)
+                }
+                ToolbarItem(id: "once", placement: .primaryAction) {
+                    Button { client.panel = .once() } label: {
+                        Label("One-time transfer", systemImage: "qrcode")
+                    }.help("One-time transfer").disabled(!client.ready)
+                }
+                ToolbarItem(id: "pair", placement: .primaryAction) {
+                    Button { client.panel = .pair() } label: {
+                        Label("Add device", systemImage: "plus")
+                    }.help("Add device").disabled(!client.ready)
+                }
             }
         }
-        .frame(minWidth: 740, minHeight: 500)
+        .frame(minWidth: 690, minHeight: 460)
         .sheet(item: $client.panel) { panel in
             if client.ready {
                 switch panel {
@@ -75,7 +112,6 @@ struct Home: View {
                 case .once(let link, let files, let text): LinkPanel(client: client, pairing: false, link: link, files: files, text: text)
                 case .send(let files, let text, let device):
                     SendPanel(client: client, files: files, text: text, device: device)
-                case .settings: Preferences(client: client)
                 case .sharing(let device): Sharing(client: client, device: device)
                 case .text(let text): TextPanel(client: client, text: text)
                 }
@@ -95,20 +131,19 @@ struct Home: View {
     private var sidebar: some View {
         List(selection: Binding<Filter?>(get: { client.filter }, set: { if let value = $0 { client.filter = value } })) {
             Section("Transfers") {
-                ForEach(Filter.allCases, id: \.self) { option in
-                    Label(option.rawValue, systemImage: option.icon).tag(option)
-                }
-                Button { client.panel = .once() } label: {
-                    Label("One-time transfer", systemImage: "qrcode")
-                }.buttonStyle(.plain).disabled(!client.ready)
+                Label("All transfers", systemImage: "arrow.up.arrow.down").tag(Filter.all)
+                Label("Received", systemImage: "tray.and.arrow.down").tag(Filter.incoming)
+                Label("Sent", systemImage: "paperplane").tag(Filter.outgoing)
             }
             Section("Devices") {
                 ForEach(client.devices, id: \.id) { device in
-                    DeviceRow(client: client, device: device)
+                    DeviceRow(client: client, device: device).tag(Filter.device(device.id))
                 }
-                Button { client.panel = .pair() } label: {
-                    Label("Add device", systemImage: "plus.circle").foregroundStyle(.tint)
-                }.buttonStyle(.plain).disabled(!client.ready)
+                if client.devices.isEmpty {
+                    Button { client.panel = .pair() } label: {
+                        Label("Add device", systemImage: "plus")
+                    }.buttonStyle(.plain).disabled(!client.ready)
+                }
             }
         }
         .listStyle(.sidebar)
@@ -120,9 +155,8 @@ struct Home: View {
                     Text("This Mac").foregroundStyle(.secondary).font(.caption)
                 }
                 Spacer()
-                Button { client.panel = .settings } label: {
-                    Image(systemName: "gearshape").font(.title3)
-                }.buttonStyle(.borderless).help("Settings").disabled(!client.ready)
+                SettingsLink { Label("Settings", systemImage: "gearshape") }
+                    .labelStyle(.iconOnly).buttonStyle(.borderless).help("Settings").disabled(!client.ready)
             }.padding(16)
         }
     }
@@ -140,6 +174,19 @@ struct Home: View {
     }
 }
 
+struct ClipboardActions: View {
+    @ObservedObject var client: Client
+    var body: some View {
+        ForEach(client.devices, id: \.id) { device in
+            Button(device.name) { client.sendClipboard(to: [device.id]) }
+        }
+        if client.devices.count > 1 {
+            Divider()
+            Button("All devices") { client.sendClipboard(to: client.devices.map(\.id)) }
+        }
+    }
+}
+
 struct DeviceRow: View {
     @ObservedObject var client: Client
     let device: Device
@@ -147,25 +194,21 @@ struct DeviceRow: View {
 
     var body: some View {
         HStack {
-            Button { client.chooseFiles(for: [device.id]) } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: device.icon).font(.title2).frame(width: 24).foregroundStyle(.tint)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(device.name).lineLimit(1)
-                        HStack(spacing: 4) {
-                            Circle().fill(device.connected ? Color.green : Color.secondary).frame(width: 6, height: 6)
-                            Text(device.connected ? "Connected" : "Offline")
-                        }.font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 0)
-                }.contentShape(Rectangle())
-            }
-            .buttonStyle(.plain).help("Send files to \(device.name)")
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(device.name).lineLimit(1)
+                    HStack(spacing: 4) {
+                        Circle().fill(device.connected ? Color.green : Color.secondary).frame(width: 6, height: 6)
+                        Text(device.connected ? "Connected" : "Offline")
+                    }.font(.caption).foregroundStyle(.secondary)
+                }
+            } icon: { Image(systemName: device.icon) }
+            Spacer(minLength: 0)
             Menu { options } label: { Image(systemName: "ellipsis.circle") }
                 .menuIndicator(.hidden).menuStyle(.borderlessButton).fixedSize()
                 .accessibilityLabel("Options for \(device.name)")
         }
-        .padding(.vertical, 5)
+        .padding(.vertical, 4)
         .background(targeted ? Color.accentColor.opacity(0.18) : Color.clear)
         .contextMenu { options }
         .dropDestination(for: URL.self) { urls, _ in
@@ -186,77 +229,83 @@ struct DeviceRow: View {
 
 struct Transfers: View {
     @ObservedObject var client: Client
-    @State private var targeted = false
+    @State private var search = ""
+    @State private var selected: String?
 
     var body: some View {
-        let items = client.transfers.filter(client.filter.matches)
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                if !client.devices.isEmpty {
-                    dropArea
-                }
-                let active = items.filter { !$0.finished }
-                if !active.isEmpty { section("In progress", items: active) }
-                let recent = items.filter(\.finished)
-                if !recent.isEmpty { section("Recent", items: recent, clear: true) }
-                if items.isEmpty {
-                    ContentUnavailableView("No transfers yet", systemImage: "tray",
-                        description: Text("Select a device to send files or drop them on its name."))
-                        .frame(maxWidth: .infinity).padding(.top, 36)
-                }
-            }.padding(24)
+        let items = client.transfers.filter { item in
+            client.filter.matches(item) && (search.isEmpty || item.title.localizedCaseInsensitiveContains(search)
+                || item.deviceName.localizedCaseInsensitiveContains(search)
+                || item.names.contains { $0.localizedCaseInsensitiveContains(search) })
         }
-        .dropDestination(for: URL.self) { urls, _ in
-            guard !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return false }
-            client.panel = .send(urls)
-            return true
-        } isTargeted: { targeted = $0 }
-    }
-
-    private var dropArea: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "folder.badge.plus").symbolRenderingMode(.hierarchical)
-                .font(.system(size: 38)).foregroundStyle(.tint)
-            Text("Drop files or folders here").font(.title3.weight(.medium))
-            HStack(spacing: 10) {
-                Button("Choose files…") { client.chooseFiles() }.buttonStyle(.borderedProminent)
-                Button("Send text…") { client.panel = .send([]) }
-                Menu {
-                    ForEach(client.devices, id: \.id) { device in
-                        Button(device.name) { client.sendClipboard(to: [device.id]) }
-                    }
-                    if client.devices.count > 1 {
-                        Divider()
-                        Button("All devices") { client.sendClipboard(to: client.devices.map(\.id)) }
-                    }
-                } label: { Label("Clipboard", systemImage: "doc.on.clipboard") }.fixedSize()
+        List(selection: $selected) {
+            if let device = client.selectedDevice {
+                HStack {
+                    Label(device.connected ? "Connected" : "Send when available", systemImage: device.icon)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Sharing…") { client.panel = .sharing(device) }
+                    Button("Send files…") { client.chooseFiles(for: [device.id]) }.buttonStyle(.borderedProminent)
+                }.padding(.vertical, 6)
+            }
+            let active = items.filter { !$0.finished }
+            if !active.isEmpty { section("In progress", items: active) }
+            let recent = items.filter(\.finished)
+            if !recent.isEmpty { section("Recent", items: recent) }
+        }
+        .listStyle(.inset)
+        .contextMenu(forSelectionType: String.self) { ids in
+            if let item = items.first(where: { ids.contains($0.id) }) {
+                if let text = item.text { Button("Copy") { client.copy(text) } }
+                if !item.saved.isEmpty { Button("Show in Finder") { item.reveal() } }
+                if item.saved.count == 1 { Button("Open") { NSWorkspace.shared.open(URL(fileURLWithPath: item.saved[0])) } }
+                if !item.finished { Button("Cancel transfer") { client.run { $0.cancel(transfer: item.id) } } }
+            }
+        } primaryAction: { ids in
+            if let item = items.first(where: { ids.contains($0.id) }) {
+                if let text = item.text { client.panel = .text(text) }
+                else if !item.saved.isEmpty { item.reveal() }
             }
         }
-        .padding(.vertical, 20).frame(maxWidth: .infinity)
-        .background(Color.accentColor.opacity(targeted ? 0.15 : 0.045), in: .rect(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14)
-            .strokeBorder(Color.accentColor.opacity(targeted ? 1 : 0.45), style: StrokeStyle(lineWidth: 1.3, dash: [5, 4])))
+        .overlay {
+            if items.isEmpty {
+                if search.isEmpty {
+                    ContentUnavailableView {
+                        Label("No transfers yet", systemImage: "tray")
+                    } description: {
+                        Text("Drop files here or onto a device in the sidebar.")
+                    } actions: {
+                        Button("Choose files…") { client.chooseFiles(for: client.targets) }
+                        Button("One-time transfer…") { client.panel = .once() }
+                    }
+                } else { ContentUnavailableView.search(text: search) }
+            }
+        }
+        .searchable(text: $search, placement: .toolbar, prompt: "Search transfers")
+        .onChange(of: client.filter) { selected = nil; search = "" }
     }
 
-    private func section(_ title: String, items: [Transfer], clear: Bool = false) -> some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text(title).font(.title3.bold())
-                Spacer()
-                if clear {
-                    Button("Clear history") {
-                        client.run({ engine in
-                            engine.clearFinished()
-                            return engine.transfers()
-                        }, then: { client.transfers = $0.reversed() })
-                    }.buttonStyle(.link).help("Clear all finished transfers. Files stay in Downloads.")
-                }
-            }.padding(.bottom, 6)
+    private func section(_ title: String, items: [Transfer]) -> some View {
+        Section {
             ForEach(items, id: \.id) { item in
-                if item.id != items.first?.id { Divider().padding(.leading, 48) }
-                TransferRow(client: client, item: item)
+                TransferRow(client: client, item: item).tag(item.id)
+            }
+        } header: {
+            HStack {
+                Text(title).font(.headline)
+                Spacer()
+                if client.filter == .all && items.first?.finished == true && search.isEmpty {
+                    Button("Clear history") { client.clearFinished() }
+                        .buttonStyle(.borderless).help("Clear finished transfers. Files stay in Downloads.")
+                }
             }
         }
+    }
+}
+
+extension Transfer {
+    func reveal() {
+        NSWorkspace.shared.activateFileViewerSelecting(saved.map { URL(fileURLWithPath: $0) })
     }
 }
 
@@ -311,28 +360,22 @@ struct TransferRow: View {
             Spacer()
             if !item.finished {
                 Button { client.run { $0.cancel(transfer: item.id) } } label: {
-                    Image(systemName: "xmark.circle")
+                    Label("Cancel transfer", systemImage: "xmark.circle")
                 }.help("Cancel transfer")
             } else if let text = item.text {
-                Button { client.panel = .text(text) } label: { Image(systemName: "eye") }.help("View text")
+                Button { client.panel = .text(text) } label: { Label("View text", systemImage: "eye") }.help("View text")
                 Button { client.copy(text); client.flash("Copied") } label: {
-                    Image(systemName: "doc.on.doc")
+                    Label("Copy text", systemImage: "doc.on.doc")
                 }.help("Copy text")
             } else if !item.saved.isEmpty {
                 Button {
-                    NSWorkspace.shared.activateFileViewerSelecting(item.saved.map { URL(fileURLWithPath: $0) })
-                } label: { Image(systemName: "magnifyingglass") }.help("Show in Finder")
+                    item.reveal()
+                } label: { Label("Show in Finder", systemImage: "magnifyingglass") }.help("Show in Finder")
             } else if item.phase == .done {
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).help("Sent")
             }
         }
-        .buttonStyle(.borderless).padding(.vertical, 12)
+        .labelStyle(.iconOnly).buttonStyle(.borderless).padding(.vertical, 8)
         .help(item.error ?? item.names.joined(separator: "\n"))
-        .contextMenu {
-            if let text = item.text { Button("Copy") { client.copy(text) } }
-            if item.saved.count == 1 {
-                Button("Open") { NSWorkspace.shared.open(URL(fileURLWithPath: item.saved[0])) }
-            }
-        }
     }
 }

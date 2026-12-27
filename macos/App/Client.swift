@@ -4,7 +4,6 @@ enum Panel: Identifiable {
     case pair(String = "")
     case once(String = "", [URL] = [], String = "")
     case send([URL], String = "", String? = nil)
-    case settings
     case sharing(Device)
     case text(String)
 
@@ -13,7 +12,6 @@ enum Panel: Identifiable {
         case .pair: "pair"
         case .once: "once"
         case .send: "send"
-        case .settings: "settings"
         case .sharing(let device): device.id
         case .text: "text"
         }
@@ -32,6 +30,20 @@ final class Client: ObservableObject {
     @Published var ready = false
     @Published var startupFailure: String?
     @Published var filter = Filter.all
+
+    var selectedDevice: Device? {
+        guard case .device(let id) = filter else { return nil }
+        return devices.first { $0.id == id }
+    }
+
+    var targets: [String] { selectedDevice.map { [$0.id] } ?? [] }
+
+    func clearFinished() {
+        run({ engine in
+            engine.clearFinished()
+            return engine.transfers()
+        }, then: { self.transfers = $0.reversed() })
+    }
 
     let downloads = URL.downloadsDirectory.appending(path: "Selo")
     let alerts = Alerts()
@@ -132,6 +144,7 @@ final class Client: ObservableObject {
         case .devices:
             run({ $0.devices() }, then: { devices in
                 self.devices = devices
+                if case .device = self.filter, self.selectedDevice == nil { self.filter = .all }
                 self.updateClipboard()
                 self.alerts.checkCalls()
             })
@@ -199,7 +212,7 @@ final class Client: ObservableObject {
             }
         }, then: {
             self.panel = nil
-            self.filter = .all
+            if self.targets != ids || ids.isEmpty { self.filter = .all }
         }, failed: failed)
     }
 

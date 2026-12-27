@@ -3,7 +3,7 @@ import SwiftUI
 // Compiled only into a separate gallery build. No network, identity or valid invitations.
 @MainActor
 enum Gallery {
-    static func capture(_ client: Client) async {
+    static func capture(_ client: Client, openSettings: OpenSettingsAction) async {
         guard !client.ready else { return }
         client.name = "Studio Mac"
         client.ready = true
@@ -11,7 +11,7 @@ enum Gallery {
         guard let window = NSApp.windows.first(where: { $0.isVisible && $0.frame.width > 700 }) else {
             fatalError("No Selo window")
         }
-        window.setContentSize(NSSize(width: 920, height: 700))
+        window.setContentSize(NSSize(width: 920, height: 660))
         NSApp.activate()
         window.center()
         window.makeKeyAndOrderFront(nil)
@@ -28,7 +28,9 @@ enum Gallery {
             transfer("Coastline.mov", device: client.devices[0], size: 254_000_000, progress: 0.62),
             transfer("Field notes.pdf", device: client.devices[1], size: 2_400_000, incoming: false),
             transfer("IMG_0842.heic", device: client.devices[0], size: 4_200_000),
-            transfer("Meet at the north entrance at 4", device: client.devices[2], size: 0, text: true)
+            transfer("Meet at the north entrance at 4", device: client.devices[2], size: 0, text: true),
+            transfer("Archive.zip", device: client.devices[1], size: 35_700_000, incoming: false),
+            transfer("Trail map.pdf", device: client.devices[0], size: 9_400_000)
         ]
         await settle()
         save(window, "transfers")
@@ -36,7 +38,7 @@ enum Gallery {
         await settle()
         save(window, "dark")
         NSApp.appearance = NSAppearance(named: .aqua)
-        for (name, panel) in [("pairing", Panel.pair()), ("settings", .settings), ("once", .once()), ("send", .send([], "Meet at the north entrance at 4"))] {
+        for (name, panel) in [("pairing", Panel.pair()), ("once", .once()), ("send", .send([], "Meet at the north entrance at 4"))] {
             client.panel = panel
             await settle()
             guard let sheet = window.attachedSheet else { fatalError("No \(name) sheet") }
@@ -44,6 +46,12 @@ enum Gallery {
             client.panel = nil
             await settle()
         }
+        openSettings()
+        await settle()
+        guard let settings = NSApp.windows.first(where: { $0.isVisible && $0 !== window && $0.frame.width >= 470 }) else {
+            fatalError("No settings window")
+        }
+        save(settings, "settings")
         exit(0)
     }
 

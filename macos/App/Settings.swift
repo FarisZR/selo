@@ -6,25 +6,47 @@ struct Preferences: View {
     @State private var name = ""
     @State private var relay = ""
     @State private var login = SMAppService.mainApp.status == .enabled
-    @State private var saving = false
     @AppStorage("autoCopy") private var autoCopy = false
     @AppStorage("mute") private var mute = true
+    @FocusState private var editing: Field?
+
+    private enum Field { case name, relay }
 
     var body: some View {
-        VStack(spacing: 0) {
-            Text("Settings").font(.title2.bold()).padding(.top, 20)
+        TabView {
             Form {
-                Section("This Mac") {
+                Section {
                     TextField("Device name", text: $name)
-                    TextField("Relay server", text: $relay, prompt: Text("Default"))
-                        .help("Enter an HTTPS address or leave blank to use public relays.")
+                        .focused($editing, equals: .name)
                     Toggle("Open at login", isOn: Binding(get: { login }, set: setLogin))
                     if SMAppService.mainApp.status == .requiresApproval {
                         Button("Allow in System Settings…") { SMAppService.openSystemSettingsLoginItems() }
                     }
                 }
                 Section {
+                    TextField("Relay server", text: $relay, prompt: Text("Default"))
+                        .focused($editing, equals: .relay)
+                } footer: {
+                    Text("Enter an HTTPS address or leave blank to use public relays.")
+                }
+                LabeledContent("Save files to") {
+                    Button { NSWorkspace.shared.open(client.downloads) } label: {
+                        Label("Downloads/Selo", systemImage: "folder")
+                    }
+                }
+            }
+            .onSubmit { editing = nil }
+            .onChange(of: editing) { previous, _ in save(previous) }
+            .onDisappear { save(editing) }
+            .tabItem { Label("General", systemImage: "gearshape") }
+
+            Form {
+                Section {
                     FeatureToggles(features: $client.features) { client.save($0, device: nil) }
+                } footer: {
+                    Text("To change sharing for one device, use its menu in the sidebar.")
+                }
+                Section {
                     Toggle("Automatically send copied text", isOn: $autoCopy)
                         .disabled(!client.features.clipboard)
                         .onChange(of: autoCopy) { client.updateClipboard() }
@@ -36,33 +58,36 @@ struct Preferences: View {
                             NSWorkspace.shared.open(url)
                         }
                     }
-                } header: { Text("Continuity") } footer: {
+                } footer: {
                     Text("Automatic sharing skips Selo links and items marked private.")
                 }
-            }.formStyle(.grouped)
-            HStack {
-                Spacer()
-                Button("Done", action: apply)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(saving || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }.padding([.horizontal, .bottom], 20)
+            }
+            .tabItem { Label("Continuity", systemImage: "rectangle.connected.to.line.below") }
         }
-        .frame(width: 490, height: 566)
-        .onAppear { name = client.name; relay = client.relay }
+        .formStyle(.grouped)
+        .frame(width: 480, height: 350)
+        .disabled(!client.ready)
+        .onChange(of: client.ready, initial: true) { name = client.name; relay = client.relay }
     }
 
-    private func apply() {
-        let name = name, relay = relay
-        saving = true
-        client.run({ engine in
-            try engine.setRelayUrl(url: relay)
-            if engine.name() != name { engine.setName(name: name) }
-            return (engine.name(), engine.relayUrl())
-        }, then: { result in
-            client.name = result.0
-            client.relay = result.1
-            client.panel = nil
-        }, failed: { saving = false })
+    private func save(_ field: Field?) {
+        switch field {
+        case .name:
+            let value = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !value.isEmpty, value != client.name else { name = client.name; return }
+            client.run({ engine in
+                engine.setName(name: value)
+                return engine.name()
+            }, then: { client.name = $0; name = $0 })
+        case .relay:
+            let value = relay.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard value != client.relay else { return }
+            client.run({ engine in
+                try engine.setRelayUrl(url: value)
+                return engine.relayUrl()
+            }, then: { client.relay = $0; relay = $0 }, failed: { relay = client.relay })
+        case nil: break
+        }
     }
 
     private func setLogin(_ enabled: Bool) {

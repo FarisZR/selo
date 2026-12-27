@@ -4,6 +4,7 @@ import SwiftUI
 struct SeloApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
 
     var body: some Scene {
         Window("Selo", id: "main") {
@@ -14,24 +15,35 @@ struct SeloApp: App {
                         openWindow(id: "main")
                     }
                     #if SCREENSHOTS
-                    Task { await Gallery.capture(delegate.client) }
+                    Task { await Gallery.capture(delegate.client, openSettings: openSettings) }
                     #endif
                 }
         }
         .defaultSize(width: 900, height: 670)
         .commands {
             SidebarCommands()
-            CommandGroup(replacing: .appSettings) {
-                Button("Settings…") { delegate.present(.settings) }.keyboardShortcut(",")
-            }
             CommandGroup(replacing: .newItem) {
-                Button("Send files…") { delegate.client.chooseFiles() }.keyboardShortcut("o")
-                Button("Send text…") { delegate.present(.send([])) }.keyboardShortcut("n")
+                Button("Send files…") { delegate.client.chooseFiles(for: delegate.client.targets) }
+                    .keyboardShortcut("o")
+                Button("Send text…") { delegate.present(.send([], "", delegate.client.selectedDevice?.id)) }
+                    .keyboardShortcut("n")
+                Menu("Send clipboard") { ClipboardActions(client: delegate.client) }
                 Button("One-time transfer…") { delegate.present(.once()) }.keyboardShortcut("t")
                 Divider()
-                Button("Add device…") { delegate.present(.pair()) }.keyboardShortcut("p")
+                Button("Add device…") { delegate.present(.pair()) }.keyboardShortcut("p", modifiers: [.command, .shift])
+            }
+            CommandMenu("Transfers") {
+                Button("All transfers") { delegate.client.filter = .all }.keyboardShortcut("1")
+                Button("Received") { delegate.client.filter = .incoming }.keyboardShortcut("2")
+                Button("Sent") { delegate.client.filter = .outgoing }.keyboardShortcut("3")
+                Divider()
+                Button("Open downloads") { NSWorkspace.shared.open(delegate.client.downloads) }
+                    .keyboardShortcut("d", modifiers: [.command, .shift])
+                Button("Clear history") { delegate.client.clearFinished() }
             }
         }
+        Settings { Preferences(client: delegate.client) }
+
         MenuBarExtra("Selo", systemImage: "arrow.up.arrow.down.circle") {
             QuickSend(client: delegate.client)
         }.menuBarExtraStyle(.window)
@@ -101,7 +113,7 @@ struct QuickSend: View {
                 Text("Selo").font(.headline)
                 Spacer()
                 Button("Open") { open() }
-                Button { open(.settings) } label: { Image(systemName: "gearshape") }.help("Settings")
+                SettingsLink { Label("Settings", systemImage: "gearshape") }.labelStyle(.iconOnly).help("Settings")
             }
             if !client.devices.isEmpty {
                 Divider()
