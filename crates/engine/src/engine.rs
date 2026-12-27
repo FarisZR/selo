@@ -479,6 +479,48 @@ impl Engine {
         self.send_many(peers, files::collect(paths)?)
     }
 
+    /// Retain files imported into the app's own storage. Each recipient owns
+    /// a link, so cancelling one transfer never removes another's source.
+    pub fn send_staged_many(&self, peers: &[EndpointId], paths: &[PathBuf]) -> Result<Vec<String>> {
+        self.inner.check_paired(peers)?;
+        if paths.is_empty() || peers.is_empty() {
+            bail!("Choose files and a device");
+        }
+        let mut prepared = Vec::new();
+        let mut dirs = Vec::new();
+        let mut ids = Vec::new();
+        let queue = || -> Result<()> {
+            for &peer in peers {
+                let id = new_id();
+                let dir = self.spool_dir().join(&id);
+                std::fs::create_dir_all(&dir)?;
+                dirs.push(dir.clone());
+                let mut sources = Vec::new();
+                for (i, path) in paths.iter().enumerate() {
+                    if !path.symlink_metadata()?.is_file() {
+                        bail!("Choose a regular file");
+                    }
+                    let name = path.file_name().context("Missing file name")?;
+                    let link = dir.join(i.to_string());
+                    std::fs::hard_link(path, &link)?;
+                    sources.push(Source::open(&link, name.to_string_lossy().into_owned())?);
+                }
+                prepared.push((peer, id, sources));
+            }
+            for (peer, id, sources) in prepared {
+                ids.push(self.inner.enqueue(peer, id, sources, None, None)?);
+            }
+            Ok(())
+        };
+        queue().inspect_err(|_| {
+            // Unpairing can race preparation. Keep only links owned by jobs.
+            for dir in &dirs[ids.len()..] {
+                let _ = std::fs::remove_dir_all(dir);
+            }
+        })?;
+        Ok(ids)
+    }
+
     pub fn send_text_many(&self, peers: &[EndpointId], text: String) -> Result<Vec<String>> {
         self.inner.check_paired(peers)?;
         peers
@@ -1866,7 +1908,12 @@ impl Inner {
             .files
             .iter()
             .map(|f| {
-                let source = Source::open(&f.path, f.name.clone())?;
+                let path = if f.path.starts_with("spool") {
+                    self.config.data_dir.join(&f.path)
+                } else {
+                    f.path.clone()
+                };
+                let source = Source::open(&path, f.name.clone())?;
                 if let Some(version) = &f.version {
                     version.check(&source.version, &f.name)?;
                 }
@@ -1918,6 +1965,17 @@ impl Inner {
         store.state.queue = jobs
             .iter()
             .filter_map(|job| job.queued(&mut failures))
+            .map(|mut job| {
+                // iOS can relocate the app container between launches.
+                for file in &mut job.files {
+                    if let Ok(path) = file.path.strip_prefix(&self.config.data_dir)
+                        && path.starts_with("spool")
+                    {
+                        file.path = path.to_owned();
+                    }
+                }
+                job
+            })
             .collect();
         store.state.failed_sends = failures;
         drop(jobs);

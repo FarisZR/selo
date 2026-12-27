@@ -195,6 +195,7 @@ impl Engine {
                     peer: self.id(),
                     peer_name: from_name.clone(),
                     item: item.clone(),
+                    from_greeting: false,
                 },
                 hash,
             });
@@ -301,10 +302,31 @@ impl Engine {
 
     /// Tells all other devices that this one is ringing, or stopped.
     pub fn push_call(&self, call: CallAlert) {
+        self.send_call(call, None);
+    }
+
+    /// Clear a ringing alert on a device before turning off its call sharing.
+    pub fn end_call_on(&self, peer: EndpointId, id: String) {
+        self.send_call(
+            CallAlert {
+                id,
+                caller: String::new(),
+                app: String::new(),
+                phase: CallPhase::Ended,
+                timestamp_ms: now_ms(),
+            },
+            Some(peer),
+        );
+    }
+
+    fn send_call(&self, call: CallAlert, only: Option<EndpointId>) {
         if !self.features().calls {
             return;
         }
-        let targets = self.inner.targets_for(|f| f.calls);
+        let mut targets = self.inner.targets_for(|f| f.calls);
+        if let Some(peer) = only {
+            targets.retain(|id| *id == peer);
+        }
         if targets.is_empty() {
             return;
         }
@@ -492,6 +514,7 @@ impl Inner {
             peer,
             peer_name,
             item,
+            from_greeting,
         };
         {
             let mut last = self.continuity.clipboard.lock().unwrap();
@@ -645,6 +668,7 @@ pub fn dispatch_inline(
                 peer,
                 peer_name: from_name,
                 item,
+                from_greeting: false,
             })
         }
         WakePayload::Notification {

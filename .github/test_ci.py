@@ -8,11 +8,20 @@ from ci import affected, checks
 
 class Selection(unittest.TestCase):
     def test_no_native_work(self):
-        self.assertFalse(any(checks(["README.md", "windows/README.md", "docs/image.png", "web/app.js"]).values()))
+        self.assertFalse(any(checks(["README.md", "windows/README.md", "ios/README.md", "ios/.gitignore",
+                                     "docs/image.png", "web/app.js"]).values()))
+
+    def test_ios_runners(self):
+        for source in ("ios/App/HomeView.swift", "ios/Share/ShareViewController.swift", "ios/project.yml"):
+            self.assertEqual(checks([source])["ios"], ["macos-26"])
+        self.assertEqual(checks(["ios/Tests/EngineSmoke.swift"])["ios"], ["ubuntu-latest"])
+        for source in ("ios/Shared/Session.swift", "ios/native.sh"):
+            self.assertEqual(checks([source])["ios"], ["ubuntu-latest", "macos-26"])
 
     def test_platform_boundaries(self):
         cases = {
             "android/app/Main.kt": {"android"},
+            "ios/Shared/Session.swift": {"ios"},
             "crates/ffi/src/lib.rs": {"android", "fmt", "lint"},
             "linux/app/main.js": {"desktop"},
             "tests/flatpak.sh": {"desktop"},
@@ -49,10 +58,19 @@ class Selection(unittest.TestCase):
         self.assertEqual(affected(event), original)
         api.return_value = json.dumps({"workflow_runs": [{"pull_requests": [{"number": 2}]}]})
         self.assertEqual(affected(event), original)
-        api.return_value = json.dumps({"workflow_runs": [{"pull_requests": [pr]}]})
+        api.return_value = json.dumps({"workflow_runs": [{"pull_requests": [pr], "event": "pull_request",
+                                                          "path": ".github/workflows/native.yml"}]})
         # Windows already passed and the Linux change came from merging main.
         self.assertEqual(affected(event), {"android/native.sh"})
         delta.add(".github/ci.py")
+        self.assertEqual(affected(event), original)
+        original.add("ios/App/HomeView.swift")
+        self.assertEqual(affected(event), original - {"ios/App/HomeView.swift"})
+        api.return_value = json.dumps({"workflow_runs": [{"pull_requests": [pr], "event": "workflow_dispatch",
+                                                          "path": ".github/workflows/ios.yml"}]})
+        delta.remove(".github/ci.py")
+        self.assertEqual(affected(event), original - {"ios/App/HomeView.swift"})
+        delta.add("ios/App/HomeView.swift")
         self.assertEqual(affected(event), original)
         api.side_effect = subprocess.CalledProcessError(1, "gh")
         self.assertEqual(affected(event), original)

@@ -561,6 +561,24 @@ async fn notifications_mirror_and_dismiss_both_ways() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn clearing_one_call_alert_leaves_other_peers_alone() {
+    let [a, b, c] = devices(["Ana", "Ben", "Cam"]).await;
+    pair(&a, &b).await;
+    pair(&a, &c).await;
+    let mut ben = b.engine.events();
+    let mut cam = c.engine.events();
+    a.engine.end_call_on(b.id(), "call".into());
+    let alert = until(&mut ben, |event| match event {
+        Event::Call(c) => Some(c.call),
+        _ => None,
+    })
+    .await;
+    assert_eq!(alert.id, "call");
+    assert_eq!(alert.phase, CallPhase::Ended);
+    stays_quiet(&mut cam, |e| matches!(e, Event::Call(_))).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn call_alerts_ring_and_end() {
     let [a, b] = devices(["Ana", "Ben"]).await;
     pair(&a, &b).await;
@@ -912,6 +930,24 @@ async fn call_talking_delivers_and_late_talking_after_end_is_dropped() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_greeting_identifies_clipboard_catch_up() {
+    let [a, b] = devices(["Ana", "Ben"]).await;
+    a.engine
+        .set_clipboard("earlier".into(), None, true)
+        .unwrap();
+    let mut events = b.engine.events();
+    pair(&a, &b).await;
+    a.reaches(&b, "hello").await;
+    let copy = until(&mut events, |e| match e {
+        Event::Clipboard(c) => Some(c),
+        _ => None,
+    })
+    .await;
+    assert!(copy.from_greeting);
+    assert_eq!(copy.item.text, "earlier");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn live_clipboard_ignores_clock_skew_while_greeting_keeps_order() {
     let [a, b] = devices(["Ana", "Ben"]).await;
     pair(&a, &b).await;
@@ -954,6 +990,7 @@ async fn live_clipboard_ignores_clock_skew_while_greeting_keeps_order() {
     })
     .await;
     assert_eq!(second.item.text, "second");
+    assert!(!second.from_greeting);
     assert_eq!(second.item.timestamp_ms, 1_000_000);
 
     // Exact duplicate is dropped.

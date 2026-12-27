@@ -95,6 +95,7 @@ pub struct ClipboardEvent {
     pub id: String,
     pub text: String,
     pub timestamp_ms: u64,
+    pub from_greeting: bool,
 }
 
 #[derive(uniffi::Record)]
@@ -383,6 +384,18 @@ impl Selo {
         Ok(self.engine.send_many(&ids, sources)?)
     }
 
+    /// Files already imported into app storage by a document picker or share extension.
+    pub fn send_staged_many(
+        &self,
+        devices: Vec<String>,
+        paths: Vec<String>,
+    ) -> Result<Vec<String>> {
+        let ids = parse_ids(&devices)?;
+        let paths = paths.into_iter().map(PathBuf::from).collect::<Vec<_>>();
+        let _guard = self.runtime.enter();
+        Ok(self.engine.send_staged_many(&ids, &paths)?)
+    }
+
     pub fn send_text_many(&self, devices: Vec<String>, text: String) -> Result<Vec<String>> {
         let ids = parse_ids(&devices)?;
         let _guard = self.runtime.enter();
@@ -444,6 +457,12 @@ impl Selo {
     pub fn push_call(&self, call: CallAlert) {
         let _guard = self.runtime.enter();
         self.engine.push_call(call.into());
+    }
+
+    pub fn end_call_on(&self, device: String, id: String) -> Result<()> {
+        let _guard = self.runtime.enter();
+        self.engine.end_call_on(parse_id(&device)?, id);
+        Ok(())
     }
 
     pub fn cancel(&self, transfer: String) {
@@ -702,6 +721,7 @@ impl From<engine::ClipboardEvent> for ClipboardEvent {
             id: e.item.id,
             text: e.item.text,
             timestamp_ms: e.item.timestamp_ms,
+            from_greeting: e.from_greeting,
         }
     }
 }

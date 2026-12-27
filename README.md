@@ -7,6 +7,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/FarisZR/selo?style=flat-square&color=334155" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/Linux-GNOME%2048%E2%80%9351-3584e4?style=flat-square" alt="Linux GNOME 48-51">
   <img src="https://img.shields.io/badge/Linux-KDE%20Plasma%206.4%2B-1d99f3?style=flat-square" alt="Linux KDE Plasma 6.4+">
+  <img src="https://img.shields.io/badge/iOS-26%2B-2457D6" alt="iOS and iPadOS 26+">
   <img src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?style=flat-square" alt="Windows 10 and 11">
   <img src="https://img.shields.io/badge/Android-11%2B-3ddc84?style=flat-square" alt="Android 11+">
 </p>
@@ -89,13 +90,14 @@ is back.
 
 ## One-time transfers
 
-Open **One-time transfer**. To receive, tap **Receive** on Android or
+Open **One-time transfer** (the QR button on iOS).
+To receive, tap **Receive** on Android or iOS, or
 **Show code** on Windows or Linux. Keep the code open while the sender scans it or
 uses the one-time link.
 
-On Android, tap **Send** and choose files or write text. Tap **Scan to send**
+On Android or iOS, tap **Send** and choose files or write text. Tap **Scan to send**
 and scan the recipient’s code to start the transfer. If you have a link,
-tap **Paste link**, then **Send**. You can swipe between **Send** and
+tap **Paste link**, then **Send**. You can switch between **Send** and
 **Receive** without losing your draft. Rotating keeps the same code.
 Switching back to **Send** closes it.
 
@@ -161,9 +163,9 @@ clients can prevent direct connections.
 
 Selo uses public iroh relays by default. To choose a different home relay for
 this device, enter the HTTPS address of an iroh relay under **Settings → Relay
-server** on Android, **Settings → Relay** on Windows or **Preferences → Relay
-server** in the Linux app. Clear the field
-to restore public relays. Configure each device separately. Address discovery
+server** on Android or iOS, **Settings → Relay** on Windows or **Preferences →
+Relay server** in the Linux app. Clear the field to restore public relays.
+Configure each device separately. Address discovery
 is unchanged and a peer can still advertise its own relay.
 
 ```sh
@@ -394,6 +396,18 @@ selo pair                   # shows a QR code
 
 Pass `--uninstall` with `--cli`, `--gnome`, or neither to remove the matching
 components (your paired devices and keys are kept).
+
+## Build for iPhone and iPad
+
+The [native SwiftUI app](ios/README.md) supports iOS and iPadOS 26. Pair
+with a QR code or link, send items from Files, Photos or the share sheet,
+and find downloads in the Selo folder in Files.
+
+Open Selo to receive. iOS controls background time and cannot wake this
+native client with Android’s Web Push mechanism. Selo can display alerts
+from paired devices and share call activity while running. It cannot forward
+other iOS apps’ notifications. See the [setup and platform notes](ios/README.md)
+for signing, clipboard settings and background retries.
 
 ## Install on Windows
 

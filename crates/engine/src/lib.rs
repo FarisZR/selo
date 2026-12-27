@@ -112,6 +112,8 @@ pub struct ClipboardEvent {
     pub peer: EndpointId,
     pub peer_name: String,
     pub item: Clipboard,
+    /// Reconnecting peers can offer text older than a local copy.
+    pub from_greeting: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

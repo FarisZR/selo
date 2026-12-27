@@ -11,6 +11,7 @@ on:
       - 'crates/**'
       - 'linux/**'
       - 'android/**'
+      - 'ios/**'
       - 'macos/**'
       - 'windows/**'
       - tests/cli.py
@@ -20,6 +21,7 @@ on:
       - .github/ci.py
       - .github/test_ci.py
       - .github/workflows/native.yml
+      - .github/workflows/ios.yml
       - '!**/*.md'
       - '!**/.gitignore'
   pull_request:
@@ -80,6 +82,13 @@ jobs:
         with:
           arch: x86_64
           test-binary: target/debug/selo
+
+  ios:
+    needs: changes
+    if: fromJSON(needs.changes.outputs.checks).ios
+    uses: ./.github/workflows/ios.yml
+    with:
+      runners: ${{ toJSON(fromJSON(needs.changes.outputs.checks).ios) }}
 
   macos:
     needs: changes
@@ -186,6 +195,12 @@ jobs:
         if: steps.jni.outputs.cache-hit != 'true'
         with:
           targets: aarch64-linux-android
+      # The debug APK is compiled and linted here. Only transfer tests need optimized dependencies.
+      - name: Skip Rust dependency optimization for the debug APK
+        if: steps.jni.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p .cargo
+          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
       - uses: Swatinem/rust-cache@v2
         if: steps.jni.outputs.cache-hit != 'true'
         with:

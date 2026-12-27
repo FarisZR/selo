@@ -17,6 +17,14 @@ def checks(paths, full=False):
     desktop = changed("linux/", "tests/flatpak", "tests/plasma.sh", ".github/actions/linux/")
     native = changed("windows/native/")
 
+    ios = []
+    if changed("ios/Tests/", "ios/test.sh", "ios/native.sh", "ios/Shared/Events.swift",
+               "ios/Shared/Session.swift", "ios/Shared/History.swift", "ios/Shared/Outbox.swift"):
+        ios.append("ubuntu-latest")
+    if changed("ios/App/", "ios/Share/", "ios/Shared/", "ios/project.yml", "ios/Selo.entitlements",
+               "ios/native.sh", "ios/simulator.sh"):
+        ios.append("macos-26")
+
     lint = []
     if engine:
         lint.append("selo-engine")
@@ -41,6 +49,7 @@ def checks(paths, full=False):
         "desktop": desktop,
         "fmt": changed("rustfmt.toml", "crates/") or engine or native,
         "mac": changed("macos/"),
+        "ios": ios or None,
         "android": ffi or changed("android/"),
         "windows": app or bridge or updates,
         # The engine's Windows-specific reads and path handling live here.
@@ -73,15 +82,19 @@ def affected(event):
     # Compare the test merge with its first parent to exclude changes from main.
     paths = changed_paths(pr["base"]["sha"], "HEAD")
     if event["action"] == "synchronize" and before:
-        endpoint = (f'repos/{os.environ["GITHUB_REPOSITORY"]}/actions/workflows/native.yml/runs'
-                    f'?event=pull_request&head_sha={before}&status=success')
+        endpoint = f'repos/{os.environ["GITHUB_REPOSITORY"]}/actions/runs?head_sha={before}&status=success'
         try:
             runs = json.loads(subprocess.check_output(["gh", "api", endpoint]))["workflow_runs"]
-            if any(item["number"] == pr["number"]
-                   for run in runs for item in run["pull_requests"]):
+            passed = {(run["event"], run["path"]) for run in runs
+                      if any(item["number"] == pr["number"] for item in run["pull_requests"])}
+            ci = ("pull_request", ".github/workflows/native.yml") in passed
+            # The manual walkthrough also builds the app and runs the Swift tests.
+            if ci or ("workflow_dispatch", ".github/workflows/ios.yml") in passed:
                 delta = changed_paths(before, pr["head"]["sha"])
-                if not delta.intersection({".github/ci.py", ".github/workflows/native.yml"}):
+                if ci and not delta.intersection({".github/ci.py", ".github/workflows/native.yml"}):
                     paths &= delta
+                else:
+                    paths -= {p for p in paths - delta if p.startswith("ios/")}
         except subprocess.CalledProcessError:
             print("Previous run unavailable. Checking the full pull request.")
     return paths

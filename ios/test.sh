@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [[ ${SELO_NATIVE_BUILT:-} != 1 ]]; then ios/native.sh host; fi
+out=ios/build/Host
+swiftc -I "$out" "$out/SeloEngine.swift" ios/Shared/{Events,Outbox,History,Session}.swift \
+  ios/Tests/EngineSmoke.swift "$out/host/libselo_ffi.a" -o ios/build/EngineSmoke
+ios/build/EngineSmoke

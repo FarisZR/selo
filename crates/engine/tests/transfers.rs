@@ -391,6 +391,47 @@ async fn renaming_reaches_peers() {
     .unwrap();
 }
 
+#[test]
+fn staged_files_survive_import_cleanup_and_container_relocation() {
+    // End the first runtime like an app exit. Even a background task holding
+    // a spool file open prevents moving the directory on Windows.
+    let (original, receiver, remaining) = tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let (a, b) = paired().await;
+        let ben = b.engine.id();
+        b.engine.shutdown().await;
+        let path = a.file("photo.jpg", b"imported");
+        let ids = a
+            .engine
+            .send_staged_many(&[ben, ben], std::slice::from_ref(&path))
+            .unwrap();
+        std::fs::remove_file(path).unwrap();
+        a.engine.cancel(&ids[0]);
+        a.until("cancelled", |t| t.phase == Phase::Cancelled).await;
+        a.engine.shutdown().await;
+        (a.home, b.home, ids[1].clone())
+    });
+
+    let moved = tempfile::tempdir().unwrap();
+    std::fs::rename(original.path().join("data"), moved.path().join("data")).unwrap();
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let a = Device {
+            engine: start("Ana", moved.path()).await,
+            home: moved,
+        };
+        let b = start("Ben", receiver.path()).await;
+        a.engine
+            .pair(&b.start_pairing().await.unwrap())
+            .await
+            .unwrap();
+        a.until("sent", |t| t.id == remaining && t.phase == Phase::Done)
+            .await;
+        assert_eq!(
+            std::fs::read(b.download_dir().join("photo.jpg")).unwrap(),
+            b"imported"
+        );
+    });
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn one_code_accepts_only_one_transfer_and_never_pairs() {
     let (a, b, c) = tokio::join!(Device::new("Ana"), Device::new("Ben"), Device::new("Chen"));

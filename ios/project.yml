@@ -1,0 +1,92 @@
+name: Selo
+options:
+  deploymentTarget:
+    iOS: "26.0"
+settings:
+  base:
+    SELO_ID: io.github.fariszr.selo
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.7.0"
+    CURRENT_PROJECT_VERSION: 1
+    TARGETED_DEVICE_FAMILY: "1,2"
+    SUPPORTS_MACCATALYST: NO
+    SWIFT_INCLUDE_PATHS: "$(SRCROOT)/Generated"
+    LIBRARY_SEARCH_PATHS: "$(SRCROOT)/Generated/$(PLATFORM_NAME)"
+    OTHER_LDFLAGS: "-lselo_ffi -framework Security -framework SystemConfiguration -framework Network -lresolv -liconv"
+    CODE_SIGN_ENTITLEMENTS: Selo.entitlements
+    GENERATE_INFOPLIST_FILE: YES
+    SWIFT_EMIT_LOC_STRINGS: YES
+targets:
+  Selo:
+    type: application
+    platform: iOS
+    sources: [App, Shared, Generated/SeloEngine.swift]
+    info:
+      path: build/Info.plist
+      properties:
+        CFBundleDisplayName: Selo
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleURLTypes:
+          - CFBundleURLName: $(SELO_ID).pair
+            CFBundleURLSchemes: [selo]
+        SeloGroup: group.$(SELO_ID)
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        "UISupportedInterfaceOrientations~ipad":
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSCameraUsageDescription: Scan a code to pair a device or send a one-time transfer.
+        NSLocalNetworkUsageDescription: Find and connect to your devices on the same Wi-Fi.
+        NSBonjourServices: [_irohv1._udp]
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        UIBackgroundModes: [processing]
+        BGTaskSchedulerPermittedIdentifiers: ["$(SELO_ID).retry", "$(SELO_ID).transfer.*"]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: $(SELO_ID)
+      ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    dependencies:
+      - target: SeloShare
+  SeloShare:
+    type: app-extension
+    platform: iOS
+    sources: [Share, Shared, Generated/SeloEngine.swift]
+    info:
+      path: build/ShareInfo.plist
+      properties:
+        CFBundleDisplayName: Selo
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        SeloGroup: group.$(SELO_ID)
+        BGTaskSchedulerPermittedIdentifiers: ["$(SELO_ID).retry"]
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebURLWithMaxCount: 20
+              NSExtensionActivationSupportsImageWithMaxCount: 100
+              NSExtensionActivationSupportsMovieWithMaxCount: 100
+              NSExtensionActivationSupportsFileWithMaxCount: 100
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: $(SELO_ID).share
+      APPLICATION_EXTENSION_API_ONLY: YES
+      SKIP_INSTALL: YES
+schemes:
+  Selo:
+    build:
+      targets:
+        Selo: all
+    run:
+      config: Debug
+    archive:
+      config: Release
