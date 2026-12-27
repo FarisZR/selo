@@ -43,7 +43,12 @@ def checks(paths):
     return selected
 
 
-def comparison(event):
+def changed_paths(start, end):
+    files = subprocess.check_output(["git", "diff", "--name-only", "--no-renames", "-z", start, end])
+    return set(os.fsdecode(files).split("\0")) - {""}
+
+
+def affected(event):
     before = event.get("before")
     pr = event.get("pull_request")
     if not pr:
@@ -52,31 +57,29 @@ def comparison(event):
         elif subprocess.call(["git", "cat-file", "-e", before]):
             # One push can contain more commits than the shallow checkout.
             subprocess.run(["git", "fetch", "--no-tags", "--depth=1", "origin", before], check=True)
-        return before, "HEAD"
+        return changed_paths(before, "HEAD")
 
-    # A PR path filter sees the whole branch on every push. Reuse a green
-    # run only for the same PR and base, so a failure or rebase gets retested.
-    base = pr["base"]["sha"]
+    # The checkout is GitHub's test merge. Diff against its first parent
+    # to exclude files inherited from main, even after a merge or rebase.
+    paths = changed_paths(pr["base"]["sha"], "HEAD")
     if event["action"] == "synchronize" and before:
         endpoint = (f'repos/{os.environ["GITHUB_REPOSITORY"]}/actions/workflows/native.yml/runs'
                     f'?event=pull_request&head_sha={before}&status=success')
         try:
             runs = json.loads(subprocess.check_output(["gh", "api", endpoint]))["workflow_runs"]
-            if any(item["number"] == pr["number"] and item["base"]["sha"] == base
+            if any(item["number"] == pr["number"]
                    for run in runs for item in run["pull_requests"]):
                 subprocess.run(["git", "fetch", "--no-tags", "--depth=1", "origin", before], check=True)
-                return before, pr["head"]["sha"]
+                paths &= changed_paths(before, pr["head"]["sha"])
         except subprocess.CalledProcessError:
             print("Previous run unavailable. Checking the full pull request.")
-    return base, "HEAD"
+    return paths
 
 
 if __name__ == "__main__":
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
-    start, end = comparison(event)
-    files = subprocess.check_output(["git", "diff", "--name-only", "--no-renames", "-z", start, end])
-    jobs = checks(os.fsdecode(files).split("\0"))
-    print(f"{start}..{end} — {', '.join(jobs) or 'no build needed'}")
+    jobs = checks(affected(event))
+    print(", ".join(jobs) or "No build needed")
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
         for name, value in jobs.items():
             print(f"{name}={json.dumps(value)}", file=output)

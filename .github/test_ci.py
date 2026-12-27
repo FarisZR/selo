@@ -2,7 +2,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-from ci import checks, comparison
+from ci import affected, checks
 
 
 class Selection(unittest.TestCase):
@@ -24,16 +24,23 @@ class Selection(unittest.TestCase):
     @patch.dict("os.environ", GITHUB_REPOSITORY="owner/repo")
     @patch("ci.subprocess.run")
     @patch("ci.subprocess.check_output")
-    def test_follow_up_push(self, api, fetch):
+    @patch("ci.changed_paths")
+    def test_follow_up_push(self, diff, api, fetch):
         pr = {"number": 1, "base": {"sha": "main"}, "head": {"sha": "new"}}
         event = {"action": "synchronize", "before": "old", "pull_request": pr}
+        original = {"ios/App/HomeView.swift", "android/native.sh"}
+        diff.side_effect = lambda start, end: {
+            ("main", "HEAD"): original.copy(),
+            ("old", "new"): {"linux/app/main.js", "android/native.sh"},
+        }[start, end]
         api.return_value = json.dumps({"workflow_runs": []})
-        self.assertEqual(comparison(event), ("main", "HEAD"))
+        self.assertEqual(affected(event), original)
+        api.return_value = json.dumps({"workflow_runs": [{"pull_requests": [{"number": 2}]}]})
+        self.assertEqual(affected(event), original)
         api.return_value = json.dumps({"workflow_runs": [{"pull_requests": [pr]}]})
-        self.assertEqual(comparison(event), ("old", "new"))
+        # iOS already passed and the Linux change came from merging main.
+        self.assertEqual(affected(event), {"android/native.sh"})
         fetch.assert_called_once()
-        pr["base"]["sha"] = "advanced"
-        self.assertEqual(comparison(event), ("advanced", "HEAD"))
 
 
 if __name__ == "__main__":
