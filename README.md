@@ -89,13 +89,18 @@ is back.
 
 ## One-time transfers
 
-Open **One-time transfer**. On Android, tap **Send** or **Receive** or swipe
-between them. **Receive** displays a QR code immediately. Rotating the device
-keeps the same code. Switching back to **Send** closes it and keeps your draft.
+Open **One-time transfer**. To receive, tap **Receive** on Android or
+**Show code** on Windows or Linux. Keep the code open while the sender scans it or
+uses the one-time link.
 
-On Windows or Linux, choose **Show code** to receive. Keep the code open while
-the sender scans it with Selo on Android or pastes the one-time link. Choose
-files or enter text. The transfer appears in recent transfers as **Guest**.
+On Android, tap **Send** and choose files or write text. Tap **Scan to send**
+and scan the recipient’s code to start the transfer. If you have a link,
+tap **Paste link**, then **Send**. You can swipe between **Send** and
+**Receive** without losing your draft. Rotating keeps the same code.
+Switching back to **Send** closes it.
+
+On Windows or Linux, paste the link and choose files or enter text. The transfer
+appears in recent transfers as **Guest**.
 
 Anyone with the code can send one transfer. Share it privately. It expires
 after 10 minutes, when you stop receiving, or when you generate another code.
