@@ -115,8 +115,9 @@ public partial class MainWindow
     void Dismiss(object sender, RoutedEventArgs e) => Dismiss((Mirrored)((Button)sender).DataContext);
     void Dismiss(Mirrored notice)
     {
+        if (!notices.Contains(notice)) return;
         RemoveNotice(notice.Peer, notice.Item.Id);
-        Run(async () => await engine.Request(new { op = "dismiss", peer = notice.Peer, id = notice.Item.Id }));
+        Run(async () => await engine.Request(new { op = "dismiss", peer = notice.Peer, id = notice.Item.DismissId ?? notice.Item.Id }));
     }
 
     void MuteApp(object sender, RoutedEventArgs e)

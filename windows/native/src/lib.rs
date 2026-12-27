@@ -378,6 +378,7 @@ mod tests {
 
         phone.push_notification(RemoteNotification {
             id: "chat-1".into(),
+            dismiss_id: Some("message-1".into()),
             app_id: "org.chat".into(),
             app: "Chat".into(),
             title: "Alex".into(),
@@ -392,10 +393,10 @@ mod tests {
                 .await
                 .unwrap()
         };
-        request(json!({"op":"dismiss", "peer":peer, "id":"chat-1"})).await;
+        request(json!({"op":"dismiss", "peer":peer, "id":notice["item"]["dismiss_id"]})).await;
         assert_eq!(
             next(&phone, &mut replies, "dismissed").await["id"],
-            "chat-1"
+            "message-1"
         );
 
         request(json!({"op":"app", "peer":peer, "enabled":false})).await;

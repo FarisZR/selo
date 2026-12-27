@@ -17,7 +17,8 @@ record Peer(string Id, string Name, string Kind, bool Connected, Features Share)
 }
 
 record Code(string Link, string? Id, int Width, string Modules);
-record Notice(string Id, [property: JsonPropertyName("app_id")] string AppId, string App, string Title, string Text);
+record Notice(string Id, [property: JsonPropertyName("app_id")] string AppId, string App, string Title, string Text,
+    [property: JsonPropertyName("dismiss_id")] string? DismissId);
 record Call(string Id, string Caller, string App, string Phase);
 record Transfer(string Id, string Peer, string Name, bool Incoming, string Phase, string[] Names,
     int Count, string? Text, ulong Done, ulong Total, bool Direct, string[] Saved, string? Error)
