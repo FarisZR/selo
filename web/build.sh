@@ -11,3 +11,13 @@ wasm-bindgen --target web --no-typescript --out-dir "$out" \
 cp linux/data/icons/hicolor/scalable/apps/io.github.fariszr.Selo.svg "$out/selo.svg"
 cp docs/assets/gnome-extension.png docs/assets/android-home.png "$out/"
 cp web/static/* "$out/"
+
+# Browsers can keep Pages assets for four hours after the HTML has changed.
+# Give each build matching URLs, including the receiver's lazy imports.
+cd "$out"
+version=$(cksum index.html font.css style.css downloads.js app.js worker.js selo_web.js selo_web_bg.wasm | cksum | cut -d' ' -f1)
+for file in index.html app.js worker.js selo_web.js; do
+    sed -E "s/((font|style)\.css|(downloads|app|worker|selo_web)\.js|selo_web_bg\.wasm)(['\"])/\1?v=$version\4/g" \
+        "$file" > "$file.tmp"
+    mv "$file.tmp" "$file"
+done
