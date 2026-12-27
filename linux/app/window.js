@@ -432,8 +432,8 @@ class SeloWindow extends Adw.ApplicationWindow {
         actions.append(copy);
         const retry = new Gtk.Button({label: 'Check again', css_classes: ['flat']});
         retry.connect('clicked', async () => {
-            await this._updateOfflineStatus();
-            if (this._client && this._mainStack.visible_child_name === 'setup')
+            await this._loadAll();
+            if (this._client && !this._daemonAvailable)
                 this._toast('Still waiting for the Selo service');
         });
         actions.append(retry);
