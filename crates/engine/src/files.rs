@@ -1,7 +1,7 @@
 //! Reading what is sent and placing what is received.
 
 use std::{
-    fs::File,
+    fs::{File, Metadata},
     io::{self, Read, Write},
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -17,13 +17,31 @@ use crate::proto::OfferFile;
 pub const PARTIAL_DIR: &str = ".selo-partial";
 const PARTIAL_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
 
-/// A reopened path may now refer to a different file.
+/// A queued file can be edited in place or replaced before a restart.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct FileVersion {
     size: u64,
     modified: Option<SystemTime>,
     #[cfg(unix)]
     inode: u64,
+}
+
+impl FileVersion {
+    pub fn of(meta: &Metadata) -> Self {
+        Self {
+            size: meta.len(),
+            modified: meta.modified().ok().filter(|t| *t >= UNIX_EPOCH),
+            #[cfg(unix)]
+            inode: std::os::unix::fs::MetadataExt::ino(meta),
+        }
+    }
+
+    pub fn check(&self, current: &Self, name: &str) -> Result<()> {
+        if self != current {
+            bail!("{name} changed. Send it again.");
+        }
+        Ok(())
+    }
 }
 
 /// One file to send, opened up front so that later changes to permissions or
@@ -45,19 +63,14 @@ impl Source {
         if !meta.is_file() {
             bail!("{name} is not a regular file");
         }
-        let mtime = meta
-            .modified()
-            .ok()
+        let version = FileVersion::of(&meta);
+        let mtime = version
+            .modified
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
             .map(|d| d.as_secs());
         Ok(Self {
-            version: FileVersion {
-                size: meta.len(),
-                modified: meta.modified().ok().filter(|t| *t >= UNIX_EPOCH),
-                #[cfg(unix)]
-                inode: std::os::unix::fs::MetadataExt::ino(&meta),
-            },
-            size: meta.len(),
+            size: version.size,
+            version,
             file,
             name,
             mtime,

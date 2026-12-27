@@ -455,16 +455,11 @@ impl Inner {
                 .file
                 .metadata()
                 .map_err(|e| Stop::Fatal(format!("Could not read {}: {e}", source.name)))?;
-            let mtime = meta
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| d.as_secs());
-            offered.push(OfferFile {
-                path: source.name.clone(),
-                size: meta.len(),
-                mtime,
-            });
+            source
+                .version
+                .check(&files::FileVersion::of(&meta), &source.name)
+                .map_err(|e| Stop::Fatal(e.to_string()))?;
+            offered.push(source.offer());
         }
         let total: u64 = offered.iter().map(|f| f.size).sum();
         let text = job.info.lock().unwrap().text.clone();

@@ -495,6 +495,24 @@ async fn direct_transfer_works_with_the_saved_relay_offline() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn waiting_does_not_send_edits_made_after_queueing() {
+    let (a, mut b) = paired().await;
+    b.engine.shutdown().await;
+    let path = a.file("report.txt", b"approved");
+    let id = a.engine.send_paths(b.engine.id(), &[path]).unwrap();
+    a.file("report.txt", b"approved plus private notes");
+
+    b.engine = start("Ben", b.home.path()).await;
+    b.engine.probe();
+    let sent = a
+        .until("send result", |t| t.id == id && t.phase.is_final())
+        .await;
+    assert_eq!(sent.phase, Phase::Failed);
+    assert!(sent.error.as_ref().unwrap().contains("changed"));
+    assert!(!b.received("report.txt").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn restart_does_not_send_replacement_files() {
     let (mut a, b) = paired().await;
     b.engine.shutdown().await;

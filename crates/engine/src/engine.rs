@@ -1661,8 +1661,8 @@ impl Inner {
             .iter()
             .map(|f| {
                 let source = Source::open(&f.path, f.name.clone())?;
-                if f.version.as_ref().is_some_and(|v| v != &source.version) {
-                    bail!("{} changed. Send it again.", f.name);
+                if let Some(version) = &f.version {
+                    version.check(&source.version, &f.name)?;
                 }
                 Ok(source)
             })
