@@ -12,6 +12,7 @@ enum Gallery {
             fatalError("No Selo window")
         }
         window.setContentSize(NSSize(width: 920, height: 700))
+        NSApp.activate()
         window.center()
         window.makeKeyAndOrderFront(nil)
         await settle()
@@ -27,8 +28,7 @@ enum Gallery {
             transfer("Coastline.mov", device: client.devices[0], size: 254_000_000, progress: 0.62),
             transfer("Field notes.pdf", device: client.devices[1], size: 2_400_000, incoming: false),
             transfer("IMG_0842.heic", device: client.devices[0], size: 4_200_000),
-            transfer("Meet at the north entrance at 4", device: client.devices[2], size: 0, text: true),
-            transfer("Archive.zip", device: client.devices[1], size: 35_700_000, incoming: false)
+            transfer("Meet at the north entrance at 4", device: client.devices[2], size: 0, text: true)
         ]
         await settle()
         save(window, "transfers")
@@ -36,7 +36,7 @@ enum Gallery {
         await settle()
         save(window, "dark")
         NSApp.appearance = NSAppearance(named: .aqua)
-        for (name, panel) in [("pairing", Panel.pair()), ("settings", .settings), ("once", .once())] {
+        for (name, panel) in [("pairing", Panel.pair()), ("settings", .settings), ("once", .once()), ("send", .send([], "Meet at the north entrance at 4"))] {
             client.panel = panel
             await settle()
             guard let sheet = window.attachedSheet else { fatalError("No \(name) sheet") }
@@ -60,7 +60,7 @@ enum Gallery {
     }
 
     private static func save(_ window: NSWindow, _ name: String) {
-        let url = URL(fileURLWithPath: "macos/build/screenshots/\(name).png")
+        let url = URL(fileURLWithPath: CommandLine.arguments[1]).appending(path: "\(name).png")
         let capture = Process()
         capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
         capture.arguments = ["-x", "-o", "-l\(window.windowNumber)", url.path]

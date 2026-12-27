@@ -15,7 +15,7 @@ struct SendPanel: View {
             } else {
                 FileSummary(files: files)
             }
-            Text("Send to").font(.headline)
+            if !client.devices.isEmpty { Text("Send to").font(.headline) }
             ScrollView {
                 VStack(spacing: 4) {
                     ForEach(client.devices, id: \.id) { target in
@@ -54,7 +54,7 @@ struct SendPanel: View {
             }.frame(height: 30).padding(.horizontal, 6).contentShape(Rectangle())
         }
         .buttonStyle(.bordered)
-        .keyboardShortcut(ids == [device].compactMap { $0 } ? .defaultAction : nil)
+        .keyboardShortcut(ids.count == 1 && ids.first == device ? .defaultAction : nil)
     }
 }
 

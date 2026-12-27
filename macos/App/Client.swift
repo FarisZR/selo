@@ -147,7 +147,7 @@ final class Client: ObservableObject {
                     transfers.remove(at: i)
                 }
             }
-            if item.finished { alerts.transfer(item) }
+            if item.finished || item.phase == .waiting { alerts.transfer(item) }
         case .clipboard(let event):
             if allows(event.deviceId, \.clipboard), canSync(event.text) { copy(event.text) }
         case .notification(let event):

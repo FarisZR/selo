@@ -16,6 +16,8 @@ struct Preferences: View {
             Form {
                 Section("This Mac") {
                     TextField("Device name", text: $name)
+                    TextField("Relay server", text: $relay, prompt: Text("Default"))
+                        .help("Enter an HTTPS address or leave blank to use public relays.")
                     Toggle("Open at login", isOn: Binding(get: { login }, set: setLogin))
                     if SMAppService.mainApp.status == .requiresApproval {
                         Button("Allow in System Settings…") { SMAppService.openSystemSettingsLoginItems() }
@@ -35,11 +37,8 @@ struct Preferences: View {
                         }
                     }
                 } header: { Text("Continuity") } footer: {
-                    Text("Automatic sharing reads new clipboard text, skipping Selo links and items marked private.")
+                    Text("Automatic sharing skips Selo links and items marked private.")
                 }
-                Section {
-                    TextField("Relay server", text: $relay, prompt: Text("Default"))
-                } footer: { Text("Enter an HTTPS address or leave blank to use public relays.") }
             }.formStyle(.grouped)
             HStack {
                 Spacer()
@@ -48,7 +47,7 @@ struct Preferences: View {
                     .disabled(saving || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }.padding([.horizontal, .bottom], 20)
         }
-        .frame(width: 480, height: 540)
+        .frame(width: 490, height: 566)
         .onAppear { name = client.name; relay = client.relay }
     }
 
@@ -83,11 +82,16 @@ struct FeatureToggles: View {
     var save: (Features) -> Void
 
     var body: some View {
-        Group {
-            Toggle(isOn: $features.clipboard) { Label("Shared clipboard", systemImage: "doc.on.clipboard") }
-            Toggle(isOn: $features.notifications) { Label("Mirrored notifications", systemImage: "bell") }
-            Toggle(isOn: $features.calls) { Label("Call alerts", systemImage: "phone") }
-        }.onChange(of: features) { save(features) }
+        Toggle(isOn: toggle(\.clipboard)) { Label("Shared clipboard", systemImage: "doc.on.clipboard") }
+        Toggle(isOn: toggle(\.notifications)) { Label("Mirrored notifications", systemImage: "bell") }
+        Toggle(isOn: toggle(\.calls)) { Label("Call alerts", systemImage: "phone") }
+    }
+
+    private func toggle(_ key: WritableKeyPath<Features, Bool>) -> Binding<Bool> {
+        Binding(get: { features[keyPath: key] }, set: {
+            features[keyPath: key] = $0
+            save(features)
+        })
     }
 }
 

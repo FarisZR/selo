@@ -13,6 +13,10 @@ esac
 bundle="$app/Contents"
 mkdir -p "$bundle"/{MacOS,Frameworks,Resources}
 cp Info.plist "$bundle/"
+if [[ ${1:-} = screenshots ]]; then
+    plutil -replace CFBundleIdentifier -string io.github.fariszr.Selo.Gallery "$bundle/Info.plist"
+    for key in CFBundleDocumentTypes CFBundleURLTypes NSServices; do plutil -remove "$key" "$bundle/Info.plist"; done
+fi
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' ../Cargo.toml)
 plutil -insert CFBundleShortVersionString -string "$version" "$bundle/Info.plist"
 plutil -insert CFBundleVersion -string "$version" "$bundle/Info.plist"

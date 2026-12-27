@@ -10,15 +10,12 @@ struct SeloApp: App {
             Home(client: delegate.client)
                 .onAppear {
                     delegate.client.showWindow = {
-                        NSApp.activate(ignoringOtherApps: true)
+                        NSApp.activate()
                         openWindow(id: "main")
                     }
                     #if SCREENSHOTS
                     Task { await Gallery.capture(delegate.client) }
                     #endif
-                }
-                .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
-                    delegate.client.run { $0.networkChanged(); $0.announceReady() }
                 }
         }
         .defaultSize(width: 900, height: 670)
@@ -49,8 +46,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         UserDefaults.standard.register(defaults: ["mute": true])
         NSApp.servicesProvider = self
         #if !SCREENSHOTS
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(didWake),
+            name: NSWorkspace.didWakeNotification, object: nil)
         client.start()
         #endif
+    }
+
+    @objc private func didWake(_ notification: Notification) {
+        client.run { $0.networkChanged(); $0.announceReady() }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -131,7 +134,7 @@ struct QuickSend: View {
     }
 
     private func open(_ panel: Panel? = nil) {
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         openWindow(id: "main")
         if let panel { client.panel = panel }
     }

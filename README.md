@@ -170,6 +170,19 @@ selo notifications --device Phone --all off
 selo notifications --device Phone --app org.example.chat on
 ```
 
+## Install on macOS
+
+Build the [native Mac app](macos/README.md) on macOS 14 or newer with Xcode and Rust.
+
+```sh
+macos/build.sh release
+open macos/build/Selo.app
+```
+
+Drop files on a device, send from Finder with **Services → Send with Selo**,
+or use the menu bar to send your clipboard. Closing the window keeps Selo
+available to receive transfers. Downloads appear in `~/Downloads/Selo`.
+
 ## Install on Linux
 
 Requires [Homebrew](https://brew.sh) 6+ on Linux (x86_64 or ARM64).

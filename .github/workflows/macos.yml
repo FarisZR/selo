@@ -13,19 +13,19 @@ jobs:
   app:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v5
         id: native
         with:
           path: macos/build
           key: swift-${{ runner.arch }}-${{ hashFiles('Cargo.*', 'crates/engine/**', 'crates/ffi/**', 'macos/native.sh') }}
       - if: steps.native.outputs.cache-hit != 'true'
         run: macos/native.sh
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v5
         if: steps.native.outputs.cache-hit != 'true'
         with:
           path: macos/build
@@ -35,14 +35,26 @@ jobs:
       - run: macos/build.sh
       - run: macos/screenshots.sh
         timeout-minutes: 3
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: macOS screenshots
           path: macos/build/screenshots/*.png
       - run: macos/test.sh
+      - name: Launch Selo and verify engine startup
+        run: |
+          macos/build/Selo.app/Contents/MacOS/Selo &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          for attempt in {1..20}; do
+            test -s "$HOME/Library/Application Support/Selo/identity.key" && break
+            sleep 1
+          done
+          test -s "$HOME/Library/Application Support/Selo/identity.key"
+          sleep 3
+          kill -0 "$pid"
       - run: ditto -c -k --keepParent macos/build/Selo.app Selo.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: Selo-macOS
           path: Selo.zip

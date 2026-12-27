@@ -93,17 +93,14 @@ struct Home: View {
     }
 
     private var sidebar: some View {
-        List {
+        List(selection: Binding<Filter?>(get: { client.filter }, set: { if let value = $0 { client.filter = value } })) {
             Section("Transfers") {
                 ForEach(Filter.allCases, id: \.self) { option in
-                    Button { client.filter = option } label: {
-                        Label(option.rawValue, systemImage: option.icon)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .listRowBackground(client.filter == option ? Color.accentColor.opacity(0.18) : Color.clear)
+                    Label(option.rawValue, systemImage: option.icon).tag(option)
                 }
+                Button { client.panel = .once() } label: {
+                    Label("One-time transfer", systemImage: "qrcode")
+                }.buttonStyle(.plain).disabled(!client.ready)
             }
             Section("Devices") {
                 ForEach(client.devices, id: \.id) { device in

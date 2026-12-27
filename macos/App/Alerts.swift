@@ -18,7 +18,12 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
         ]
         center.setNotificationCategories([
             UNNotificationCategory(identifier: "mirror", actions: actions, intentIdentifiers: [],
-                                   options: .customDismissAction)
+                                   options: .customDismissAction),
+            UNNotificationCategory(identifier: "text",
+                actions: [UNNotificationAction(identifier: "copy", title: "Copy text")], intentIdentifiers: []),
+            UNNotificationCategory(identifier: "files",
+                actions: [UNNotificationAction(identifier: "reveal", title: "Show in Finder", options: .foreground)],
+                intentIdentifiers: [])
         ])
         center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
@@ -31,9 +36,9 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
     private func post(_ id: String, _ title: String, _ body: String, info: [String: String] = [:]) {
         let content = UNMutableNotificationContent()
         content.title = title
-        content.body = body
+        content.body = String(body.prefix(300))
         content.userInfo = info
-        if info["device"] != nil { content.categoryIdentifier = "mirror" }
+        content.categoryIdentifier = info["category"] ?? ""
         content.sound = .default
         center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) { _ in }
     }
@@ -43,10 +48,19 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func transfer(_ item: Transfer) {
-        if item.phase == .failed {
+        switch item.phase {
+        case .waiting where !item.incoming:
+            post(item.id, "Waiting for \(item.deviceName)", item.title)
+        case .failed:
             post(item.id, "Transfer failed", item.error ?? item.title)
-        } else if item.incoming && item.phase == .done {
-            post(item.id, "Received from \(item.deviceName)", item.title, info: ["transfer": item.id])
+        case .done where item.incoming:
+            post(item.id, "Received from \(item.deviceName)", item.title,
+                 info: ["transfer": item.id, "category": item.text == nil ? "files" : "text"])
+        case .done:
+            post(item.id, "Sent to \(item.deviceName)", item.title)
+        case .cancelled:
+            center.removeDeliveredNotifications(withIdentifiers: [item.id])
+        default: break
         }
     }
 
@@ -54,7 +68,7 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
         let n = event.notification
         post("mirror/\(event.deviceId)/\(n.id)", "\(n.app) · \(event.deviceName)",
              [n.title, n.text].filter { !$0.isEmpty }.joined(separator: "\n"),
-             info: ["device": event.deviceId, "id": n.id, "app": n.appId])
+             info: ["category": "mirror", "device": event.deviceId, "id": n.id, "app": n.appId])
     }
 
     func remove(_ device: String, _ id: String) {
@@ -73,7 +87,10 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
         Task { @MainActor in
             defer { completion() }
             guard let client else { return }
-            if action == UNNotificationDefaultActionIdentifier {
+            if action == "copy", let id = info["transfer"],
+               let text = client.transfers.first(where: { $0.id == id })?.text {
+                client.copy(text)
+            } else if action == UNNotificationDefaultActionIdentifier || action == "reveal" {
                 client.showWindow()
                 if let id = info["transfer"], let transfer = client.transfers.first(where: { $0.id == id }) {
                     if let text = transfer.text { client.panel = .text(text) }
