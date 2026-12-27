@@ -45,8 +45,10 @@ final class Client: ObservableObject {
     private var pendingShortcut: String?
     let sendTime = BackgroundSend()
     private let calls = PhoneCalls()
-    private var lastChange: Int { get { UserDefaults.standard.integer(forKey: "lastChange") }
-        set { UserDefaults.standard.set(newValue, forKey: "lastChange") } }
+    private var lastChange: Int {
+        get { UserDefaults.standard.integer(forKey: "lastChange") }
+        set { UserDefaults.standard.set(newValue, forKey: "lastChange") }
+    }
 
     func message(_ text: String) {
         toast?.cancel()
@@ -118,6 +120,7 @@ final class Client: ObservableObject {
     func deactivate() {
         guard !preview else { return }
         foreground = false
+        calls.observe(false)
         monitor?.cancel()
         monitor = nil
         code = nil
@@ -346,6 +349,13 @@ final class Client: ObservableObject {
         }
     }
 
+    func readShares() async {
+        do {
+            try await session.drain()
+            try await refresh()
+        } catch { report(error) }
+    }
+
     func discardPending() {
         Task {
             do {
@@ -372,7 +382,8 @@ final class Client: ObservableObject {
               UserDefaults.standard.bool(forKey: "automaticClipboard"),
               lastChange != board.changeCount, board.hasStrings else { return }
         lastChange = board.changeCount
-        guard let text = board.string, !text.hasPrefix("selo://pair/"), text.utf8.count <= 262144 else { return }
+        guard !board.contains(pasteboardTypes: ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"]),
+              let text = board.string, !text.hasPrefix("selo://pair/"), text.utf8.count <= 262144 else { return }
         UserDefaults.standard.set(Date.now.timeIntervalSince1970 * 1000, forKey: "clipTime")
         perform { try $0.setClipboard(text: text, devices: nil, explicit: false) }
     }
@@ -382,6 +393,7 @@ final class Client: ObservableObject {
         guard let text = UIPasteboard.general.string, !text.isEmpty else { error = "Copy some text first."; return }
         guard text.utf8.count <= 262144 else { error = "Clipboard text is too long."; return }
         lastChange = UIPasteboard.general.changeCount
+        UserDefaults.standard.set(Date.now.timeIntervalSince1970 * 1000, forKey: "clipTime")
         sendingClipboard = true
         message("Sending clipboard…")
         Task {

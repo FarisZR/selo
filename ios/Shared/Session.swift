@@ -3,6 +3,8 @@ import Darwin
 import BackgroundTasks
 
 enum Storage {
+    static var shareNotice: CFString { (retryID + ".share") as CFString }
+
     static var retryID: String {
         let group = Bundle.main.object(forInfoDictionaryKey: "SeloGroup") as! String
         return String(group.dropFirst("group.".count)) + ".retry"
@@ -121,7 +123,7 @@ actor Session {
     func drain(to chosen: [String]? = nil) throws {
         guard let root = history?.root else { return }
         for (box, request) in try Outbox.pending(in: root) {
-            let targets = chosen ?? request.devices
+            let targets = request.devices.isEmpty ? (chosen ?? []) : request.devices
             guard !targets.isEmpty else { continue }
             try submit(box, devices: targets, text: request.text)
         }
@@ -137,7 +139,8 @@ actor Session {
         _ = try? transfers()
         engine = nil
         history = nil
-        let retry = hasQueued(dataDir: root.path) || needsSync(dataDir: root.path)
+        let pending = (try? Outbox.pending(in: root)) ?? []
+        let retry = needsSync(dataDir: root.path) || pending.contains { !$0.1.devices.isEmpty }
         close(lock)
         lock = -1
         return retry

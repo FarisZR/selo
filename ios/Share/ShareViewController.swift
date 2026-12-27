@@ -1,5 +1,4 @@
 import SwiftUI
-import BackgroundTasks
 
 final class ShareViewController: UIViewController {
     override func viewDidLoad() {
@@ -58,6 +57,7 @@ private struct SendSheet: View {
             }
         }
         .task { await load() }
+        .onDisappear { box?.discard() }
     }
 
     private func load() async {
@@ -119,7 +119,8 @@ private struct SendSheet: View {
                     }
                     queued = await session.stop()
                 } else {
-                    // Selo owns the engine. Its next foreground pass drains the request.
+                    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                                         CFNotificationName(Storage.shareNotice), nil, nil, true)
                     queued = true
                 }
                 if queued {
