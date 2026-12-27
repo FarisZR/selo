@@ -184,7 +184,10 @@ $('#copy').onclick = async () => {
     }
 };
 $('#refresh').onclick = () => start();
-$('#retry').onclick = () => location.reload();
+$('#retry').onclick = () => {
+    history.replaceState(null, '', '#receive');
+    location.reload();
+};
 $('#clear').onclick = () => {
     if (phase !== 'receiving' && phase !== 'progress') return start(true);
     phase = 'cancelling';
@@ -193,15 +196,46 @@ $('#clear').onclick = () => {
     cancelTimer = setTimeout(() => start(true), 1500);
 };
 
-// One tab owns the partial file, including while it offers a download.
-if (!isSecureContext || !navigator.storage?.getDirectory || !navigator.locks) {
-    showError('Open this page over HTTPS in a browser with site storage enabled.');
-} else {
+// Only a visitor who asks for a code should take the tab lock or contact a relay.
+let release;
+function openReceiver() {
+    if (release) return;
+    if (!isSecureContext || !navigator.storage?.getDirectory || !navigator.locks) {
+        showError('Open this page over HTTPS in a browser with site storage enabled.');
+        return;
+    }
     navigator.locks.request('selo-receiver', { ifAvailable: true }, lock => {
+        if ($('#receiver').hidden) return;
         if (!lock) return showError('Selo is open in another tab. Close it and try again.');
         start();
-        return new Promise(resolve => addEventListener('pagehide', resolve, { once: true }));
-    });
-    addEventListener('pagehide', () => worker?.terminate());
-    addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
+        return new Promise(resolve => { release = resolve; });
+    }).catch(() => showError('Allow site storage in this browser and try again.'));
 }
+
+function closeReceiver() {
+    worker?.terminate();
+    clearInterval(clock);
+    release?.();
+    release = null;
+}
+
+const homeTitle = document.title;
+function navigate() {
+    const receive = location.hash === '#receive';
+    if (!receive && location.hash && location.hash !== '#home') return;
+    if (receive !== $('#receiver').hidden) return;
+    $('#welcome').hidden = $('#open-receiver').hidden = receive;
+    $('#receiver').hidden = $('#back-home').hidden = $('#how').hidden = !receive;
+    $('nav a').setAttribute('href', receive ? '#how' : '#about');
+    $('#routes input[value=' + (receive ? 'browser' : 'direct') + ']').checked = true;
+    document.title = receive ? 'Selo · Receive files' : homeTitle;
+    $('#main').focus({ preventScroll: true });
+    if (receive) openReceiver();
+    // Keep an accepted transfer running and its return link visible while browsing.
+    else if (!back.textContent) closeReceiver();
+}
+
+addEventListener('hashchange', navigate);
+addEventListener('pagehide', closeReceiver);
+addEventListener('pageshow', event => { if (event.persisted && !$('#receiver').hidden) location.reload(); });
+navigate();

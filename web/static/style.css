@@ -73,7 +73,7 @@ a:hover, button:enabled:hover { color: var(--blue); }
 button:enabled:active, a.button:active { transform: scale(.97); }
 button:disabled { cursor: default; opacity: .55; }
 
-/* The one-time pass */
+/* Landing page and one-time receiver */
 .opening {
     display: grid;
     grid-template-rows: auto 1fr;
@@ -101,6 +101,24 @@ header .button svg { width: 17px; }
     padding: 32px var(--gutter) clamp(120px, 22svh, 360px);
     outline: none;
 }
+#welcome {
+    text-align: center;
+    padding: 0 0 7svh;
+    animation: enter .45s ease-out;
+}
+#welcome h1 { font-size: clamp(3.5rem, min(6.5vw, 10.8svh), 6.6rem); line-height: 1; letter-spacing: -.055em; }
+#welcome p {
+    max-width: 51ch;
+    margin: 24px auto 32px;
+    font-size: clamp(1.2rem, 1.55vw, 1.48rem);
+    line-height: 1.45;
+    text-wrap: balance;
+}
+.choices { display: flex; align-items: center; justify-content: center; gap: 24px; font-size: 1.1rem; }
+#install { padding-inline: 1.5em; }
+#alternatives { color: var(--ink); }
+#availability { color: var(--text); font-size: .98rem; margin-top: 12px; }
+#receiver { display: grid; width: 100%; justify-items: center; }
 #return {
     position: fixed;
     bottom: 24px;
@@ -233,7 +251,8 @@ progress::-moz-progress-bar { background: var(--blue); }
 .lead { font-size: clamp(1.2rem, 1.6vw, 1.42rem); line-height: 1.45; margin-top: 20px; }
 #about, #questions { display: grid; align-items: center; gap: 7%; grid-template-columns: 41% 1fr; padding-block: var(--space); }
 #about section { margin-top: 32px; }
-#about .link { margin-top: 16px; }
+#about section a.link { display: inline; text-decoration: underline; text-underline-offset: .18em; }
+#about div > .link { margin-top: 16px; }
 .devices { position: relative; padding-bottom: 9%; }
 .desktop { width: 100%; border-radius: 2%; box-shadow: 0 16px 40px #142d5628; }
 .phone {
@@ -336,8 +355,8 @@ summary {
 }
 summary::-webkit-details-marker { display: none; }
 summary:hover { color: var(--blue); }
-#questions summary::after, summary.platform span:last-child::after { content: "+"; font-weight: 390; font-size: 1.65rem; line-height: 1; }
-#questions details[open] summary::after, details[open] .platform span:last-child::after { content: "−"; }
+#questions summary::after, summary.platform > span:last-of-type::after { content: "+"; font-weight: 390; font-size: 1.65rem; line-height: 1; }
+#questions details[open] summary::after, details[open] .platform > span:last-of-type::after { content: "−"; }
 #questions details p { padding: 0 24px 24px 0; }
 details a.link, .platform a { display: inline; font-weight: inherit; text-decoration: underline; text-underline-offset: .18em; }
 
@@ -355,11 +374,15 @@ details a.link, .platform a { display: inline; font-weight: inherit; text-decora
     text-wrap: pretty;
 }
 .platform strong { font-size: 1.5rem; font-weight: 590; letter-spacing: -.025em; }
-.platform span, .guide { font-size: 1.125rem; color: var(--text); }
-.platform span:last-child { font-size: 1rem; font-weight: 540; }
-summary.platform span:last-child { display: flex; align-items: center; gap: 10px; color: var(--blue); }
+.platform > span, .guide { font-size: 1.125rem; color: var(--text); }
+.platform > span:last-of-type { font-size: 1rem; font-weight: 540; }
+summary.platform > span:last-of-type { display: flex; align-items: center; gap: 10px; color: var(--blue); }
 summary.platform:hover strong { color: var(--blue); }
 .guide { margin: 12px 0 28px 22%; max-width: 66ch; }
+#get :is(details, .platform) { scroll-margin-top: 24px; }
+.platform:target strong { color: var(--blue); }
+.guide > * + p, .guide p + .button { margin-top: 14px; }
+.guide a.button { margin-right: 12px; }
 .platforms ol { padding-left: 1.3em; }
 .platforms li + li { margin-top: .55em; }
 .commands {
@@ -381,7 +404,7 @@ footer .brand { margin-right: auto; font-size: 1.5rem; }
 @keyframes flow { from { background-position: -60px 0; } }
 @keyframes direct-flow { from { background-position: -120px 0; } }
 @media (min-aspect-ratio: 2/1) {
-    .opening { background-size: 100% 116%; }
+    .opening { background-size: 100% 104%; }
     .stage { padding-block: 1rem 20svh; }
 }
 @media (max-width: 980px) {
@@ -393,12 +416,17 @@ footer .brand { margin-right: auto; font-size: 1.5rem; }
     header { gap: 18px; padding-block: 16px; }
     .brand { margin-right: auto; font-size: 1.65rem; gap: 3px; }
     .brand img { width: 38px; }
-    nav a:not([href="#how"]), .github { display: none; }
+    nav a:not([href="#get"]), .github { display: none; }
     nav { margin: 0; font-size: .94rem; }
     header .button { min-height: 44px; font-size: .9rem; padding: 0 17px; }
     header .button svg { display: none; }
     .opening { background-size: max(100%, 590px) auto; }
     .stage { padding: 16px var(--gutter) max(145px, 23vw); }
+    #welcome { padding: 14px 0 clamp(36px, 6svh, 70px); }
+    #welcome h1 { font-size: clamp(2.2rem, 9.6vw, 3.6rem); }
+    #welcome p { font-size: 1.12rem; max-width: 36ch; margin-block: 20px 24px; }
+    .choices { flex-direction: column; gap: 5px; font-size: 1rem; }
+    #availability { margin-top: 0; }
     .ticket { border-radius: 20px; }
     #invite {
         display: flex;
@@ -431,13 +459,14 @@ footer .brand { margin-right: auto; font-size: 1.5rem; }
     .platform strong { font-size: 1.25rem; }
     .guide { margin-left: 0; font-size: 1.03rem; }
     .commands { padding: 12px; font-size: .85rem; }
-    .platform span { grid-column: 1 / -1; font-size: 1.03rem; }
-    .platform span:last-child { grid-area: 1 / 2; font-size: .94rem; }
+    .platform > span { grid-column: 1 / -1; font-size: 1.03rem; }
+    .platform > span:last-of-type, #dmg, #exe { grid-area: 1 / 2; font-size: .94rem; }
     footer { font-size: .91rem; flex-wrap: wrap; gap: 8px 16px; }
     footer .brand { flex-basis: 100%; justify-content: start; }
     footer a:last-child { margin-left: auto; }
 }
 @media (max-width: 360px) {
+    nav { display: none; }
     header { gap: 11px; }
     header .button { padding-inline: 12px; }
     nav { font-size: .875rem; }

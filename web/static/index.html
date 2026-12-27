@@ -9,15 +9,17 @@
     <meta name="description" content="Send files between Android, iPhone, macOS and Linux with Selo, or receive them in your browser. Transfers are end-to-end encrypted, even across different networks.">
     <meta name="referrer" content="no-referrer">
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; base-uri 'none'; object-src 'none'; form-action 'none'">
-    <title>Selo · Receive files</title>
+    <title>Selo · Send files between your devices</title>
+    <link rel="canonical" href="https://getselo.app/">
     <link rel="icon" href="./selo.svg">
     <link rel="preload" href="./figtree.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="./font.css">
     <link rel="stylesheet" href="./style.css">
+    <script type="module" src="./downloads.js"></script>
     <script type="module" src="./app.js"></script>
 </head>
-<body>
-    <a class="skip" href="#receiver">Skip to receiver</a>
+<body id="home">
+    <a class="skip" href="#main">Skip to content</a>
     <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
         <symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v1"/></symbol>
         <symbol id="out" viewBox="0 0 24 24"><path d="M5 19 18 6M6 6h12v12"/></symbol>
@@ -25,55 +27,73 @@
     </svg>
 
     <main>
-        <section class="opening" id="receive" aria-label="One-time transfer">
+        <section class="opening" id="receive" aria-label="Selo">
             <header>
-                <a class="brand" href="#receive"><img src="./selo.svg" width="44" height="44" alt="">Selo</a>
+                <a class="brand" href="#home"><img src="./selo.svg" width="44" height="44" alt="">Selo</a>
                 <nav aria-label="Main">
-                    <a href="#about">About Selo</a>
-                    <a href="#how">How it works</a>
+                    <a href="#about">How it works</a>
+                    <a href="#get">Downloads</a>
                     <a href="#privacy">Privacy</a>
                 </nav>
                 <a class="github" href="https://github.com/FarisZR/selo" target="_blank" rel="noopener">GitHub <svg aria-hidden="true"><use href="#out"/></svg></a>
-                <a href="#get" class="button">Get Selo <svg aria-hidden="true"><use href="#down"/></svg></a>
+                <a href="#receive" class="button" id="open-receiver">
+                    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9V5a2 2 0 0 1 2-2h4m6 0h4a2 2 0 0 1 2 2v4m0 6v4a2 2 0 0 1-2 2h-4m-6 0H5a2 2 0 0 1-2-2v-4M12 7v10m-4-4 4 4 4-4"/></svg>
+                    Receive files
+                </a>
+                <a href="#home" class="button" id="back-home" hidden>Back to Selo</a>
             </header>
 
-            <div class="stage" id="receiver" tabindex="-1">
-                <div class="ticket" id="invite">
-                    <div class="intro">
-                        <h1>Receive files</h1>
-                        <p>Open <strong>One-time transfer</strong> in Selo. Scan this code on Android or paste the link on macOS or Linux.</p>
-                        <button id="copy" class="button" disabled>
-                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>
-                            <span aria-live="polite">Copy one-time link</span>
-                        </button>
-                        <label id="manual" hidden>Copy this link<input readonly></label>
-                        <a class="secure" href="#privacy"><svg aria-hidden="true"><use href="#lock"/></svg>End-to-end encrypted</a>
+            <div class="stage" id="main" tabindex="-1">
+                <div id="welcome">
+                    <h1>Send files between<br>your devices</h1>
+                    <p>Selo connects your phone and computer, even on different networks. Transfers are end-to-end encrypted. No account needed.</p>
+                    <div class="choices">
+                        <a class="button" id="install" href="#get">
+                            <svg aria-hidden="true"><use href="#down"/></svg>
+                            <span>Get Selo</span>
+                        </a>
+                        <a class="link" id="alternatives" href="#get" hidden>Other devices</a>
                     </div>
-                    <div class="code">
-                        <span class="sr" id="status" role="status">Connecting…</span>
-                        <canvas aria-label="One-time Selo transfer code" role="img" hidden></canvas>
-                        <div id="loading"><span class="spinner"></span></div>
-                        <div class="expiry">
-                            <span id="timer">Creating code…</span>
-                            <button id="refresh" disabled title="Get a new code" aria-label="Get a new code">
-                                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1 6M20 4v6h-6"/></svg>
+                    <div id="availability" hidden></div>
+                    <noscript>Turn on JavaScript to receive files in your browser.</noscript>
+                </div>
+                <div id="receiver" hidden>
+                    <div class="ticket" id="invite">
+                        <div class="intro">
+                            <h1>Receive files</h1>
+                            <p>Open <strong>One-time transfer</strong> in Selo. Scan this code with your phone or paste the link on another computer.</p>
+                            <button id="copy" class="button" disabled>
+                                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>
+                                <span aria-live="polite">Copy one-time link</span>
                             </button>
+                            <label id="manual" hidden>Copy this link<input readonly></label>
+                            <a class="secure" href="#privacy"><svg aria-hidden="true"><use href="#lock"/></svg>End-to-end encrypted</a>
+                        </div>
+                        <div class="code">
+                            <span class="sr" id="status" role="status">Connecting…</span>
+                            <canvas aria-label="One-time Selo transfer code" role="img" hidden></canvas>
+                            <div id="loading"><span class="spinner"></span></div>
+                            <div class="expiry">
+                                <span id="timer">Creating code…</span>
+                                <button id="refresh" disabled title="Get a new code" aria-label="Get a new code">
+                                    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1 6M20 4v6h-6"/></svg>
+                                </button>
+                            </div>
                         </div>
                     </div>
-                </div>
 
-                <div class="ticket" id="transfer" hidden>
-                    <h1 id="title" role="status"></h1>
-                    <p id="detail"></p>
-                    <progress aria-label="Transfer progress" max="1"></progress>
-                    <div id="downloads"></div>
-                    <div class="actions">
-                        <button id="retry" class="button">Try again</button>
-                        <button id="clear">Cancel transfer</button>
+                    <div class="ticket" id="transfer" hidden>
+                        <h1 id="title" role="status"></h1>
+                        <p id="detail"></p>
+                        <progress aria-label="Transfer progress" max="1"></progress>
+                        <div id="downloads"></div>
+                        <div class="actions">
+                            <button id="retry" class="button">Try again</button>
+                            <button id="clear">Cancel transfer</button>
+                        </div>
+                        <a class="secure" href="#privacy"><svg aria-hidden="true"><use href="#lock"/></svg>End-to-end encrypted</a>
                     </div>
-                    <a class="secure" href="#privacy"><svg aria-hidden="true"><use href="#lock"/></svg>End-to-end encrypted</a>
                 </div>
-                <noscript>Turn on JavaScript to receive files.</noscript>
             </div>
         </section>
 
@@ -82,14 +102,14 @@
         <article class="wrap" id="about">
             <div>
                 <h2>Selo, wherever you are</h2>
-                <p class="lead">Selo is an open-source app for Android, iPhone, macOS and Linux. Send files and text over Wi-Fi or mobile data without an account.</p>
+                <p class="lead">Selo is open source, with apps for Android, iPhone, macOS and Linux. Pair your own devices once or use a one-time code to share with someone else.</p>
                 <section>
                     <h3>Between your own devices</h3>
                     <p>Pair once and send a photo from the train to your laptop at home. If the laptop is asleep, Selo keeps the photo queued on your phone until the two reconnect.</p>
                 </section>
                 <section>
                     <h3>On a borrowed computer</h3>
-                    <p>Open this page to receive files without installing Selo or pairing devices. The code works for one transfer and expires after 10 minutes. Anyone with the code can send, so keep it private.</p>
+                    <p>Choose <a class="link" href="#receive">Receive files</a> to get a one-time code without installing Selo or pairing devices. The code expires after 10 minutes. Anyone with the code can send, so keep it private.</p>
                 </section>
                 <a class="link" href="#get">Find Selo for your device</a>
             </div>
@@ -99,21 +119,21 @@
             </div>
         </article>
 
-        <section class="wrap" id="how">
+        <section class="wrap" id="how" hidden>
             <h2>Send to this browser</h2>
             <p class="lead">Only the sender needs the app. Both devices need internet access.</p>
             <div class="instructions">
                 <div>
-                    <h3>From Android</h3>
-                    <p>In Selo, open <strong>One-time transfer</strong> and tap <strong>Scan code</strong>. Point your camera at the code on this page, then tap <strong>Choose files to send</strong>.</p>
+                    <h3>From a phone</h3>
+                    <p>Open <strong>One-time transfer</strong> in Selo. Choose the files and scan the code on this page. If your app shows <strong>Scan code</strong> first, scan it and then choose your files.</p>
                 </div>
                 <div>
                     <h3>From macOS or Linux</h3>
-                    <p>Copy the one-time link above and share it privately with the sender. In Selo, open <strong>One-time transfer</strong>. On a Mac, select <strong>Send</strong>. Paste the link and choose your files.</p>
+                    <p>Copy the one-time link from the receiver and share it privately with the sender. In Selo, open <strong>One-time transfer</strong>. On a Mac, select <strong>Send</strong>. Paste the link and choose your files.</p>
                 </div>
             </div>
             <p>Keep this tab open. When the files arrive, download the ones you want to keep.</p>
-            <a class="link" href="#receive">Back to the receiver</a>
+            <a class="link" href="#receive">Open the receiver</a>
         </section>
 
         <div class="network">
@@ -125,8 +145,8 @@
                 <section id="routes" aria-label="Connection examples">
                     <fieldset>
                         <legend class="sr">Compare transfer paths</legend>
-                        <label><input type="radio" name="route" value="browser" checked>To this browser</label>
-                        <label><input type="radio" name="route" value="direct">Between apps</label>
+                        <label><input type="radio" name="route" value="browser">To this browser</label>
+                        <label><input type="radio" name="route" value="direct" checked>Between apps</label>
                     </fieldset>
                     <div class="route" aria-hidden="true">
                         <div class="endpoint">Selo app</div>
@@ -160,11 +180,11 @@
                 </details>
                 <details>
                     <summary>Where do my files go?</summary>
-                    <p>Selo saves files in this browser’s storage. Download each one, then choose <strong>Clear files and receive again</strong>, especially on a shared computer. Otherwise Selo clears its copy on your next visit after 24 hours. Your downloads stay on the computer.</p>
+                    <p>Selo saves files in this browser’s storage. Download each one, then choose <strong>Clear files and receive again</strong>, especially on a shared computer. Otherwise Selo clears its copy when you next open the receiver after 24 hours. Your downloads stay on the computer.</p>
                 </details>
                 <details>
                     <summary>What if the connection drops?</summary>
-                    <p>Leave this tab open or return to this site in the same browser profile within 24 hours. Only the original sender can resume the same transfer. Clearing site data removes your progress.</p>
+                    <p>Leave this tab open or choose <strong>Receive files</strong> again in the same browser within 24 hours. Only the original sender can resume the same transfer. Clearing site data removes your progress.</p>
                 </details>
                 <details>
                     <summary>Does a one-time transfer pair my devices?</summary>
@@ -188,39 +208,43 @@
         <section id="get" class="wrap">
             <h2>Get Selo for your devices</h2>
             <div class="platforms">
-                <details>
+                <details id="android">
                     <summary class="platform">
                         <strong>Android</strong>
-                        <span>Install the APK on Android 11 or later. A Google Play release is planned.</span>
-                        <span>APK guide</span>
+                        <span>Install the APK on Android 11 or later. <span id="play-status">Google Play is coming soon.</span></span>
+                        <span>Get Android app</span>
                     </summary>
-                    <ol class="guide">
-                        <li>On your phone, save the signed APK from Selo’s latest GitHub release.</li>
-                        <li>Open the APK in Downloads and tap <strong>Install</strong>.</li>
-                    </ol>
+                    <div class="guide">
+                        <a class="button" id="play" href="https://play.google.com/store/apps/details?id=io.github.fariszr.selo" hidden>Get it on Google Play</a>
+                        <a class="button" id="apk" href="https://github.com/FarisZR/selo/releases/download/v0.7.0/selo-android-v0.7.0.apk">Download APK</a>
+                        <p>Open the APK in Downloads and tap <strong>Install</strong>.</p>
+                    </div>
                 </details>
-                <details>
+                <details id="iphone">
                     <summary class="platform">
                         <strong>iPhone</strong>
-                        <span>Share with paired devices on iOS 26 or later. The IPA isn’t available yet.</span>
+                        <span>Sideload Selo on iOS 26 or later. <span id="ipa-status">The IPA isn’t available yet.</span></span>
                         <span>Sideloading guide</span>
                     </summary>
                     <div class="guide">
-                        <p>This guide is a preview. We haven’t tested Selo with AltStore Classic yet.</p>
+                        <p>I don’t have an App Store developer account, so I’m distributing Selo as an IPA you can install yourself.</p>
+                        <a class="button" id="ipa" hidden>Download IPA</a>
+                        <p>This guide is a preview. Selo hasn’t been tested with AltStore Classic yet.</p>
                         <ol>
                             <li>Set up AltStore Classic on your iPhone using the guide for <a class="link" href="https://faq.altstore.io/altstore-classic/how-to-install-altstore-macos" target="_blank" rel="noopener">Mac</a> or <a class="link" href="https://faq.altstore.io/altstore-classic/how-to-install-altstore-windows" target="_blank" rel="noopener">Windows</a>.</li>
-                            <li>When Selo’s IPA is available, save it in Files on your iPhone. Keep AltServer running on your computer and connect your phone by USB or over the same Wi-Fi.</li>
+                            <li>Save the IPA in Files on your iPhone. Keep AltServer running on your computer and connect your phone by USB or over the same Wi-Fi.</li>
                             <li>In AltStore, open <strong>My Apps</strong>, tap <strong>+</strong> and choose the IPA. Keep the Share extension if asked.</li>
                         </ol>
                         <p>With a free Apple account, <a class="link" href="https://faq.altstore.io/altstore-classic/your-altstore" target="_blank" rel="noopener">refresh the app</a> at least once a week.</p>
                     </div>
                 </details>
-                <div class="platform">
+                <div class="platform" id="mac">
                     <strong>macOS</strong>
                     <span>On macOS 14 or later, open the DMG and drag Selo into Applications.</span>
-                    <span>DMG planned</span>
+                    <span id="dmg-status">DMG coming soon</span>
+                    <a class="link" id="dmg" hidden>Download DMG</a>
                 </div>
-                <details>
+                <details id="linux">
                     <summary class="platform">
                         <strong>Linux</strong>
                         <span>Use Homebrew for the service and Flatpak for GNOME or KDE Plasma.</span>
@@ -230,8 +254,8 @@
                         <p>Install the background service with Homebrew 6 or later.</p>
                         <div class="commands">
                             <code>brew tap fariszr/tap</code>
-                            <code>brew trust --cask fariszr/tap/selo-cli</code>
-                            <code>brew install --cask selo-cli</code>
+                            <code>brew trust --cask fariszr/tap/selo</code>
+                            <code>brew install --cask fariszr/tap/selo</code>
                         </div>
                         <p>Then install and open the desktop app with Flatpak.</p>
                         <div class="commands">
@@ -241,19 +265,20 @@
                         <p>GNOME users can send from Quick Settings. The KDE Plasma tray icon and Dolphin menu are coming in a future release.</p>
                     </div>
                 </details>
-                <div class="platform">
+                <div class="platform" id="windows">
                     <strong>Windows</strong>
-                    <span>We plan to offer a direct EXE download. For now, <a class="link" href="#receive">receive files in your browser</a>.</span>
-                    <span>Coming soon</span>
+                    <span id="windows-copy">We plan to offer a direct EXE download. For now, <a class="link" href="#receive">receive files in your browser</a>.</span>
+                    <span id="exe-status">Coming soon</span>
+                    <a class="link" id="exe" hidden>Download EXE</a>
                 </div>
             </div>
         </section>
     </main>
     <footer class="wrap">
-        <a class="brand" href="#receive"><img src="./selo.svg" width="36" height="36" alt="">Selo</a>
+        <a class="brand" href="#home"><img src="./selo.svg" width="36" height="36" alt="">Selo</a>
         <a href="https://github.com/FarisZR/selo" target="_blank" rel="noopener">GitHub</a>
         <a href="https://github.com/FarisZR/selo/blob/main/LICENSE" target="_blank" rel="noopener">MIT license</a>
-        <a href="#receive">Back to top <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></a>
+        <a href="#home">Back to top <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></a>
     </footer>
 </body>
 </html>

@@ -1,15 +1,15 @@
 # Selo Web
 
-Selo's landing page includes an experimental, receive-only client for a
-laptop. Send files with **One-time transfer** (`selo-once/1`) on Android
-or Linux (v0.6.0 or later), or with the macOS app. The iPhone preview
-supports paired transfers only.
+[getselo.app](https://getselo.app/) suggests an installer for the current
+device. Choose **Receive files** or visit [the receiver](https://getselo.app/#receive)
+to start a one-time transfer. Opening the homepage alone never starts a
+relay connection, downloads WebAssembly or takes the receiver lock.
 
 **Every browser transfer uses an iroh relay**, even on the same Wi-Fi.
 Both devices need internet access. If the relay is down, the transfer waits.
 If it limits traffic, the transfer slows down. The file travels encrypted
 between the sender and a WebAssembly worker in the browser. The site host
-only serves static files.
+doesn't receive the transfer.
 
 ## Build
 
@@ -29,21 +29,37 @@ Open <http://127.0.0.1:8000>. To host the site, serve the contents of
 and enable compression. Keep the JavaScript and Wasm files from the same
 build together.
 
+## Cloudflare Pages
+
+The `getselo` project uses Direct Upload. Publish `dist/web` to the
+`main` production branch after building. Other branch names create
+previews. Git pushes don't publish the site. Include the Pages configuration
+files in the output so that the download list runs on Cloudflare.
+
+Only `/downloads.json` runs a Pages Function. It checks the latest public
+GitHub release and the Google Play listing, then caches the result for
+15 minutes. Browser-side detection picks the matching button. Keep the
+fallback signed APK link in `static/index.html` current for static hosts
+and release lookup failures. Update the filenames in `static/_worker.js`
+if packaging changes. Test the Share extension with the first iPhone IPA
+before removing the preview notice.
+
 ## Receive files
 
-1. Open the site in one tab with browser storage enabled.
-2. Open **One-time transfer** in Selo on the sending device. On Android,
-   tap **Scan code** and scan the laptop screen. On macOS or Linux, paste
-   the link from this page into Selo. On a Mac, choose **Send** first.
-3. Choose the files to send. Keep the tab open, then download the files
+1. Select **Receive files** in one tab with browser storage enabled.
+2. Open **One-time transfer** (`selo-once/1`) in the sending app. Choose
+   the files and scan the laptop screen with your phone. Earlier Android
+   versions scan first. On macOS or Linux, paste the link from this page
+   into Selo. On a Mac, choose **Send** first.
+3. Keep the tab open, then download the files
    individually. Select **Clear files and receive again** to remove the
    browser copy, especially on a shared computer.
 
 Anyone with the code can send one transfer within ten minutes. The browser
 stores partial files and temporary receiver credentials in site storage.
-Only the original sender can resume the same transfer. Reopen the same site
+Only the original sender can resume the same transfer. Reopen the receiver
 in the same browser profile within 24 hours to continue. Completion removes
-the credentials. Selo clears any remaining files on the next visit after
+the credentials. Selo clears any remaining files when the receiver next opens after
 the 24-hour window. Browser storage limits apply. Each transfer can contain
 up to 1,000 files.
 
