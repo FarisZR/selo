@@ -51,13 +51,17 @@ private struct SendSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(queued ? "Done" : "Cancel") {
                         box?.discard()
-                        context.completeRequest(returningItems: nil, completionHandler: nil)
+                        complete()
                     }.disabled(sending)
                 }
             }
         }
         .task { await load() }
         .onDisappear { box?.discard() }
+    }
+
+    private func complete() {
+        context.completeRequest(returningItems: nil, completionHandler: nil)
     }
 
     private func load() async {
@@ -125,7 +129,7 @@ private struct SendSheet: View {
                 }
                 if queued {
                     Storage.scheduleRetry()
-                } else { _ = await context.completeRequest(returningItems: nil) }
+                } else { complete() }
             } catch {
                 _ = await session.stop()
                 failure = error.localizedDescription

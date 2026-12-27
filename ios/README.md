@@ -80,5 +80,6 @@ background time and paste permissions on a signed device.
 
 Run `ios/test.sh` on Linux with Swift 6 and Rust installed. It builds the
 host archive, generates Swift bindings, starts two real engines and checks
-pairing, preferences, importing a file, preserving same-name downloads,
-clearing history, sending text, clipboard confirmation and unpairing.
+pairing, preferences, exclusive access to a shared identity, delivering an
+import after the first session stops, preserving same-name downloads, clearing
+history, sending text, clipboard confirmation and unpairing.

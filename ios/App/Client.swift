@@ -137,7 +137,7 @@ final class Client: ObservableObject {
             try? await session.run { $0.stopPairing() }
             for _ in 0..<40 {
                 guard !Task.isCancelled && !foreground else { return }
-                if !(await session.busy()) { break }
+                if !importing, !(await session.busy()) { break }
                 try? await Task.sleep(for: .milliseconds(500))
             }
             if !Task.isCancelled { await stop() }
@@ -339,12 +339,15 @@ final class Client: ObservableObject {
             defer { importing = false }
             do {
                 let box = Outbox(root: try Storage.directory())
-                defer { box.discard() }
-                try await load(box)
-                let ids = try await session.submit(box, devices: targets.map(\.id), text: nil)
+                let ids: [String]
+                do {
+                    try await load(box)
+                    ids = try await session.sendImport(box, devices: targets.map(\.id))
+                } catch { box.discard(); throw error }
+                Storage.scheduleRetry()
+                guard ready else { return }
                 state.transfers = try await session.transfers()
                 if foreground { sendTime.track(state.transfers, new: ids) }
-                Storage.scheduleRetry()
             } catch { report(error) }
         }
     }

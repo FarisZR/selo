@@ -3,17 +3,25 @@ import Foundation
 // Build with the real generated Swift and the host Rust archive (see README).
 @main
 struct EngineSmoke {
-    static func main() throws {
+    static func main() async throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? fm.removeItem(at: root) }
 
         let received = DispatchSemaphore(value: 0)
         let copied = DispatchSemaphore(value: 0)
-        let a = try Selo.start(dataDir: root.appendingPathComponent("a").path,
-                               downloadDir: root.appendingPathComponent("a/downloads").path,
-                               defaultName: "iPhone", kind: .phone, listener: Events { _ in })
-        defer { a.stop() }
+        let app = Session(exporting: true)
+        let share = Session(exporting: false)
+        let home = root.appendingPathComponent("a")
+        let documents = root.appendingPathComponent("Documents")
+        try fm.createDirectory(at: home, withIntermediateDirectories: true)
+        try fm.createDirectory(at: documents, withIntermediateDirectories: true)
+        func start(_ session: Session) async throws -> Bool {
+            try await session.start(root: home, documents: documents, tablet: false, events: Events { _ in })
+        }
+        let opened = try await start(app)
+        let competing = try await start(share)
+        precondition(opened && !competing)
         let b = try Selo.start(dataDir: root.appendingPathComponent("b").path,
                                downloadDir: root.appendingPathComponent("b/downloads").path,
                                defaultName: "Desktop", kind: .desktop, listener: Events { update in
@@ -24,31 +32,38 @@ struct EngineSmoke {
             }
         })
         defer { b.stop() }
-        let peer = try a.pair(link: b.startPairing())
+        let link = try b.startPairing()
+        let peer = try await app.run { try $0.pair(link: link) }
         precondition(peer.name == "Desktop")
-        a.setName(name: "Phone")
         let sharing = Features(clipboard: true, notifications: false, calls: true)
-        a.setFeatures(features: sharing)
-        try a.setDeviceFeatures(device: peer.id, features: sharing)
-        precondition(a.features() == sharing && a.devices().first?.share == sharing)
+        try await app.run { client in
+            client.setName(name: "Phone")
+            client.setFeatures(features: sharing)
+            try client.setDeviceFeatures(device: peer.id, features: sharing)
+        }
+        let state = try await app.snapshot()
+        precondition(state.features == sharing && state.devices.first?.share == sharing)
 
-        let box = Outbox(root: root)
+        let box = Outbox(root: home)
         let source = root.appendingPathComponent("example.txt")
         try "sample".write(to: source, atomically: true, encoding: .utf8)
         try box.copy(source)
         try fm.removeItem(at: source)
-        let before = try Outbox.pending(in: root)
+        let before = try Outbox.pending(in: home)
         precondition(before.isEmpty)
-        try box.publish(to: [peer.id], text: nil)
-        let pending = try Outbox.pending(in: root)
-        precondition(pending.count == 1)
-        _ = try a.sendStagedMany(devices: pending[0].1.devices, paths: pending[0].0.files())
-        box.discard()
+        _ = await app.stop()
+        // A document provider returns after background time expires.
+        let ids = try await app.sendImport(box, devices: [peer.id])
+        let pending = try Outbox.pending(in: home)
+        precondition(ids.isEmpty && pending.count == 1)
+        let handedOff = try await start(share)
+        precondition(handedOff)
+        try await share.drain()
+        let drained = try Outbox.pending(in: home)
+        precondition(drained.isEmpty)
         precondition(received.wait(timeout: .now() + 20) == .success)
         let contents = try String(contentsOf: root.appendingPathComponent("b/downloads/example.txt"), encoding: .utf8)
         precondition(contents == "sample")
-        let documents = root.appendingPathComponent("Documents")
-        try fm.createDirectory(at: documents, withIntermediateDirectories: true)
         var history = History(root: root, documents: documents)
         try fm.moveItem(at: root.appendingPathComponent("b/downloads"), to: history.inbox)
         try "keep".write(to: documents.appendingPathComponent("example.txt"), atomically: true, encoding: .utf8)
@@ -60,12 +75,16 @@ struct EngineSmoke {
         try history.clear()
         precondition(fm.fileExists(atPath: documents.appendingPathComponent("example (2).txt").path))
         try fm.createDirectory(at: root.appendingPathComponent("b/downloads"), withIntermediateDirectories: true)
-        _ = try a.sendTextMany(devices: [peer.id], text: "A link")
+        _ = try await share.run { try $0.sendTextMany(devices: [peer.id], text: "A link") }
         precondition(received.wait(timeout: .now() + 20) == .success)
-        let count = try a.pushClipboardNow(text: "clipboard", devices: [peer.id], explicit: true)
+        let count = try await share.run {
+            try $0.pushClipboardNow(text: "clipboard", devices: [peer.id], explicit: true)
+        }
         precondition(count == 1 && copied.wait(timeout: .now() + 10) == .success)
-        try a.unpair(device: peer.id)
-        precondition(a.devices().isEmpty)
-        print("Pairing, sharing preferences, file import, text, clipboard and removal passed")
+        try await share.run { try $0.unpair(device: peer.id) }
+        let final = try await share.snapshot()
+        precondition(final.devices.isEmpty)
+        _ = await share.stop()
+        print("Pairing, preferences, session handoff, file import, text, clipboard and removal passed")
     }
 }

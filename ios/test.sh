@@ -8,6 +8,6 @@ archive="${CARGO_TARGET_DIR:-target}/debug/libselo_ffi.a"
 cargo run --locked -p selo-ffi --features bindgen --bin uniffi-bindgen -- \
   generate --library "$archive" --language swift --no-format --out-dir "$out"
 mv "$out/SeloFFI.modulemap" "$out/module.modulemap"
-swiftc -I "$out" "$out/SeloEngine.swift" ios/Shared/{Events,Outbox,History}.swift \
+swiftc -I "$out" "$out/SeloEngine.swift" ios/Shared/{Events,Outbox,History,Session}.swift \
   ios/Tests/EngineSmoke.swift "$archive" -o "$out/EngineSmoke"
 "$out/EngineSmoke"

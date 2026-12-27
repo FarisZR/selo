@@ -1,38 +1,4 @@
 import Foundation
-import Darwin
-import BackgroundTasks
-
-enum Storage {
-    static var shareNotice: CFString { (retryID + ".share") as CFString }
-
-    static var retryID: String {
-        let group = Bundle.main.object(forInfoDictionaryKey: "SeloGroup") as! String
-        return String(group.dropFirst("group.".count)) + ".retry"
-    }
-
-    static func scheduleRetry() {
-        let job = BGProcessingTaskRequest(identifier: retryID)
-        job.requiresNetworkConnectivity = true
-        try? BGTaskScheduler.shared.submit(job)
-    }
-
-    static func directory() throws -> URL {
-        let group = Bundle.main.object(forInfoDictionaryKey: "SeloGroup") as? String
-        var base = group.flatMap { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) }
-        #if targetEnvironment(simulator)
-        // Unsigned simulator builds don't have an App Group entitlement.
-        if base == nil { base = .applicationSupportDirectory }
-        #endif
-        guard var root = base?.appendingPathComponent("Selo") else {
-            throw Problem("Check the Selo App Group in Xcode.")
-        }
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        try root.setResourceValues(values)
-        return root
-    }
-}
 
 struct Snapshot {
     var name = ""
@@ -52,9 +18,8 @@ actor Session {
 
     init(exporting: Bool) { self.exporting = exporting }
 
-    func start(tablet: Bool, events: Events) throws -> Bool {
+    func start(root: URL, documents: URL, tablet: Bool, events: Events) throws -> Bool {
         if engine != nil { return true }
-        let root = try Storage.directory()
         let fd = open(root.appendingPathComponent("session.lock").path, O_CREAT | O_RDWR, 0o600)
         guard fd >= 0 else { throw Problem("Couldn’t open Selo’s storage.") }
         guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
@@ -62,7 +27,7 @@ actor Session {
             return false
         }
         do {
-            var log = History(root: root, documents: .documentsDirectory)
+            var log = History(root: root, documents: documents)
             if exporting { try log.recover() }
             let client = try Selo.start(dataDir: root.path, downloadDir: log.inbox.path,
                                         defaultName: tablet ? "iPad" : "iPhone",
@@ -104,8 +69,17 @@ actor Session {
         engine?.clearFinished()
     }
 
+    func sendImport(_ box: Outbox, devices: [String]) throws -> [String] {
+        // An iCloud download can outlast the app's background time.
+        guard engine != nil else {
+            try box.publish(to: devices, text: nil)
+            return []
+        }
+        return try submit(box, devices: devices, text: nil)
+    }
+
     @discardableResult
-    func submit(_ box: Outbox, devices: [String], text: String?) throws -> [String] {
+    private func submit(_ box: Outbox, devices: [String], text: String?) throws -> [String] {
         let ids = try run { client in
             let paths = try box.files()
             if !paths.isEmpty {
