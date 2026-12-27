@@ -36,6 +36,7 @@ function unpackTransfer(variant) {
 // Anything the service did not mention stays undefined.
 function unpackProperties(dict) {
     return {
+        version: dict.Version,
         deviceName: dict.DeviceName,
         downloadFolder: dict.DownloadFolder,
         meshId: dict.MeshId,
@@ -190,11 +191,23 @@ export class SeloClient {
             new GLib.VariantType('(a(sssb))')
         );
         const [rows] = reply.deepUnpack();
+        let notes = {};
+        try {
+            const versions = await this._call(
+                IFACE_NAME, 'DeviceVersionNotes', null, new GLib.VariantType('(a{ss})')
+            );
+            [notes] = versions.deepUnpack();
+        } catch (err) {
+            // The window may have upgraded before the running service.
+            if (!err.matches(Gio.DBusError, Gio.DBusError.UNKNOWN_METHOD))
+                throw err;
+        }
         return rows.map(([id, name, kind, connected]) => ({
             id,
             name,
             kind,
             connected,
+            versionNote: notes[id] ?? '',
         }));
     }
 

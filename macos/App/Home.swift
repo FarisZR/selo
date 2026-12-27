@@ -205,6 +205,9 @@ struct DeviceRow: View {
                         Circle().fill(device.connected ? Color.green : Color.secondary).frame(width: 6, height: 6)
                         Text(device.connected ? "Connected" : "Offline")
                     }.font(.caption).foregroundStyle(.secondary)
+                    if !device.versionNote.isEmpty {
+                        Text(device.versionNote).font(.caption).foregroundStyle(.secondary)
+                    }
                 }
             } icon: { Image(systemName: device.icon) }
             Spacer(minLength: 0)

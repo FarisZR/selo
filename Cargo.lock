@@ -2989,7 +2989,7 @@ checksum = "5b55fb86dfd3a2f5f76ea78310a88f96c4ea21a3031f8d212443d56123fd0521"
 
 [[package]]
 name = "selo"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -3004,7 +3004,7 @@ dependencies = [
 
 [[package]]
 name = "selo-commands"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -3017,7 +3017,7 @@ dependencies = [
 
 [[package]]
 name = "selo-engine"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "bytes",
@@ -3042,7 +3042,7 @@ dependencies = [
 
 [[package]]
 name = "selo-ffi"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "jni 0.21.1",

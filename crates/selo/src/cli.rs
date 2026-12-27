@@ -8,6 +8,7 @@ use selo_commands::{
     Args, CliApp, CliApps, CliClient, CliDevice, CliError, CliEvent, CliFeatures, CliSettings,
     CliTransfer, Command, Invitation, Parser,
 };
+use std::collections::HashMap;
 use std::{cell::RefCell, process::ExitCode, time::Duration};
 use tokio::{runtime::Runtime, sync::mpsc};
 use zbus::{DBusError, proxy};
@@ -20,6 +21,7 @@ use zbus::{DBusError, proxy};
 trait Selo {
     fn list_devices(&self) -> zbus::Result<Vec<DeviceRow>>;
     fn list_transfers(&self) -> zbus::Result<Vec<Dict>>;
+    fn device_version_notes(&self) -> zbus::Result<HashMap<String, String>>;
     fn send_many(&self, devices: &[&str], files: &[String]) -> zbus::Result<Vec<String>>;
     fn send_text_many(&self, devices: &[&str], text: &str) -> zbus::Result<Vec<String>>;
     fn push_clipboard(&self, text: &str, explicit: bool) -> zbus::Result<()>;
@@ -237,10 +239,15 @@ impl Linux<'_> {
 
 impl CliClient for Linux<'_> {
     fn devices(&self) -> Result<Vec<CliDevice>, CliError> {
-        Ok(self
-            .call(self.proxy.list_devices())?
+        let devices = self.call(self.proxy.list_devices())?;
+        // Services before 0.7 only implement ListDevices.
+        let mut notes = self
+            .call(self.proxy.device_version_notes())
+            .unwrap_or_default();
+        Ok(devices
             .into_iter()
             .map(|(id, name, kind, connected)| CliDevice {
+                version_note: notes.remove(&id).unwrap_or_default(),
                 id,
                 name,
                 kind,

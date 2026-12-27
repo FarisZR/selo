@@ -82,10 +82,15 @@ pub fn run(args: Args, client: &dyn CliClient) -> Result<String> {
                 .iter()
                 .map(|d| {
                     format!(
-                        "{}  ({}{})",
+                        "{}  ({}{}){}",
                         d.name,
                         d.kind,
-                        if d.connected { ", connected" } else { "" }
+                        if d.connected { ", connected" } else { "" },
+                        if d.version_note.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" · {}", d.version_note)
+                        }
                     )
                 })
                 .collect::<Vec<_>>()
@@ -437,6 +442,7 @@ mod tests {
             name: name.into(),
             kind: "phone".into(),
             connected: false,
+            version_note: String::new(),
         }
     }
 

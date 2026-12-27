@@ -34,6 +34,7 @@ final class Agent: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
         }
         listener.resume()
         service.engine.announceReady()
+        service.engine.setPeerWatch(enabled: true, persistent: true)
         service.engine.sync()
         service.engine.probe()
         signal(SIGTERM, SIG_IGN)

@@ -21,9 +21,9 @@ enum Gallery {
 
         let sharing = Features(clipboard: true, notifications: true, calls: true)
         client.devices = [
-            Device(id: "a", name: "Pixel 9", kind: .phone, connected: true, share: sharing),
-            Device(id: "b", name: "Living room", kind: .desktop, connected: true, share: sharing),
-            Device(id: "c", name: "Tablet", kind: .tablet, connected: false, share: sharing)
+            Device(id: "a", name: "Pixel 9", kind: .phone, connected: true, versionNote: "", share: sharing),
+            Device(id: "b", name: "Living room", kind: .desktop, connected: true, versionNote: "", share: sharing),
+            Device(id: "c", name: "Tablet", kind: .tablet, connected: false, versionNote: "", share: sharing)
         ]
         client.transfers = [
             transfer("Coastline.mov", device: client.devices[0], size: 254_000_000, progress: 0.62),

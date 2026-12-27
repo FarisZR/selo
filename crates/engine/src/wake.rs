@@ -1,8 +1,7 @@
 //! Wake-up pushes (Web Push, RFC 8291 + RFC 8292).
 //!
-//! A phone that holds a connection open all day pays for it in battery, so an
-//! idle phone runs nothing at all. Its paired devices wake it by posting an
-//! encrypted message straight to its push service. No Selo server takes part.
+//! When a phone has no live connection, paired devices can wake it by posting
+//! an encrypted message straight to its push service. No Selo server takes part.
 
 use anyhow::{Context, Result, anyhow, bail};
 use data_encoding::BASE64URL_NOPAD as B64;

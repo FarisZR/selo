@@ -14,6 +14,8 @@ pub struct CliDevice {
     pub name: String,
     pub kind: String,
     pub connected: bool,
+    #[serde(rename = "versionNote", skip_serializing_if = "String::is_empty")]
+    pub version_note: String,
 }
 
 #[derive(Debug, Serialize)]

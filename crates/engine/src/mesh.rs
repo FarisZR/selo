@@ -563,6 +563,7 @@ mod tests {
             DeviceInfo {
                 name: "Device".into(),
                 kind: DeviceKind::Laptop,
+                version: None,
                 addr: self.id().into(),
                 wake: None,
                 accepts: None,

@@ -102,7 +102,7 @@ class Android:
         self.tap("Search apps")
         self.shell("input keyevent PASTE")
         wait("pasted Android clipboard", lambda: any(n.get("text") == expected for n in self.ui().iter()))
-        self.shell("input keyevent BACK")
+        # Back closes the whole sheet on tablets with a hardware keyboard.
         self.tap("Done")
 
     def post(self):
@@ -130,7 +130,7 @@ def filters(sender, receiver, name, desktop, signals):
     sender.picker(desktop)
     sender.tap("Search apps")
     sender.shell("input text Shell")
-    sender.shell("input keyevent BACK")
+    sender.shell("input keyevent ENTER")
     receiver.picker(name)
     receiver.tap("Receive")
     app = "com.android.shell"
@@ -179,6 +179,48 @@ def transfer(peer, value):
         if (t["device"] == peer and t["incoming"] and t["phase"] == "done"
                 and value in (t["text"], t["title"])):
             return t
+
+
+def background(phones, directory):
+    print("Background delivery with both apps closed", flush=True)
+    for phone in phones:
+        phone.open()
+        phone.shell("input keyevent HOME")
+
+    def idle(phone):
+        services = phone.shell(f"dumpsys activity services {APP}")
+        return (".ConnectionService" in services and ".TransferService" not in services
+                and f"|{APP}|1005|" in phone.notifications())
+
+    def no_locks(phone):
+        locks = phone.shell("dumpsys power | grep PARTIAL_WAKE_LOCK || true")
+        return "selo:burst" not in locks and "selo:transfer" not in locks
+
+    def connected():
+        devices = bus("ListDevices")[0]
+        return len(devices) == 2 and all(row[3] for row in devices)
+
+    wait("quiet connection services", lambda: all(map(idle, phones)), 60)
+    wait("persistent links", connected, 45)
+    # Outlast both the short disconnect grace and the transfer service's linger.
+    time.sleep(12)
+    assert connected(), "a phone disconnected after leaving the app"
+    assert all(idle(phone) and no_locks(phone) for phone in phones)
+    a, b = phones
+    for sender, receiver in ((a, b), (b, a)):
+        key = sender.post()
+        peer = wait("background notification", lambda: receiver.mirrored(key))
+        bus("DismissNotification", "ss", peer, key)
+        wait("background dismissal", lambda: all(key not in p.notifications() for p in phones))
+    file = Path(directory) / ("Background" + uuid.uuid4().hex[:10] + ".txt")
+    file.write_bytes(b"background delivery\n")
+    devices = [row[0] for row in bus("ListDevices")[0]]
+    bus("SendMany", "asas", "2", *devices, "1", str(file))
+    for phone in phones:
+        phone.check_file(file.name, file.read_bytes())
+    wait("idle after transfers", lambda: all(idle(p) and no_locks(p) for p in phones), 60)
+    assert connected()
+    print("  persistent links, notifications, dismissals and files passed", flush=True)
 
 
 def exercise(sender, receiver, signals):
@@ -242,6 +284,8 @@ def exercise(sender, receiver, signals):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phones", nargs=2, type=Android)
+    parser.add_argument("--background", action="store_true",
+                        help="also test background connections on Wi-Fi")
     args = parser.parse_args()
     a, b = args.phones
     if a.serial == b.serial or len(bus("ListDevices")[0]) != 2:
@@ -260,6 +304,8 @@ def main():
                 exercise(b, a, signals)
                 from_linux(args.phones, desktop, directory)
                 filters(a, b, name, desktop, signals)
+                if args.background:
+                    background(args.phones, directory)
             finally:
                 monitor.terminate()
 

@@ -1,10 +1,13 @@
 //! The Selo engine as a blocking API for app code. Every call may touch disk
 //! or network, so call it off the main thread.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
 
 use selo_engine::{self as engine, EndpointId, Engine, Event, Network, Source};
-use tokio::{runtime::Runtime, sync::broadcast::error::RecvError};
+use tokio::{runtime::Runtime, sync::broadcast::error::RecvError, task::JoinHandle};
 
 uniffi::setup_scaffolding!();
 
@@ -39,6 +42,7 @@ pub struct Device {
     pub name: String,
     pub kind: DeviceKind,
     pub connected: bool,
+    pub version_note: String,
     pub share: Features,
 }
 
@@ -178,6 +182,7 @@ fn dispatch(listener: &dyn Listener, event: Event) {
 pub struct Selo {
     engine: Engine,
     runtime: Runtime,
+    peer_watch: Mutex<Option<(bool, JoinHandle<()>)>>,
 }
 
 /// Whether there is something to deliver, without starting an engine.
@@ -231,11 +236,33 @@ impl Selo {
                 }
             }
         });
-        Ok(Arc::new(Self { engine, runtime }))
+        Ok(Arc::new(Self {
+            engine,
+            runtime,
+            peer_watch: Mutex::default(),
+        }))
     }
 
     pub fn stop(&self) {
+        self.set_peer_watch(false, false);
         self.runtime.block_on(self.engine.shutdown());
+    }
+
+    pub fn set_peer_watch(&self, enabled: bool, persistent: bool) {
+        let mut watch = self.peer_watch.lock().unwrap();
+        if enabled && watch.as_ref().is_some_and(|(mode, _)| *mode == persistent) {
+            return;
+        }
+        if let Some((_, previous)) = watch.take() {
+            previous.abort();
+        }
+        if enabled {
+            let engine = self.engine.clone();
+            let task = self
+                .runtime
+                .spawn(async move { engine.watch_peers(persistent).await });
+            *watch = Some((persistent, task));
+        }
     }
 
     pub fn name(&self) -> String {
@@ -609,6 +636,7 @@ impl From<engine::Peer> for Device {
                 engine::DeviceKind::Desktop => DeviceKind::Desktop,
             },
             connected: p.connected,
+            version_note: p.version_note,
             share: p.share.into(),
         }
     }

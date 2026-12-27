@@ -55,13 +55,11 @@ mobile data.
 
 ## Principles
 
-**Idle costs nothing.** On Android, no foreground service, socket, or timer
-runs while nothing is being transferred. Paired devices wake a phone with an
-encrypted push message; small clipboard, notification, and call updates travel
-inside that push without starting the engine at all. Outgoing notification and
-clipboard bursts finish in about 2–3 seconds and close down again. On Linux a
-small daemon waits with one open connection (about 27 MB of memory and 0.03% of
-one core).
+**Stay reachable.** Once paired, Android keeps connections open on Wi-Fi by
+default, even when you leave Selo. A quiet notification shows which devices
+are connected. On Linux a small daemon stays available. If a phone is asleep,
+paired devices can still send an encrypted push to wake it or deliver a small
+clipboard, notification or call update.
 
 **Pair once into your network.** Devices vouch for one another with their keys,
 so scanning one QR code introduces a new device to the rest without a server.
@@ -105,7 +103,43 @@ printf 'Meet at the entrance' | selo send-once "$link"
 
 ## Direct connections and relays
 
-Open Selo on both devices to transfer locally without internet. On Android
+**Connected** means a link is open right now. A phone without an open link
+can still receive a transfer through a push wake-up.
+
+On Android, choose **Settings → Background connection**.
+
+- **Auto** (default) keeps connections open on Wi-Fi. When you switch to
+  mobile data, Selo closes idle connections and uses push for incoming
+  transfers. It reconnects automatically when Wi-Fi returns.
+- **Always connected** keeps connections open on Wi-Fi and mobile data.
+  A file or clipboard update can use the existing connection immediately.
+  Keeping mobile connections open may use more battery.
+- **Battery saver** stops the background connection service. Selo connects
+  when you open the app, send something or receive a wake-up, then disconnects
+  when idle. Incoming transfers can take longer to start.
+
+**Push** lets a paired device wake Selo over the internet through Firebase
+Cloud Messaging or a UnifiedPush provider. For example, when you send a file
+from a laptop to a disconnected phone, the laptop sends an encrypted wake-up.
+The phone connects back automatically and the file travels over the Selo
+connection. Small clipboard, notification and call updates can fit in the
+encrypted message itself.
+
+All three modes allow transfers over mobile data. Auto and Always connected
+show a quiet status notification if you enable **Settings → Allow
+notifications**. The service stops when you remove the last paired device.
+
+If a paired phone stays offline after an update or a force stop, open Selo
+once. Android may suspend networking while asleep. Allow background activity
+in the setup guide if deliveries are delayed.
+
+You can update one device at a time. After the devices connect, Android,
+GNOME and `selo devices` show a note if their versions differ. Older releases
+do not report a version number. If the two versions cannot connect, update
+both devices. Paired transfers stay queued and resume after reconnection.
+
+For transfers without internet, keep both devices on the same local network.
+Open Selo on any device using Battery saver. On Android
 17 and later, allow **Nearby devices** when prompted. To review access later,
 open **Settings → Setup guide → Local network**. Wi-Fi networks that isolate
 clients can prevent direct connections.
@@ -356,6 +390,10 @@ with the two emulator serials from `adb devices`.
 python3 tests/clients.py emulator-5554 emulator-5556
 ```
 
+Add `--background` with both emulators on Wi-Fi in the default connection
+mode to check idle links, notification delivery and file transfers after
+leaving both apps.
+
 The test sends clipboard text, shared text and files in every direction.
 It checks both receivers for each phone’s notifications, dismissals and
 simulated calls, then toggles the per-app filters. It changes the test
@@ -380,8 +418,8 @@ git push origin v0.3.0
 ## Good to know
 
 - Paired devices are trusted: files arrive without asking. Pair only your own.
-- To wake a phone, the push service has to be reachable. On a network without
-  internet, open Selo on the receiving phone first.
+- Push wake-ups require internet access. If a phone is disconnected and
+  cannot receive push, open Selo to reconnect.
 - Not compatible with the apps it is based on. The transfer protocol is new.
 
 ## Where things are

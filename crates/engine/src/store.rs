@@ -19,6 +19,42 @@ use crate::{
 
 const REMEMBER_COMPLETED: usize = 256;
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PeerVersion {
+    #[default]
+    Unknown,
+    Legacy,
+    Release(String),
+    Incompatible,
+}
+
+impl PeerVersion {
+    pub fn from_greeting(version: Option<&str>) -> Self {
+        match version {
+            None => Self::Legacy,
+            Some(v)
+                if !v.is_empty()
+                    && v.len() <= 48
+                    && v.bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b".+-".contains(&c)) =>
+            {
+                Self::Release(v.to_owned())
+            }
+            _ => Self::Unknown,
+        }
+    }
+
+    pub fn note(&self) -> String {
+        let local = env!("CARGO_PKG_VERSION");
+        match self {
+            Self::Release(v) if v != local => format!("Selo {v} · This device has {local}"),
+            Self::Legacy => "Older version of Selo".into(),
+            Self::Incompatible => "Update Selo on both devices to reconnect".into(),
+            _ => String::new(),
+        }
+    }
+}
+
 /// Only app identities are kept, never notification contents.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct NotificationApps {
@@ -31,6 +67,8 @@ pub struct PeerRecord {
     pub id: EndpointId,
     pub name: String,
     pub kind: DeviceKind,
+    #[serde(default)]
+    pub version: PeerVersion,
     pub addr: EndpointAddr,
     #[serde(default)]
     pub wake: Option<WakeTarget>,
@@ -63,6 +101,8 @@ impl PeerRecord {
             id,
             name: clean_name(&device.name),
             kind: device.kind,
+            // An introduction from a third device is not a direct greeting.
+            version: PeerVersion::Unknown,
             addr: EndpointAddr {
                 id,
                 addrs: device.addr.addrs,
@@ -81,6 +121,7 @@ impl PeerRecord {
         DeviceInfo {
             name: self.name.clone(),
             kind: self.kind,
+            version: None,
             addr: self.addr.clone(),
             wake: self.wake.clone(),
             accepts: Some(self.accepts),
@@ -214,7 +255,9 @@ impl Store {
 
     /// Adds a peer, or replaces what we knew about it.
     pub fn put_peer(&mut self, id: EndpointId, device: DeviceInfo) -> Peer {
+        let version = PeerVersion::from_greeting(device.version.as_deref());
         let mut record = self.state.record(id, device);
+        record.version = version;
         if let Some(old) = self.peer(&id) {
             record.share = old.share;
             record.notification_apps = old.notification_apps.clone();
@@ -224,6 +267,7 @@ impl Store {
             name: record.name.clone(),
             kind: record.kind,
             connected: false,
+            version_note: record.version.note(),
             share: record.share,
         };
         self.state.peers.retain(|p| p.id != id);
