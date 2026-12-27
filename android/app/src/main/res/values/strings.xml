@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Selo</string>
+    <string name="channel_connection">Connection status</string>
     <string name="channel_transfers">Transfers</string>
     <string name="channel_transfers_desc">Progress for files being sent or received</string>
     <string name="channel_received">Received</string>

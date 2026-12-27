@@ -266,7 +266,7 @@ fun SetupSheet(
 
             SetupPermissionCard(
                 title = "Background activity",
-                subtitle = "Let paired devices wake this phone reliably without battery restrictions",
+                subtitle = "Help Selo stay reachable when the screen is off",
                 done = state.batteryAllowed,
                 doneLabel = "Allowed",
                 actionLabel = "Allow",

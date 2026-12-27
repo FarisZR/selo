@@ -40,9 +40,8 @@ pub struct Config {
     pub default_name: String,
     pub kind: DeviceKind,
     pub network: Network,
-    /// The engine runs all day, as in a daemon: it lets idle connections go
-    /// and asks around on the local network rarely, though it still answers
-    /// at once. An app that starts an engine only when needed says `false`.
+    /// Desktop daemons advertise on the LAN and expire idle desktop links.
+    /// Mobile clients manage connections through `watch_peers` and may park.
     pub resident: bool,
 }
 
@@ -59,6 +58,8 @@ pub struct Peer {
     pub name: String,
     pub kind: DeviceKind,
     pub connected: bool,
+    /// Empty until direct contact, or when both versions match.
+    pub version_note: String,
     pub share: Features,
 }
 

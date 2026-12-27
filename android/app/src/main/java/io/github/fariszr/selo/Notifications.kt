@@ -30,6 +30,8 @@ import io.github.fariszr.selo.engine.Transfer
 import java.io.File
 
 object Notifications {
+    private const val CHANNEL_CONNECTION = "connection"
+    const val CONNECTION_ID = 1005
     const val CHANNEL_TRANSFERS = "transfers"
     const val CHANNEL_RECEIVED = "received"
     const val CHANNEL_WAITING = "waiting"
@@ -68,6 +70,14 @@ object Notifications {
         val nm = context.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannels(
             listOf(
+                NotificationChannel(
+                    CHANNEL_CONNECTION,
+                    context.getString(R.string.channel_connection),
+                    NotificationManager.IMPORTANCE_LOW,
+                ).apply {
+                    setSound(null, null)
+                    setShowBadge(false)
+                },
                 NotificationChannel(
                     CHANNEL_TRANSFERS,
                     context.getString(R.string.channel_transfers),
@@ -128,6 +138,19 @@ object Notifications {
         }
         return NotificationManagerCompat.from(context).areNotificationsEnabled()
     }
+
+    fun buildConnection(context: Context, status: String): Notification =
+        NotificationCompat.Builder(context, CHANNEL_CONNECTION)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(status)
+            .setContentIntent(openAppPendingIntent(context))
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setLocalOnly(true)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setShowWhen(false)
+            .build()
 
     fun buildOngoing(context: Context, transfers: List<Transfer>): Notification {
         val active = transfers.filter {

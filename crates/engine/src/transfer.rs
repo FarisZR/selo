@@ -395,7 +395,13 @@ impl Inner {
             )
             .await
             .map_err(anyhow::Error::from)?
-            .map_err(anyhow::Error::from)?;
+            .map_err(|e| {
+                if proto::incompatible(&e) {
+                    Stop::Fatal(proto::UPDATE_BOTH.into())
+                } else {
+                    Stop::Link(e.into())
+                }
+            })?;
             return self.send_over(&conn, job, ACCEPT_TIMEOUT).await;
         }
         // A phone that was killed or left the network never says goodbye, so

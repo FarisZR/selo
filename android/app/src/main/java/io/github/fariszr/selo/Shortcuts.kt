@@ -106,6 +106,7 @@ object Shortcuts {
                 name = sc.shortLabel.toString(),
                 kind = DeviceKind.PHONE,
                 connected = false,
+                versionNote = "",
                 share = Features(clipboard = true, notifications = true, calls = true),
             )
         }

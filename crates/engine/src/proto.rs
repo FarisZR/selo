@@ -5,7 +5,10 @@
 use anyhow::{Context, Result, bail};
 use iroh::{
     EndpointAddr, EndpointId,
-    endpoint::{RecvStream, SendStream, VarInt},
+    endpoint::{
+        ConnectError, ConnectingError, ConnectionError, RecvStream, SendStream, TransportErrorCode,
+        VarInt,
+    },
 };
 use serde::{Deserialize, Serialize};
 
@@ -19,6 +22,24 @@ pub const ALPN_LINK: &[u8] = b"selo-link/1";
 pub const ALPN_PAIR: &[u8] = b"selo-pair/1";
 /// First contact between two devices that a third one paired with.
 pub const ALPN_INTRO: &[u8] = b"selo-intro/1";
+
+pub const UPDATE_BOTH: &str =
+    "These versions of Selo can’t connect. Update both devices and try again.";
+
+/// Only the explicit TLS no_application_protocol alert indicates a mismatch.
+/// Losing connectivity or failing authentication is not an update signal.
+pub fn incompatible(error: &ConnectError) -> bool {
+    let source = match error {
+        ConnectError::Connecting {
+            source: ConnectingError::ConnectionError { source, .. },
+            ..
+        }
+        | ConnectError::Connection { source, .. } => source,
+        _ => return false,
+    };
+    matches!(source, ConnectionError::ConnectionClosed(close)
+        if close.error_code == TransportErrorCode::crypto(120))
+}
 
 /// Connection close codes.
 pub const CLOSE_NORMAL: VarInt = VarInt::from_u32(0);
@@ -35,6 +56,12 @@ pub enum DeviceKind {
     Tablet,
     Laptop,
     Desktop,
+}
+
+impl DeviceKind {
+    pub(crate) fn mobile(self) -> bool {
+        matches!(self, Self::Phone | Self::Tablet)
+    }
 }
 
 /// Where to push a wake-up so a sleeping phone starts listening. It is a
@@ -59,6 +86,9 @@ impl std::fmt::Debug for WakeTarget {
 pub struct DeviceInfo {
     pub name: String,
     pub kind: DeviceKind,
+    /// Informational only. The negotiated protocol decides compatibility.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
     pub addr: EndpointAddr,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wake: Option<WakeTarget>,

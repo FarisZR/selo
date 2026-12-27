@@ -112,8 +112,10 @@ fun PairingScreen(
     }
 
     DisposableEffect(core) {
+        val lease = core.acquire("pairing")
         onDispose {
             core.stopPairingAsync()
+            lease.close()
         }
     }
 

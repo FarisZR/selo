@@ -195,6 +195,16 @@ impl Service {
             .collect()
     }
 
+    // Keep ListDevices compatible with older window and Shell releases.
+    fn device_version_notes(&self) -> HashMap<String, String> {
+        self.engine
+            .peers()
+            .into_iter()
+            .filter(|p| !p.version_note.is_empty())
+            .map(|p| (p.id.to_string(), p.version_note))
+            .collect()
+    }
+
     fn list_transfers(&self) -> Vec<Dict> {
         self.engine
             .transfers()
@@ -410,6 +420,11 @@ impl Service {
                 },
             )
             .map_err(failed)
+    }
+
+    #[zbus(property)]
+    fn version(&self) -> &'static str {
+        env!("CARGO_PKG_VERSION")
     }
 
     #[zbus(property)]

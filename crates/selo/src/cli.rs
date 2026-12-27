@@ -22,6 +22,7 @@ use crate::{
 )]
 trait Selo {
     fn list_devices(&self) -> zbus::Result<Vec<DeviceRow>>;
+    fn device_version_notes(&self) -> zbus::Result<HashMap<String, String>>;
     fn send(&self, device: &str, files: &[String]) -> zbus::Result<String>;
     fn send_text(&self, device: &str, text: &str) -> zbus::Result<String>;
     fn send_many(&self, devices: &[&str], files: &[String]) -> zbus::Result<Vec<String>>;
@@ -459,10 +460,15 @@ async fn run(command: Command) -> Result<()> {
             if devices.is_empty() {
                 println!("No devices yet. Run `selo pair` to add one.");
             }
-            for (_, name, kind, connected) in devices {
+            let notes = selo.device_version_notes().await.unwrap_or_default();
+            for (id, name, kind, connected) in devices {
                 println!(
-                    "{name}  ({kind}{})",
-                    if connected { ", connected" } else { "" }
+                    "{name}  ({kind}{}){}",
+                    if connected { ", connected" } else { "" },
+                    notes
+                        .get(&id)
+                        .map(|s| format!(" · {s}"))
+                        .unwrap_or_default()
                 );
             }
             Ok(())

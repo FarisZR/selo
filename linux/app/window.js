@@ -12,6 +12,27 @@ const INSTALL_COMMANDS = `brew tap fariszr/tap
 brew trust --cask fariszr/tap/selo-cli
 brew install --cask selo-cli`;
 
+// Read the app's own version from the source tree or installed package,
+// even if the host service is stopped or has a different version.
+function appVersion() {
+    const root = Gio.File.new_for_uri(import.meta.url).get_parent().get_parent();
+    for (const dir of ['data', 'metainfo']) {
+        const file = root.resolve_relative_path(`${dir}/io.github.fariszr.Selo.metainfo.xml`);
+        try {
+            const [, bytes] = file.load_contents(null);
+            const match = new TextDecoder().decode(bytes).match(/<release\s+version="([^"]+)"/);
+            if (match)
+                return match[1];
+        } catch (err) {
+            if (!err.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND))
+                console.warn(err.message);
+        }
+    }
+    return '';
+}
+
+const APP_VERSION = appVersion();
+
 function deviceIconName(kind) {
     switch (kind) {
     case 'phone':
@@ -61,7 +82,7 @@ function isFinalPhase(phase) {
 }
 
 function devicesKey(devices) {
-    return JSON.stringify(devices.map(d => [d.id, d.name, d.kind, d.connected]));
+    return JSON.stringify(devices.map(d => [d.id, d.name, d.kind, d.connected, d.versionNote]));
 }
 
 function devicesLabel(devices) {
@@ -197,6 +218,7 @@ class SeloWindow extends Adw.ApplicationWindow {
             onDaemonAppeared: () => this._loadAll(),
             onDaemonVanished: () => {
                 this._daemonAvailable = false;
+                this._daemonVersion = null;
                 this._devices = [];
                 this._devicesKey = null;
                 this._transfers.clear();
@@ -619,6 +641,7 @@ class SeloWindow extends Adw.ApplicationWindow {
             const props = await this._client.getProperties();
             this._daemonAvailable = true;
             this._devices = devices;
+            this._daemonVersion = props.version ?? null;
             this._applyProperties(props);
 
             this._transfers.clear();
@@ -801,7 +824,7 @@ class SeloWindow extends Adw.ApplicationWindow {
         for (const device of this._devices) {
             const row = new Adw.ActionRow({
                 title: device.name,
-                subtitle: device.connected ? 'Connected' : '',
+                subtitle: [device.connected && 'Connected', device.versionNote].filter(Boolean).join(' · '),
                 activatable: true,
                 use_markup: false,
             });
@@ -1634,12 +1657,16 @@ class SeloWindow extends Adw.ApplicationWindow {
         const about = new Adw.AboutDialog({
             application_name: 'Selo',
             application_icon: 'io.github.fariszr.Selo',
-            version: '0.3.0',
+            version: APP_VERSION || this._daemonVersion || '',
             developer_name: 'FarisZR',
             website: 'https://github.com/FarisZR/selo',
             issue_url: 'https://github.com/FarisZR/selo/issues',
             license_type: Gtk.License.MIT_X11,
         });
+        if (APP_VERSION && this._daemonVersion && this._daemonVersion !== APP_VERSION)
+            about.comments = `The running service is version ${this._daemonVersion}.`;
+        else if (this._daemonAvailable && !this._daemonVersion)
+            about.comments = 'The running service uses an older version of Selo.';
         about.present(this);
     }
 

@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -32,6 +34,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -56,6 +59,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import io.github.fariszr.selo.BuildConfig
+import io.github.fariszr.selo.ConnectionMode
+import io.github.fariszr.selo.ConnectionService
 import io.github.fariszr.selo.Core
 import io.github.fariszr.selo.seloCore
 import kotlinx.coroutines.launch
@@ -82,7 +87,7 @@ fun SettingsSheet(
     var showRenameDialog by remember { mutableStateOf(false) }
     var showLicencesDialog by remember { mutableStateOf(false) }
 
-    val batteryStatus = remember(context) { inspectBatteryStatus(context) }
+    var batteryStatus by remember(context) { mutableStateOf(inspectBatteryStatus(context)) }
     val vendorAutostart = remember(context) { resolveVendorAutostartIntent(context) }
 
     var automaticClipboard by remember { mutableStateOf(ClipboardAccess.enabled(context)) }
@@ -103,6 +108,7 @@ fun SettingsSheet(
     ) { granted -> canReadPhoneState = granted }
     // The user may be coming back from granting permissions.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        batteryStatus = inspectBatteryStatus(context)
         automaticClipboard = ClipboardAccess.enabled(context)
         canReadNotifications = SeloNotificationListener.isAccessGranted(context)
         canPostNotifications = Notifications.canPost(context)
@@ -137,6 +143,7 @@ fun SettingsSheet(
                 onClick = { showRenameDialog = true },
             )
 
+            ConnectionSettings()
             RelaySettings()
             SettingsRow(
                 title = "Setup guide",
@@ -159,9 +166,9 @@ fun SettingsSheet(
                 SettingsRow(
                     title = "Allow background activity",
                     subtitle = if (batteryStatus.backgroundRestricted) {
-                        "Background activity is restricted. Paired devices may not wake this device."
+                        "Android may stop Selo when you leave the app."
                     } else {
-                        "Battery optimisation is on. Allow unrestricted use for reliable wake-ups."
+                        "Allow unrestricted use to stay reachable when the screen is off."
                     },
                     onClick = { openBatterySettings(context, batteryStatus.backgroundRestricted) },
                 )
@@ -176,7 +183,7 @@ fun SettingsSheet(
             if (vendorAutostart != null) {
                 SettingsRow(
                     title = "Autostart",
-                    subtitle = "Allow Selo to wake in the background on this device",
+                    subtitle = "Allow Selo to reconnect after a restart",
                     onClick = {
                         try {
                             context.startActivity(vendorAutostart)
@@ -538,6 +545,61 @@ private fun resolveVendorAutostartIntent(context: Context): Intent? {
         }
     }
     return null
+}
+
+@Composable
+private fun ConnectionSettings() {
+    val context = LocalContext.current
+    var mode by remember { mutableStateOf(ConnectionMode.read(context)) }
+    var show by remember { mutableStateOf(false) }
+    SettingsRow(
+        title = "Background connection",
+        subtitle = mode.label,
+        onClick = { show = true },
+    )
+    if (!show) return
+    AlertDialog(
+        onDismissRequest = { show = false },
+        title = { Text("Background connection") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    "Push lets paired devices wake Selo over the internet with an encrypted message. " +
+                        "Files transfer separately.",
+                )
+                Column(Modifier.selectableGroup().padding(top = 12.dp)) {
+                    for (option in ConnectionMode.entries) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .selectable(
+                                    selected = mode == option,
+                                    role = Role.RadioButton,
+                                    onClick = {
+                                        option.save(context)
+                                        mode = option
+                                        ConnectionService.refresh(context)
+                                        show = false
+                                    },
+                                )
+                                .padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            RadioButton(selected = mode == option, onClick = null)
+                            Column {
+                                Text(option.label, style = MaterialTheme.typography.titleMedium)
+                                Text(option.description, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { show = false }) { Text("Cancel") }
+        },
+    )
 }
 
 @Composable

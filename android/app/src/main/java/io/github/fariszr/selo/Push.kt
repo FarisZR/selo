@@ -184,7 +184,9 @@ class SeloPushService : PushService() {
         Log.i(TAG, "Wake message received (decrypted=${message.decrypted}, bytes=${body.size})")
         if (seloCore.dispatchPush(body)) return
         if (wakeIsReadyNotice(body) && !hasQueued(Core.dataDir(this).absolutePath)) {
-            Log.d(TAG, "Ignoring ready notice with empty queue")
+            // A computer just woke up. Bypass reconnect backoff on an
+            // existing service without starting a transfer or waking a parked phone.
+            if (seloCore.keepingConnections) seloCore.handleWakeAsync(body)
             return
         }
         try {

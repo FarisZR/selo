@@ -619,6 +619,13 @@ internal fun DeviceTile(
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }
+                if (device.versionNote.isNotEmpty()) {
+                    Text(
+                        text = device.versionNote,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
 
             if (onSendTextClick != null && onSendClipboardClick != null && onRemoveClick != null) {

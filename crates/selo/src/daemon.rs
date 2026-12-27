@@ -69,6 +69,8 @@ pub async fn run() -> Result<()> {
         }
     });
     engine.announce_ready();
+    let connections = engine.clone();
+    tokio::spawn(async move { connections.watch_peers(true).await });
 
     let mut terminate = signal(SignalKind::terminate())?;
     tokio::select! {

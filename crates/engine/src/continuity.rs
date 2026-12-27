@@ -18,7 +18,7 @@ use crate::{
         self, CallAlert, CallPhase, Clipboard, Features, Msg, RemoteNotification, Wake,
         WakePayload, clamp,
     },
-    wake::Urgency,
+    wake::{PushResult, Urgency},
 };
 
 const MAX_CLIPBOARD: usize = 256 * 1024;
@@ -372,21 +372,19 @@ impl Inner {
                 }
             }
         }
-        if !can_wake {
-            let fresh = self.link(id, false).await?;
-            return self.request(&fresh, &parcel.msg).await;
-        }
-        if let Some(body) = self.inline(&parcel.push).await {
+        let mut wake = false;
+        if can_wake && let Some(body) = self.inline(&parcel.push).await {
             let topic = parcel.push.topic();
-            if !self.push_body(id, &body, parcel.urgency, topic).await {
-                bail!("wake-up push failed");
+            if self.push_body(id, &body, parcel.urgency, topic).await == Some(PushResult::Sent) {
+                return Ok(());
             }
-        } else if parcel.insist {
-            let conn = self.link(id, true).await?;
-            self.request(&conn, &parcel.msg).await?;
+        } else if can_wake {
+            wake = parcel.insist;
         }
-        // Otherwise the phone gets it with the next greeting, or not at all.
-        Ok(())
+        // Push may be down on a working LAN. A large automatic copy also
+        // needs a real connection before we can count it as delivered.
+        let fresh = self.link(id, wake).await?;
+        self.request(&fresh, &parcel.msg).await
     }
 
     /// Sends one message and waits until the peer has handled it.

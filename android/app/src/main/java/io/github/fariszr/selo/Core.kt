@@ -87,13 +87,19 @@ class Core(context: Context) {
     @Volatile
     private var engine: Selo? = null
     private var multicastLock: WifiManager.MulticastLock? = null
+    private var multicastReleaseJob: Job? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var networkNotifyJob: Job? = null
+    private var reconnectJob: Job? = null
+    private var restartJob: Job? = null
+    @Volatile
+    private var connectionLease: Lease? = null
 
     private val foreground = AtomicBoolean(false)
 
     @Volatile
     private var lastBurstAt: Long? = null
+    private var burstReleaseJob: Job? = null
     private val burstWakeLock by lazy {
         appContext.getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "selo:burst")
@@ -126,9 +132,99 @@ class Core(context: Context) {
     val hasPendingWork: Boolean
         get() = pendingWork.get() > 0
 
+    val keepingConnections: Boolean
+        get() = connectionLease != null
+
     fun isForeground(): Boolean = foreground.get()
 
-    fun setForeground(value: Boolean) = foreground.set(value)
+    // The service owns one lease. Keep UI visibility independent so incoming
+    // clipboard and notification events still follow the background rules.
+    fun setPersistent(active: Boolean) {
+        if ((connectionLease != null) == active) return
+        if (active) {
+            connectionLease = acquire("ConnectionService")
+        } else {
+            val lease = connectionLease
+            connectionLease = null
+            lease?.close()
+        }
+        scope.launch(lifecycleDispatcher) {
+            if (!keepingConnections) {
+                restartJob?.cancel()
+            } else if (engine == null) {
+                // A previous attempt may have failed before the service got its lease.
+                runCatching { ensureStartedLocked() }.onFailure { retryStartup(it) }
+            }
+            updatePeerWatch()
+            scheduleReconnect()
+        }
+    }
+
+    private fun updatePeerWatch() {
+        val persistent = keepingConnections
+        engine?.setPeerWatch(isForeground() || persistent, persistent)
+    }
+
+    fun setForeground(value: Boolean) {
+        foreground.set(value)
+        scope.launch(lifecycleDispatcher) {
+            updatePeerWatch()
+            if (value) {
+                if (keepingConnections && devices.value.any { !it.connected }) {
+                    acquireMulticastLock()
+                    engine?.probe()
+                }
+                scheduleReconnect()
+            } else if (!keepingConnections) {
+                reconnectJob?.cancel()
+            }
+        }
+    }
+
+    // After sleep or a network handover, the old sockets can stay unusable
+    // even after Android reports connectivity. Give normal dialing a full
+    // attempt, then reopen once if there are no transfers or other users.
+    private fun scheduleReconnect() {
+        reconnectJob?.cancel()
+        if (!isForeground() && !keepingConnections) return
+        reconnectJob = scope.launch(lifecycleDispatcher) {
+            delay(25_000L)
+            val current = engine ?: return@launch
+            if (!isForeground() && !keepingConnections) return@launch
+            if (hasPendingWork || current.isBusy()) return@launch
+            val otherWork = synchronized(leasesLock) {
+                leases.any { it.tag != "MainActivity" && it !== connectionLease }
+            }
+            if (otherWork) return@launch
+            if (appContext.getSystemService(ConnectivityManager::class.java)?.activeNetwork == null) return@launch
+            val peers = current.devices()
+            if (peers.any { it.connected } ||
+                peers.none { it.kind == DeviceKind.LAPTOP || it.kind == DeviceKind.DESKTOP } ||
+                current.transfers().any { !it.phase.isFinal() }
+            ) return@launch
+            Log.i(TAG, "Reopening network connections after a stalled connection")
+            val recent = _transfers.value
+            stopLocked()
+            runCatching {
+                ensureStartedLocked()
+                _transfers.value = (_transfers.value + recent).distinctBy { it.id }
+            }.onFailure { retryStartup(it) }
+        }
+    }
+
+    private fun retryStartup(error: Throwable) {
+        Log.e(TAG, "Failed to start engine", error)
+        if (!keepingConnections || restartJob?.isActive == true) return
+        restartJob = scope.launch(lifecycleDispatcher) {
+            var pause = 5_000L
+            while (keepingConnections && engine == null) {
+                delay(pause)
+                if (!keepingConnections || engine != null) return@launch
+                if (runCatching { ensureStartedLocked() }.isSuccess) return@launch
+                pause = (pause * 2).coerceAtMost(600_000L)
+            }
+        }
+    }
 
     inner class Lease internal constructor(val tag: String) : AutoCloseable {
         private val closed = AtomicBoolean(false)
@@ -152,7 +248,7 @@ class Core(context: Context) {
         if (shouldStart) {
             scope.launch(lifecycleDispatcher) {
                 runCatching { ensureStartedLocked() }
-                    .onFailure { Log.e(TAG, "Failed to start engine", it) }
+                    .onFailure { retryStartup(it) }
             }
         }
         return lease
@@ -228,6 +324,7 @@ class Core(context: Context) {
             throw t
         }
         engine = instance
+        updatePeerWatch()
 
         val currentDevices = runCatching { instance.devices() }.getOrDefault(emptyList())
         val currentTransfers = runCatching { instance.transfers().reversed() }.getOrDefault(emptyList())
@@ -266,9 +363,11 @@ class Core(context: Context) {
     }
 
     private fun publishDevices(list: List<Device>) {
+        val firstPair = _devices.value.isEmpty() && list.isNotEmpty()
         _devices.value = list
         Shortcuts.update(appContext, list)
         writeDeviceCacheIfChanged(appContext, list)
+        if (firstPair && isForeground()) ConnectionService.refresh(appContext)
     }
 
     private fun publishFeatures(features: Features) {
@@ -288,7 +387,7 @@ class Core(context: Context) {
         }
 
         override fun onDevicesChanged() {
-            scope.launch(Dispatchers.IO) {
+            scope.launch(lifecycleDispatcher) {
                 val selo = engine ?: return@launch
                 val list = runCatching { selo.devices() }.getOrNull() ?: return@launch
                 publishDevices(list)
@@ -296,7 +395,7 @@ class Core(context: Context) {
         }
 
         override fun onPaired(device: Device) {
-            scope.launch(Dispatchers.IO) {
+            scope.launch(lifecycleDispatcher) {
                 val selo = engine
                 if (selo != null) {
                     val list = runCatching { selo.devices() }.getOrNull()
@@ -365,7 +464,7 @@ class Core(context: Context) {
     }
 
     private fun handleTransferSideEffects(transfer: Transfer) {
-        if (transfer.incoming && transfer.phase == Phase.ACTIVE && !TransferService.isRunning) {
+        if (transfer.phase == Phase.ACTIVE && !TransferService.isRunning) {
             try {
                 TransferService.start(appContext)
             } catch (_: Throwable) {
@@ -518,7 +617,7 @@ class Core(context: Context) {
         block: (Selo) -> Unit,
     ) {
         pendingWork.incrementAndGet()
-        if (keepAliveService) {
+        if (keepAliveService && !keepingConnections) {
             runCatching { TransferService.startForBurst(appContext) }
                 .onFailure { Log.w(TAG, "Could not start TransferService for $tag", it) }
         }
@@ -546,11 +645,20 @@ class Core(context: Context) {
         }
     }
 
+    @Synchronized
     private fun markBurst() {
         lastBurstAt = SystemClock.elapsedRealtime()
-        // Bounded by its timeout and released with the engine. Without it the CPU may sleep
-        // halfway and leave the link open until something else wakes the phone.
+        // A persistent connection outlives the event. Release the CPU as soon
+        // as the burst settles even when nobody closes the engine.
         burstWakeLock.acquire(BURST_MAX_MS + STOP_GRACE_MS)
+        burstReleaseJob?.cancel()
+        burstReleaseJob = scope.launch {
+            delay(STOP_GRACE_MS)
+            awaitBurstDelivery()
+            synchronized(this@Core) {
+                if (burstReleaseJob === coroutineContext[Job]) releaseBurstWakeLock()
+            }
+        }
     }
 
     /** Shares [text] with [deviceIds], or with every device, reporting whether at least one peer received it. */
@@ -562,7 +670,7 @@ class Core(context: Context) {
         onResult: (Boolean) -> Unit = {},
     ) {
         pendingWork.incrementAndGet()
-        if (keepAliveService) {
+        if (keepAliveService && !keepingConnections) {
             runCatching { TransferService.startForBurst(appContext) }
                 .onFailure { Log.w(TAG, "Could not start TransferService for clipboard", it) }
         }
@@ -679,10 +787,6 @@ class Core(context: Context) {
             selo.name()
         }
         _name.value = updated
-    }
-
-    suspend fun probe() {
-        withEngine("probe") { it.probe() }
     }
 
     suspend fun syncNow() {
@@ -818,6 +922,14 @@ class Core(context: Context) {
     }
 
     private fun acquireMulticastLock() {
+        // Only disable Wi-Fi multicast filtering during initial LAN discovery
+        // and network handovers. Established links are unicast.
+        multicastReleaseJob?.cancel()
+        multicastReleaseJob = scope.launch(lifecycleDispatcher) {
+            delay(25_000L)
+            releaseMulticastLock()
+        }
+        if (multicastLock != null) return
         runCatching {
             val wifi = appContext.getSystemService(WifiManager::class.java) ?: return
             multicastLock = wifi.createMulticastLock("selo-mdns").apply {
@@ -828,6 +940,8 @@ class Core(context: Context) {
     }
 
     private fun releaseMulticastLock() {
+        multicastReleaseJob?.cancel()
+        multicastReleaseJob = null
         try {
             multicastLock?.let { if (it.isHeld) it.release() }
         } catch (_: Throwable) {
@@ -843,15 +957,14 @@ class Core(context: Context) {
         runCatching {
             val cm = appContext.getSystemService(ConnectivityManager::class.java) ?: return
             val stateLock = Any()
-            var currentNetwork: Network? = null
+            // Ignore the callback's initial snapshot, but do notify the engine
+            // when a network appears after a period without one.
+            var currentNetwork: Network? = cm.activeNetwork
             var currentLinks: List<String>? = null
             val callback = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
                     val notify = synchronized(stateLock) {
-                        if (currentNetwork == null) {
-                            currentNetwork = network
-                            false
-                        } else if (currentNetwork != network) {
+                        if (currentNetwork != network) {
                             currentNetwork = network
                             currentLinks = null
                             true
@@ -866,9 +979,7 @@ class Core(context: Context) {
                     val snapshot = listOfNotNull(linkProperties.interfaceName) +
                         linkProperties.linkAddresses.map { it.toString() }.sorted()
                     val notify = synchronized(stateLock) {
-                        if (currentNetwork == null) {
-                            currentNetwork = network
-                        }
+                        if (currentNetwork != network) return
                         if (currentLinks == null) {
                             currentLinks = snapshot
                             false
@@ -912,11 +1023,13 @@ class Core(context: Context) {
 
     private fun scheduleNetworkChanged() {
         networkNotifyJob?.cancel()
-        networkNotifyJob = scope.launch(Dispatchers.IO) {
+        networkNotifyJob = scope.launch(lifecycleDispatcher) {
             delay(250L)
             val current = engine ?: return@launch
+            acquireMulticastLock()
             runCatching { current.networkChanged() }
                 .onFailure { Log.w(TAG, "networkChanged failed", it) }
+            scheduleReconnect()
         }
     }
 
@@ -986,6 +1099,7 @@ class Core(context: Context) {
                                 name = obj.getString("name"),
                                 kind = kind,
                                 connected = false,
+                                versionNote = obj.optString("versionNote"),
                                 share = Features(
                                     clipboard = obj.optBoolean("shareClipboard", true),
                                     notifications = obj.optBoolean("shareNotifications", true),
@@ -1006,6 +1120,7 @@ class Core(context: Context) {
                         put("id", device.id)
                         put("name", device.name)
                         put("kind", device.kind.name)
+                        put("versionNote", device.versionNote)
                         put("shareClipboard", device.share.clipboard)
                         put("shareNotifications", device.share.notifications)
                         put("shareCalls", device.share.calls)
