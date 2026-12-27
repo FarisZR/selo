@@ -2,12 +2,16 @@ name: macOS
 
 on:
   push:
-    branches: [main, "bb/build-a-native-macos-client-for-cello-thr_26x4wf2d4p"]
+    branches: [main]
   pull_request:
     paths: ["macos/**", "crates/engine/**", "crates/ffi/**", "Cargo.*", ".github/workflows/macos.yml"]
 
 permissions:
   contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   app:
@@ -18,21 +22,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
-      - uses: actions/cache/restore@v5
-        id: native
-        with:
-          path: macos/build
-          key: swift-${{ runner.arch }}-${{ hashFiles('Cargo.*', 'crates/engine/**', 'crates/ffi/**', 'macos/native.sh') }}
-      - if: steps.native.outputs.cache-hit != 'true'
-        run: macos/native.sh
-      - uses: actions/cache/save@v5
-        if: steps.native.outputs.cache-hit != 'true'
-        with:
-          path: macos/build
-          key: ${{ steps.native.outputs.cache-primary-key }}
-      - run: echo 'SELO_NATIVE_BUILT=1' >> "$GITHUB_ENV"
-      - run: swiftc -typecheck -whole-module-optimization -I macos/build macos/build/SeloEngine.swift macos/Events.swift macos/App/*.swift
       - run: macos/build.sh
+      - run: echo 'SELO_NATIVE_BUILT=1' >> "$GITHUB_ENV"
       - run: macos/screenshots.sh
         timeout-minutes: 3
       - uses: actions/upload-artifact@v6
