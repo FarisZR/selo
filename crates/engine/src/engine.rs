@@ -434,7 +434,8 @@ impl Engine {
         }
         let mut prepared = Vec::new();
         let mut dirs = Vec::new();
-        let prepare = || -> Result<_> {
+        let mut ids = Vec::new();
+        let queue = || -> Result<()> {
             for &peer in peers {
                 let id = new_id();
                 let dir = self.spool_dir().join(&id);
@@ -452,16 +453,18 @@ impl Engine {
                 }
                 prepared.push((peer, id, sources));
             }
-            Ok(prepared)
+            for (peer, id, sources) in prepared {
+                ids.push(self.inner.enqueue(peer, id, sources, None)?);
+            }
+            Ok(())
         };
-        let jobs = prepare().inspect_err(|_| {
-            for dir in dirs {
+        queue().inspect_err(|_| {
+            // Unpairing can race preparation. Keep only links owned by jobs.
+            for dir in &dirs[ids.len()..] {
                 let _ = std::fs::remove_dir_all(dir);
             }
         })?;
-        jobs.into_iter()
-            .map(|(peer, id, sources)| self.inner.enqueue(peer, id, sources, None))
-            .collect()
+        Ok(ids)
     }
 
     pub fn send_text_many(&self, peers: &[EndpointId], text: String) -> Result<Vec<String>> {
