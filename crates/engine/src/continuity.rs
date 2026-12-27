@@ -33,6 +33,7 @@ pub(crate) struct Continuity {
 
 struct LastClipboard {
     event: ClipboardEvent,
+    recipients: Option<Vec<EndpointId>>,
     /// Setting the system clipboard reports it as a new copy. Recognising the
     /// text is what keeps two devices from sending it back and forth.
     hash: [u8; 32],
@@ -151,6 +152,7 @@ impl Engine {
         if !is_shareable(&text) || (!explicit && !self.features().clipboard) {
             return Ok(None);
         }
+        let recipients = targets.clone();
         let targets = match targets {
             Some(ids) => {
                 self.inner.check_paired(&ids)?;
@@ -178,6 +180,7 @@ impl Engine {
                 origin: self.id(),
             };
             *last = Some(LastClipboard {
+                recipients,
                 event: ClipboardEvent {
                     peer: self.id(),
                     peer_name: from_name.clone(),
@@ -326,9 +329,18 @@ impl Inner {
 
     /// What a greeting carries for a device that was away.
     pub fn clipboard_for_greeting(&self, peer: &EndpointId) -> Option<Clipboard> {
-        self.latest_clipboard()
-            .filter(|_| self.features().clipboard && self.allows_peer(peer, |f| f.clipboard))
-            .map(|event| event.item)
+        if !self.features().clipboard || !self.allows_peer(peer, |f| f.clipboard) {
+            return None;
+        }
+        // Only the origin knows which devices were selected for this copy.
+        let last = self.continuity.clipboard.lock().unwrap();
+        let last = last.as_ref()?;
+        (last.event.item.origin == self.id()
+            && last
+                .recipients
+                .as_ref()
+                .is_none_or(|ids| ids.contains(peer)))
+        .then(|| last.event.item.clone())
     }
 
     // Sending
@@ -482,6 +494,7 @@ impl Inner {
             }
             *last = Some(LastClipboard {
                 event: event.clone(),
+                recipients: None,
                 hash,
             });
         }

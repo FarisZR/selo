@@ -31,7 +31,7 @@ use crate::{
     proto::{
         self, ALPN_INTRO, ALPN_LINK, ALPN_PAIR, DeviceInfo, Msg, TOPIC_WAKE, Wake, WakeTarget,
     },
-    store::{Queued, QueuedFile, Store, clean_name, load_or_create_key},
+    store::{Queued, Store, clean_name, load_or_create_key},
     transfer::Job,
     wake::{self, PushResult, Urgency},
 };
@@ -198,12 +198,17 @@ impl Engine {
             started: tokio::time::Instant::now(),
             shutdown: CancellationToken::new(),
         });
+        // No transfer may rewrite the queue until the entire batch is in memory.
+        if !queue.is_empty() {
+            let pending: Vec<_> = queue.into_iter().filter_map(|q| inner.resume(q)).collect();
+            inner.save_queue();
+            for job in pending {
+                tokio::spawn(inner.clone().run_outgoing(job));
+            }
+        }
         tokio::spawn(inner.clone().accept_loop());
         if matches!(inner.config.network, Network::Internet { .. }) {
             tokio::spawn(inner.clone().watch_relay());
-        }
-        for queued in queue {
-            inner.resume(queued);
         }
         Ok(Self { inner })
     }
@@ -1645,33 +1650,41 @@ impl Inner {
         Ok(id)
     }
 
-    fn resume(self: &Arc<Self>, queued: Queued) {
+    fn resume(&self, queued: Queued) -> Option<Arc<Job>> {
+        let name = if queued.once.is_some() {
+            "Guest".to_owned()
+        } else {
+            self.store.lock().unwrap().peer(&queued.peer)?.name.clone()
+        };
         let sources: Result<Vec<_>> = queued
             .files
             .iter()
-            .map(|f| Source::open(&f.path, f.name.clone()))
-            .collect();
-        match sources {
-            Ok(sources) => {
-                if let Err(e) =
-                    self.enqueue(queued.peer, queued.id, sources, queued.text, queued.once)
-                {
-                    warn!("dropping a queued transfer: {e:#}");
+            .map(|f| {
+                let source = Source::open(&f.path, f.name.clone())?;
+                if f.version.as_ref().is_some_and(|v| v != &source.version) {
+                    bail!("{} changed. Send it again.", f.name);
                 }
-            }
+                Ok(source)
+            })
+            .collect();
+        let job = match sources {
+            Ok(files) => Job::outgoing(
+                queued.id,
+                queued.peer,
+                name,
+                files,
+                queued.text,
+                queued.once,
+            ),
             Err(e) => {
-                let name = self
-                    .store
-                    .lock()
-                    .unwrap()
-                    .peer(&queued.peer)
-                    .map(|p| p.name.clone())
-                    .unwrap_or_default();
                 let job = Job::outgoing(queued.id, queued.peer, name, Vec::new(), None, None);
                 self.add_job(job.clone());
                 job.fail(self, format!("{e:#}"));
+                return None;
             }
-        }
+        };
+        self.add_job(job.clone());
+        Some(job)
     }
 
     pub fn add_job(&self, job: Arc<Job>) {
@@ -1723,13 +1736,6 @@ pub fn wake_is_ready_notice(body: &[u8]) -> bool {
 
 pub(crate) fn spool_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("spool")
-}
-
-pub(crate) fn queued_file(path: &Path, name: &str) -> QueuedFile {
-    QueuedFile {
-        path: path.to_owned(),
-        name: name.to_owned(),
-    }
 }
 
 pub(crate) fn is_not_paired(conn: &Connection) -> bool {

@@ -8,6 +8,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
 
 use crate::proto::OfferFile;
 
@@ -16,11 +17,21 @@ use crate::proto::OfferFile;
 pub const PARTIAL_DIR: &str = ".selo-partial";
 const PARTIAL_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
 
+/// A reopened path may now refer to a different file.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct FileVersion {
+    size: u64,
+    modified: Option<SystemTime>,
+    #[cfg(unix)]
+    inode: u64,
+}
+
 /// One file to send, opened up front so that later changes to permissions or
 /// names do not break a transfer that is already queued.
 #[derive(Debug)]
 pub struct Source {
     pub file: File,
+    pub(crate) version: FileVersion,
     pub name: String,
     pub size: u64,
     pub mtime: Option<u64>,
@@ -40,6 +51,12 @@ impl Source {
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
             .map(|d| d.as_secs());
         Ok(Self {
+            version: FileVersion {
+                size: meta.len(),
+                modified: meta.modified().ok().filter(|t| *t >= UNIX_EPOCH),
+                #[cfg(unix)]
+                inode: std::os::unix::fs::MetadataExt::ino(&meta),
+            },
             size: meta.len(),
             file,
             name,
@@ -58,6 +75,7 @@ impl Source {
     pub fn try_clone(&self) -> Result<Self> {
         Ok(Self {
             file: self.file.try_clone()?,
+            version: self.version.clone(),
             name: self.name.clone(),
             size: self.size,
             mtime: self.mtime,

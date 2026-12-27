@@ -493,3 +493,19 @@ async fn direct_transfer_works_with_the_saved_relay_offline() {
     phone.shutdown().await;
     laptop.engine.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn restart_does_not_send_replacement_files() {
+    let (mut a, b) = paired().await;
+    b.engine.shutdown().await;
+    let path = a.file("report", b"selected");
+    a.engine
+        .send_paths(b.engine.id(), std::slice::from_ref(&path))
+        .unwrap();
+    std::fs::rename(&path, path.with_extension("old")).unwrap();
+    a.file("report", b"different contents");
+    a.restart("Ana").await;
+    let item = a.engine.transfers().pop().unwrap();
+    assert_eq!(item.phase, Phase::Failed);
+    assert!(item.error.as_ref().unwrap().contains("changed"));
+}

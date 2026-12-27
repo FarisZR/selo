@@ -1128,3 +1128,22 @@ fn older_notifications_keep_their_package_identity() {
     .unwrap();
     assert_eq!(old.clamped().app_id, "org.example.chat");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_targeted_clipboard_stays_private_on_reconnect() {
+    let [a, b, mut c] = mesh().await;
+    c.engine.shutdown().await;
+    a.engine
+        .set_clipboard("only for Ben".into(), Some(vec![b.id()]), true)
+        .unwrap();
+    eventually("Ben receives it", || b.engine.latest_clipboard().is_some()).await;
+    c.engine = start("Cleo", c.home.path()).await;
+    let mut events = c.engine.events();
+    c.engine.probe();
+    eventually("both peers reconnected", || {
+        c.engine.peers().iter().all(|p| p.connected)
+    })
+    .await;
+    stays_quiet(&mut events, is_clipboard).await;
+    assert!(c.engine.latest_clipboard().is_none());
+}

@@ -112,6 +112,8 @@ pub struct Queued {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QueuedFile {
+    #[serde(default)]
+    pub version: Option<crate::files::FileVersion>,
     pub path: PathBuf,
     pub name: String,
 }

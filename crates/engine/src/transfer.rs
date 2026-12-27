@@ -22,10 +22,10 @@ use tracing::{debug, info};
 
 use crate::{
     Direction, Event, Phase, Source, Transfer,
-    engine::{Inner, NotPaired, is_not_paired, queued_file, spool_dir},
+    engine::{Inner, NotPaired, is_not_paired, spool_dir},
     files,
     proto::{self, Msg, Offer, OfferFile, RESET_CANCELLED},
-    store::Queued,
+    store::{Queued, QueuedFile},
 };
 
 const CHUNK: usize = 256 * 1024;
@@ -227,7 +227,13 @@ impl Job {
         let sources = self.sources.lock().unwrap().clone();
         let files = sources
             .iter()
-            .map(|s| s.path.as_deref().map(|p| queued_file(p, &s.name)))
+            .map(|s| {
+                Some(QueuedFile {
+                    version: Some(s.version.clone()),
+                    path: s.path.clone()?,
+                    name: s.name.clone(),
+                })
+            })
             .collect::<Option<Vec<_>>>()?;
         Some(Queued {
             once: self.once.clone(),
