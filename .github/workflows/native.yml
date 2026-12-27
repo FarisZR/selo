@@ -2,49 +2,174 @@ name: CI
 
 on:
   push:
-    branches: [main, "feature/**", "fix/**"]
+    branches: [main]
+    paths: &sources
+      - 'Cargo.*'
+      - '.cargo/**'
+      - 'rust-toolchain*'
+      - rustfmt.toml
+      - 'crates/**'
+      - 'linux/**'
+      - 'android/**'
+      - 'macos/**'
+      - 'windows/**'
+      - tests/cli.py
+      - 'tests/flatpak*'
+      - tests/plasma.sh
+      - '.github/actions/linux/**'
+      - .github/ci.py
+      - .github/test_ci.py
+      - .github/workflows/native.yml
+      - '!**/*.md'
+      - '!**/.gitignore'
   pull_request:
+    paths: *sources
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  engine:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      checks: ${{ steps.select.outputs.checks }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          sparse-checkout: .github
+      - run: python3 -B .github/test_ci.py
+      - id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/ci.py
+
+  linux:
+    needs: changes
+    if: fromJSON(needs.changes.outputs.checks).fmt || fromJSON(needs.changes.outputs.checks).desktop || fromJSON(needs.changes.outputs.checks).cli
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
+        # Reuse per-OS test dependencies, separate from the release jobs.
+        with: &test-cache
+          shared-key: engine
       - run: cargo fmt --check
-        if: runner.os == 'Linux'
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-        if: runner.os == 'Linux'
-      - run: cargo test -p selo-engine
-      - run: cargo test -p selo
-        if: runner.os == 'Linux'
-
-  linux:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release -p selo
+        if: fromJSON(needs.changes.outputs.checks).fmt
+      - run: cargo clippy --locked ${{ fromJSON(needs.changes.outputs.checks).lint }} --all-targets -- -D warnings
+        if: fromJSON(needs.changes.outputs.checks).lint
+      - run: cargo test --locked -p selo -p selo-commands ${{ fromJSON(needs.changes.outputs.checks).engine && '-p selo-engine' || '' }}
+        if: fromJSON(needs.changes.outputs.checks).cli || fromJSON(needs.changes.outputs.checks).engine
+      - run: cargo build --locked -p selo
+        if: fromJSON(needs.changes.outputs.checks).cli || fromJSON(needs.changes.outputs.checks).desktop
+      - run: python3 tests/cli.py target/debug/selo
+        if: fromJSON(needs.changes.outputs.checks).cli
       - uses: ./.github/actions/linux
+        if: fromJSON(needs.changes.outputs.checks).desktop
         with:
           arch: x86_64
+          test-binary: target/debug/selo
+
+  macos:
+    needs: changes
+    if: fromJSON(needs.changes.outputs.checks).mac
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check Swift, scripts and release tests
+        run: |
+          python3 -B -m unittest discover -s macos/Tests -p 'test_*.py'
+          for script in macos/*.sh; do bash -n "$script"; done
+          swiftc -frontend -parse -D SPARKLE macos/*.swift macos/App/*.swift
+      - uses: dtolnay/rust-toolchain@stable
+        if: fromJSON(needs.changes.outputs.checks).engine
+      - uses: Swatinem/rust-cache@v2
+        if: fromJSON(needs.changes.outputs.checks).engine
+        with: *test-cache
+      - run: cargo test --locked -p selo-engine
+        if: fromJSON(needs.changes.outputs.checks).engine
+
+  windows:
+    needs: changes
+    if: fromJSON(needs.changes.outputs.checks).win_engine || fromJSON(needs.changes.outputs.checks).windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      # UI-only changes can use an exact match without restoring a Rust target directory.
+      - uses: actions/cache@v4
+        id: dll
+        if: fromJSON(needs.changes.outputs.checks).win_dll
+        with:
+          path: ${{ runner.temp }}/selo_windows.dll
+          key: win-x64-dev-${{ hashFiles('Cargo.*', '.cargo/**', 'rust-toolchain*', 'crates/engine/**', 'windows/native/**') }}
+      - uses: dtolnay/rust-toolchain@stable
+        if: &rust fromJSON(needs.changes.outputs.checks).win_engine || fromJSON(needs.changes.outputs.checks).win_native || (fromJSON(needs.changes.outputs.checks).win_dll && steps.dll.outputs.cache-hit != 'true')
+      - uses: Swatinem/rust-cache@v2
+        if: *rust
+        with: *test-cache
+      - run: cargo test --locked -p selo-engine ${{ github.event_name != 'workflow_dispatch' && '--lib files::' || '' }}
+        if: fromJSON(needs.changes.outputs.checks).win_engine
+      - uses: actions/setup-dotnet@v4
+        if: fromJSON(needs.changes.outputs.checks).windows
+        with:
+          dotnet-version: 10.0.x
+      - name: Install Inno Setup if needed
+        if: fromJSON(needs.changes.outputs.checks).win_package
+        run: |
+          if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --version=6.5.4 -y --no-progress
+          }
+      - name: Build the test DLL
+        if: fromJSON(needs.changes.outputs.checks).win_dll && steps.dll.outputs.cache-hit != 'true'
+        run: |
+          # Build the DLL and its test harness together so they share dependencies.
+          cargo build --locked -p selo-windows ${{ fromJSON(needs.changes.outputs.checks).win_native && '--all-targets' || '' }}
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item target/debug/selo_windows.dll $env:RUNNER_TEMP
+      - run: cargo test --locked -p selo-windows
+        if: fromJSON(needs.changes.outputs.checks).win_native
+      - name: Build the Windows client
+        if: fromJSON(needs.changes.outputs.checks).win_app
+        run: |
+          $options = @{}
+          if ('${{ github.event_name }}' -ne 'workflow_dispatch') {
+            $options.TestLibrary = "$env:RUNNER_TEMP/selo_windows.dll"
+            $options.Version = '1.2.3'
+          }
+          ./windows/build.ps1 @options ${{ fromJSON(needs.changes.outputs.checks).win_package && '-Installer' || '' }}
+      - name: Check signed updates
+        if: fromJSON(needs.changes.outputs.checks).win_updates
+        run: dotnet run --project windows/sign -- --test
+      - name: Exercise transfers between two processes
+        if: fromJSON(needs.changes.outputs.checks).win_bridge
+        run: |
+          $dll = if ('${{ github.event_name }}' -eq 'workflow_dispatch') { "target/release" } else { $env:RUNNER_TEMP }
+          dotnet run --project windows/tests "-p:NativeLibrary=$((Resolve-Path $dll).Path)/selo_windows.dll"
+      - name: Check startup and shutdown
+        if: fromJSON(needs.changes.outputs.checks).win_app
+        run: ./windows/tests/Smoke.ps1 ${{ github.event_name != 'workflow_dispatch' && '-Check' || '' }} ${{ !fromJSON(needs.changes.outputs.checks).win_package && '-SkipInstaller' || '' }}
+        shell: powershell
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: selo-windows-x86_64
+          path: dist/selo-windows*
+          if-no-files-found: error
 
   android:
+    needs: changes
+    if: fromJSON(needs.changes.outputs.checks).android
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -52,14 +177,19 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+      - uses: actions/cache@v4
+        id: jni
+        with:
+          path: android/app/build/generated/native/debug
+          key: android-arm64-debug-${{ hashFiles('Cargo.*', '.cargo/**', 'rust-toolchain*', 'crates/engine/**', 'crates/ffi/**', 'android/native.sh', 'android/app/build.gradle.kts') }}
       - uses: dtolnay/rust-toolchain@stable
+        if: steps.jni.outputs.cache-hit != 'true'
         with:
-          targets: aarch64-linux-android, armv7-linux-androideabi, x86_64-linux-android
+          targets: aarch64-linux-android
       - uses: Swatinem/rust-cache@v2
-      - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew assembleRelease lintRelease
-        working-directory: android
-      - uses: actions/upload-artifact@v4
+        if: steps.jni.outputs.cache-hit != 'true'
         with:
-          name: selo-android
-          path: android/app/build/outputs/apk/release/*.apk
+          shared-key: android-debug
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew -Pselo.abis=arm64-v8a assembleDebug lintDebug ${{ steps.jni.outputs.cache-hit == 'true' && '-x buildNativeDebug' || '' }}
+        working-directory: android

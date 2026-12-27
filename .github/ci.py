@@ -1,0 +1,96 @@
+"""Choose checks for the source files affected by this push or pull request."""
+import json
+import os
+import subprocess
+from pathlib import Path
+
+
+def checks(paths, full=False):
+    paths = [p for p in paths if not p.endswith((".md", "/.gitignore")) and not p.startswith("docs/")]
+
+    def changed(*prefixes):
+        return full or any(p.startswith(prefixes) for p in paths)
+
+    engine = changed("crates/engine/", "Cargo.toml", "Cargo.lock", ".cargo/", "rust-toolchain")
+    cli = changed("crates/commands/", "crates/selo/", "tests/cli.py")
+    ffi = changed("crates/ffi/")
+    desktop = changed("linux/", "tests/flatpak", "tests/plasma.sh", ".github/actions/linux/")
+    native = changed("windows/native/")
+
+    lint = []
+    if engine:
+        lint.append("selo-engine")
+    if engine or cli:
+        lint.extend(["selo", "selo-commands"])
+    if engine or ffi:
+        lint.append("selo-ffi")
+    if native:
+        lint.append("selo-windows")
+
+    package = changed("windows/build.ps1", "windows/Selo.iss", "windows/tests/Smoke.ps1")
+    bridge = native or changed("windows/app/Engine.cs") or any(
+        p.startswith("windows/tests/") and p != "windows/tests/Smoke.ps1" for p in paths
+    )
+    app = native or package or changed("windows/app/", "windows/updates/")
+    updates = package or changed("windows/sign/", "windows/updates/", "windows/app/Updates.cs")
+
+    return {
+        "engine": engine,
+        "cli": cli,
+        "lint": " ".join(f"-p {crate}" for crate in lint),
+        "desktop": desktop,
+        "fmt": changed("rustfmt.toml", "crates/") or engine or native,
+        "mac": changed("macos/"),
+        "android": ffi or changed("android/"),
+        "windows": app or bridge or updates,
+        # The engine's Windows-specific reads and path handling live here.
+        "win_engine": changed("crates/engine/src/files.rs"),
+        "win_dll": (app or bridge) and not full,
+        "win_native": native,
+        "win_bridge": bridge,
+        "win_app": app,
+        "win_updates": updates,
+        "win_package": package,
+    }
+
+
+def changed_paths(start, end):
+    # A push can span more commits than the shallow checkout contains.
+    if subprocess.call(["git", "cat-file", "-e", start]):
+        subprocess.run(["git", "fetch", "--no-tags", "--depth=1", "origin", start], check=True)
+    files = subprocess.check_output(["git", "diff", "--name-only", "--no-renames", "-z", start, end])
+    return set(os.fsdecode(files).split("\0")) - {""}
+
+
+def affected(event):
+    before = event.get("before")
+    pr = event.get("pull_request")
+    if not pr:
+        if before == "0" * 40:
+            before = subprocess.check_output(["git", "mktree"], input=b"").decode().strip()
+        return changed_paths(before, "HEAD")
+
+    # Compare the test merge with its first parent to exclude changes from main.
+    paths = changed_paths(pr["base"]["sha"], "HEAD")
+    if event["action"] == "synchronize" and before:
+        endpoint = (f'repos/{os.environ["GITHUB_REPOSITORY"]}/actions/workflows/native.yml/runs'
+                    f'?event=pull_request&head_sha={before}&status=success')
+        try:
+            runs = json.loads(subprocess.check_output(["gh", "api", endpoint]))["workflow_runs"]
+            if any(item["number"] == pr["number"]
+                   for run in runs for item in run["pull_requests"]):
+                delta = changed_paths(before, pr["head"]["sha"])
+                if not delta.intersection({".github/ci.py", ".github/workflows/native.yml"}):
+                    paths &= delta
+        except subprocess.CalledProcessError:
+            print("Previous run unavailable. Checking the full pull request.")
+    return paths
+
+
+if __name__ == "__main__":
+    event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+    full = os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch"
+    selected = checks([] if full else affected(event), full=full)
+    print(", ".join(name for name, run in selected.items() if run) or "No build needed")
+    with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+        print("checks=" + json.dumps(selected), file=output)
