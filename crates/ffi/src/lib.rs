@@ -448,6 +448,12 @@ impl Selo {
         self.engine.push_call(call.into());
     }
 
+    pub fn end_call_on(&self, device: String, id: String) -> Result<()> {
+        let _guard = self.runtime.enter();
+        self.engine.end_call_on(parse_id(&device)?, id);
+        Ok(())
+    }
+
     pub fn cancel(&self, transfer: String) {
         self.engine.cancel(&transfer);
     }

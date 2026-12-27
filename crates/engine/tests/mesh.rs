@@ -559,6 +559,24 @@ async fn notifications_mirror_and_dismiss_both_ways() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn clearing_one_call_alert_leaves_other_peers_alone() {
+    let [a, b, c] = devices(["Ana", "Ben", "Cam"]).await;
+    pair(&a, &b).await;
+    pair(&a, &c).await;
+    let mut ben = b.engine.events();
+    let mut cam = c.engine.events();
+    a.engine.end_call_on(b.id(), "call".into());
+    let alert = until(&mut ben, |event| match event {
+        Event::Call(c) => Some(c.call),
+        _ => None,
+    })
+    .await;
+    assert_eq!(alert.id, "call");
+    assert_eq!(alert.phase, CallPhase::Ended);
+    stays_quiet(&mut cam, |e| matches!(e, Event::Call(_))).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn call_alerts_ring_and_end() {
     let [a, b] = devices(["Ana", "Ben"]).await;
     pair(&a, &b).await;
