@@ -1,3 +1,4 @@
+import ServiceManagement
 import SwiftUI
 
 enum Panel: Identifiable {
@@ -38,14 +39,17 @@ final class Client: ObservableObject {
 
     func clearFinished() {
         transfers.removeAll(where: \.finished)
-        run { $0.clearFinished() }
+        run { try $0.perform(.clear) }
     }
 
     let downloads = URL.downloadsDirectory.appending(path: "Selo")
     let alerts = Alerts()
+    #if SPARKLE
+    let updates = Updates()
+    #endif
     var showWindow: () -> Void = {}
     private let worker = DispatchQueue(label: "Selo.engine", qos: .userInitiated)
-    private var engine: Selo?
+    private var engine: Remote?
     private var stopping = false
     private var statusTask: Task<Void, Never>?
     private var clipboardTimer: Timer?
@@ -53,39 +57,64 @@ final class Client: ObservableObject {
 
     func start() {
         startupFailure = nil
-        let data = URL.applicationSupportDirectory.appending(path: "Selo")
-        let downloads = downloads
-        // Deliver callbacks after the startup snapshot on the same serial queue.
-        let events = Events { [weak self, worker] event in
-            worker.async { [weak self] in
-                DispatchQueue.main.async { self?.handle(event) }
+        let agent = SMAppService.agent(plistName: serviceName + ".plist")
+        Task {
+            do {
+                let defaults = UserDefaults.standard
+                let version = buildVersion
+                if agent.status == .enabled, defaults.string(forKey: "agentVersion") != version {
+                    // Replace the running helper when Sparkle or Homebrew replaced the bundle.
+                    try await agent.unregister()
+                }
+                if agent.status == .notRegistered { try agent.register() }
+                guard agent.status == .enabled else {
+                    throw Problem("Allow Selo in System Settings → Login Items, then try again.")
+                }
+                defaults.set(version, forKey: "agentVersion")
+                connect()
+            } catch {
+                startupFailure = message(error)
             }
         }
+    }
+
+    private func connect() {
         worker.async {
+            let connection = AgentConnection(events: { [weak self] event in
+                self?.worker.async { DispatchQueue.main.async { self?.handle(event) } }
+            }, disconnected: { [weak self] in
+                DispatchQueue.main.async {
+                    guard let self, self.ready, !self.stopping else { return }
+                    self.ready = false
+                    self.engine = nil
+                    self.clipboardTimer?.invalidate()
+                    self.clipboardTimer = nil
+                    self.alerts.stop()
+                    self.start()
+                }
+            })
             do {
-                let engine = try Selo.start(dataDir: data.path, downloadDir: downloads.path,
-                    defaultName: Host.current().localizedName ?? "Mac", kind: .laptop, listener: events)
-                let name = engine.name(), relay = engine.relayUrl(), features = engine.features()
-                let devices = engine.devices(), transfers = engine.transfers()
+                let engine = connection.remote
+                guard try engine.call(.version, as: String.self) == buildVersion else {
+                    throw Problem("Relaunch Selo to finish updating.")
+                }
+                let snapshot = try engine.call(.snapshot, as: Snapshot.self)
                 DispatchQueue.main.async {
                     guard !self.stopping else { return }
                     self.engine = engine
-                    self.name = name
-                    self.relay = relay
-                    self.features = features
-                    self.devices = devices
-                    self.transfers = transfers.reversed()
+                    self.name = snapshot.name
+                    self.relay = snapshot.relay
+                    self.features = snapshot.features
+                    self.devices = snapshot.devices
+                    self.transfers = snapshot.transfers.reversed()
                     self.ready = true
                     print("Selo engine ready")
                     fflush(stdout)
                     self.updateClipboard()
                     self.alerts.start(self)
                 }
-                engine.announceReady()
-                engine.sync()
-                engine.probe()
             } catch {
-                DispatchQueue.main.async { self.startupFailure = Self.message(error) }
+                DispatchQueue.main.async { self.startupFailure = message(error) }
             }
         }
     }
@@ -94,15 +123,13 @@ final class Client: ObservableObject {
         stopping = true
         clipboardTimer?.invalidate()
         alerts.stop()
-        let engine = engine
         self.engine = nil
         worker.async {
-            engine?.stop()
             DispatchQueue.main.async { done() }
         }
     }
 
-    func run<T>(_ work: @escaping (Selo) throws -> T, then finish: @escaping (T) -> Void = { _ in },
+    func run<T>(_ work: @escaping (Remote) throws -> T, then finish: @escaping (T) -> Void = { _ in },
                 failed: @escaping () -> Void = {}) {
         guard let engine else { return }
         worker.async {
@@ -112,15 +139,10 @@ final class Client: ObservableObject {
             } catch {
                 DispatchQueue.main.async {
                     failed()
-                    self.error(Self.message(error))
+                    self.error(message(error))
                 }
             }
         }
-    }
-
-    private static func message(_ error: Error) -> String {
-        if case SeloError.Message(let message) = error { return message }
-        return error.localizedDescription
     }
 
     func error(_ message: String) {
@@ -146,8 +168,16 @@ final class Client: ObservableObject {
     private func handle(_ event: Event) {
         guard !stopping else { return }
         switch event {
+        case .settings(let name, let relay, let features):
+            self.name = name
+            self.relay = relay
+            self.features = features
+            updateClipboard()
+            alerts.checkCalls()
+        case .cleared:
+            transfers.removeAll(where: \.finished)
         case .devices:
-            run({ $0.devices() }, then: { devices in
+            run({ try $0.call(.devices, as: [Device].self) }, then: { devices in
                 self.devices = devices
                 if case .device = self.filter, self.selectedDevice == nil { self.filter = .all }
                 self.updateClipboard()
@@ -165,6 +195,9 @@ final class Client: ObservableObject {
                     transfers.remove(at: i)
                 }
             }
+            #if SPARKLE
+            updates.resumeIfIdle()
+            #endif
             if item.finished || item.phase == .waiting { alerts.transfer(item) }
         case .clipboard(let event):
             if allows(event.deviceId, \.clipboard), canSync(event.text) { copy(event.text) }
@@ -186,12 +219,12 @@ final class Client: ObservableObject {
 
     func save(_ value: Features, device: String?) {
         if let device {
-            run { try $0.setDeviceFeatures(device: device, features: value) }
+            run { try $0.perform(.features(value, device)) }
         } else {
             features = value
             updateClipboard()
             alerts.checkCalls()
-            run { $0.setFeatures(features: value) }
+            run { try $0.perform(.features(value, nil)) }
         }
     }
 
@@ -206,16 +239,7 @@ final class Client: ObservableObject {
     func send(_ files: [URL], text: String = "", to ids: [String], once: String? = nil,
               failed: @escaping () -> Void = {}) {
         let paths = files.map(\.path)
-        run({ engine in
-            if let once {
-                if paths.isEmpty { _ = try engine.sendOnce(code: once, files: [], text: text) }
-                else { _ = try engine.sendPathsOnce(code: once, paths: paths) }
-            } else if paths.isEmpty {
-                _ = try engine.sendTextMany(devices: ids, text: text)
-            } else {
-                _ = try engine.sendPathsMany(devices: ids, paths: paths)
-            }
-        }, then: {
+        run({ try $0.perform(.send(ids, paths, text, once)) }, then: {
             self.panel = nil
             if self.targets != ids || ids.isEmpty { self.filter = .all }
         }, failed: failed)
@@ -253,7 +277,7 @@ final class Client: ObservableObject {
                             "org.nspasteboard.AutoGeneratedType", "com.agilebits.onepassword"]
         guard !privateTypes.contains(where: { board.types?.contains(.init($0)) == true }),
               let text = board.string(forType: .string), board.changeCount == revision, canSync(text) else { return }
-        run { try $0.setClipboard(text: text, devices: nil, explicit: false) }
+        run { try $0.perform(.clipboard(text, nil)) }
     }
 
     func sendClipboard(to ids: [String]) {
@@ -267,10 +291,10 @@ final class Client: ObservableObject {
         Task {
             do {
                 let count = try await Task.detached {
-                    try engine.pushClipboardNow(text: text, devices: ids, explicit: true)
+                    try engine.call(.clipboard(text, ids), as: UInt32.self)
                 }.value
                 flash(count == ids.count ? "Clipboard sent" : "Clipboard sent to \(count) of \(ids.count) devices")
-            } catch { self.error(Self.message(error)) }
+            } catch { self.error(message(error)) }
         }
     }
 }

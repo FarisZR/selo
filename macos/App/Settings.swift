@@ -6,6 +6,7 @@ struct Preferences: View {
     @AppStorage("settingsPane") private var pane = 0
     @State private var savingName = false
     @State private var savingRelay = false
+    @State private var installation: String?
     @State private var name = ""
     @State private var relay = ""
     @State private var login = SMAppService.mainApp.status == .enabled
@@ -32,6 +33,12 @@ struct Preferences: View {
                 } footer: {
                     Text("Enter an HTTPS address or leave blank to use public relays.")
                 }
+                #if !SCREENSHOTS
+                LabeledContent("Command line") {
+                    Button("Install in ~/.local/bin") { installCLI() }
+                        .help("Homebrew already installs the selo command.")
+                }
+                #endif
                 LabeledContent("Save files to") {
                     Button { NSWorkspace.shared.open(client.downloads) } label: {
                         Label("Downloads/Selo", systemImage: "folder")
@@ -66,11 +73,34 @@ struct Preferences: View {
                 }
             }
             .tabItem { Label("Continuity", systemImage: "rectangle.connected.to.line.below") }.tag(1)
+            #if SPARKLE
+            UpdateSettings(updates: client.updates)
+                .tabItem { Label("Updates", systemImage: "arrow.down.circle") }.tag(2)
+            #endif
         }
+        .alert("Command line", isPresented: Binding(get: { installation != nil }, set: { if !$0 { installation = nil } })) {
+            Button("OK") {}
+        } message: { Text(installation ?? "") }
         .formStyle(.grouped)
         .frame(width: 480, height: 350)
         .disabled(!client.ready)
+        .onChange(of: client.name) { if editing != .name { name = client.name } }
+        .onChange(of: client.relay) { if editing != .relay { relay = client.relay } }
         .onChange(of: client.ready, initial: true) { name = client.name; relay = client.relay }
+    }
+
+    private func installCLI() {
+        let files = FileManager.default
+        let dir = files.homeDirectoryForCurrentUser.appending(path: ".local/bin")
+        let link = dir.appending(path: "selo")
+        let command = Bundle.main.bundleURL.appending(path: "Contents/Helpers/selo")
+        do {
+            try files.createDirectory(at: dir, withIntermediateDirectories: true)
+            if link.resolvingSymlinksInPath() != command.resolvingSymlinksInPath() {
+                try files.createSymbolicLink(at: link, withDestinationURL: command)
+            }
+            installation = "Installed ~/.local/bin/selo. Add ~/.local/bin to your PATH if needed."
+        } catch { installation = error.localizedDescription }
     }
 
     private func save(_ field: Field?) {
@@ -81,16 +111,14 @@ struct Preferences: View {
             guard !value.isEmpty, value != client.name else { name = client.name; return }
             savingName = true
             client.run({ engine in
-                engine.setName(name: value)
-                return engine.name()
+                try engine.call(.name(value), as: String.self)
             }, then: { client.name = $0; name = $0; savingName = false })
         case .relay:
             let value = relay.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !savingRelay, value != client.relay else { return }
             savingRelay = true
             client.run({ engine in
-                try engine.setRelayUrl(url: value)
-                return engine.relayUrl()
+                try engine.call(.relay(value), as: String.self)
             }, then: { client.relay = $0; relay = $0; savingRelay = false },
                 failed: { relay = client.relay; savingRelay = false })
         case nil: break
@@ -178,16 +206,16 @@ struct Sharing: View {
         .alert("Remove \(device.name)?", isPresented: $confirm) {
             Button("Cancel", role: .cancel) {}
             Button("Remove", role: .destructive) {
-                client.run({ try $0.unpair(device: device.id) }, then: { client.panel = nil })
+                client.run({ try $0.perform(.unpair(device.id)) }, then: { client.panel = nil })
             }
         } message: { Text("This disconnects the device from your network and cancels its transfers.") }
     }
 
     private func load() {
-        client.run({ try $0.notificationApps(device: device.id) }, then: { filter = $0 })
+        client.run({ try $0.call(.apps(device.id), as: NotificationApps.self) }, then: { filter = $0 })
     }
 
     private func set(_ id: String?, _ enabled: Bool) {
-        client.run({ try $0.setNotificationApp(device: device.id, app: id, enabled: enabled) }, then: { load() })
+        client.run({ try $0.perform(.filter(device.id, id, enabled)) }, then: { load() })
     }
 }

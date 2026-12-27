@@ -44,7 +44,54 @@ enum EngineSmoke {
             if case .dismissed(_, "test") = $0 { dismissed.signal() }
         })
         defer { phone.stop() }
-        let peer = try mac.pair(link: phone.startPairing())
+        func cli(_ arguments: String...) throws -> String {
+            let session = AgentSession(mac) { _ in }
+            defer { session.close() }
+            var result = ""
+            let command = try CLI(arguments) { result += $0 }
+            if let help = command.help { return help }
+            try command.run(Remote { try session.reply($0) })
+            return result
+        }
+        let help = try cli("--help")
+        precondition(help.contains("send-once") && help.contains("--json"))
+        let empty = try cli("devices", "--json")
+        precondition(empty == "[]")
+        let pairing = Pairing()
+        let first = AgentSession(mac, version: "1.0.0", pairing: pairing) { _ in }
+        let second = AgentSession(mac, pairing: pairing) { _ in }
+        let window = Remote { try first.reply($0) }
+        let terminal = Remote { try second.reply($0) }
+        let version = try window.call(.version, as: String.self)
+        precondition(version == "1.0.0")
+        let snapshot = try window.call(.snapshot, as: Snapshot.self)
+        precondition(snapshot.name == mac.name() && snapshot.devices.isEmpty)
+        let invite = try window.call(.startPairing, as: ReceiveCode.self)
+        let qr = try terminalQr(link: invite.link)
+        precondition(invite.link.hasPrefix("selo://pair/") && !qr.isEmpty)
+        do {
+            try terminal.perform(.startPairing)
+            throw Failure("Replaced another session's pairing code")
+        } catch is Problem {}
+        first.close()
+        try terminal.perform(.startPairing)
+        second.close()
+        _ = try cli("pair", phone.startPairing())
+        let peer = mac.devices()[0]
+        let devices = try cli("devices", "--json")
+        precondition(devices.contains(peer.id) && devices.contains("Phone"))
+        let config = try cli("config", "--calls", "off")
+        precondition(config.contains("Calls: off") && !mac.features().calls)
+        _ = try cli("config", "--calls", "on")
+        do {
+            _ = try cli("text", "-d", "Unknown", "must not send")
+            throw Failure("Sent to an unknown device")
+        } catch is Problem {}
+        let sent = try cli("text", "--json", "-d", "ph", "-d", peer.id, "Private message")
+        precondition(sent.contains("done"))
+        let rows = try cli("transfers", "--json")
+        precondition(!rows.contains("Private message") && rows.contains("Text") && mac.transfers().count == 1)
+        phone.clearFinished()
         let id = phone.devices()[0].id
         precondition(mac.meshId() == phone.meshId())
         try mac.setDeviceFeatures(device: peer.id, features: mac.features())
@@ -53,9 +100,9 @@ enum EngineSmoke {
         try files.createDirectory(at: folder, withIntermediateDirectories: true)
         let data = Data(repeating: 7, count: 42_000)
         try data.write(to: folder.appendingPathComponent("image.png"))
-        _ = try mac.sendPathsMany(devices: [peer.id], paths: [folder.path])
-        try wait("folder") { phone.transfers().contains { $0.phase == .done } }
-        let copy = try Data(contentsOf: URL(fileURLWithPath: phone.transfers()[0].saved[0]).appendingPathComponent("image.png"))
+        _ = try cli("send", "--background", "-d", "Phone", folder.path)
+        try wait("folder") { phone.transfers().contains { !$0.saved.isEmpty && $0.phase == .done } }
+        let copy = try Data(contentsOf: URL(fileURLWithPath: phone.transfers().first { !$0.saved.isEmpty }!.saved[0]).appendingPathComponent("image.png"))
         precondition(copy == data)
 
         _ = try phone.pushClipboardNow(text: "Clipboard", devices: [id], explicit: true)
@@ -77,13 +124,23 @@ enum EngineSmoke {
         _ = try phone.sendPathsOnce(code: code.link, paths: [folder.path])
         try wait("guest file") { mac.transfers().contains { $0.id == code.id && $0.phase == .done } }
         let text = try mac.startReceiving()
-        _ = try phone.sendOnce(code: text.link, files: [], text: "Guest")
+        let guest = AgentSession(phone) { _ in }
+        let sendOnce = try CLI(["send-once", text.link, "--text", "Guest", "--json"]) { output in
+            precondition(output.contains("done"))
+        }
+        try sendOnce.run(Remote { try guest.reply($0) })
+        guest.close()
         try wait("guest text") { mac.transfers().contains { $0.id == text.id && $0.text == "Guest" && $0.phase == .done } }
         mac.clearFinished()
         try wait("finished transfers") { mac.transfers().isEmpty }
 
         phone.stop()
-        _ = try mac.sendTextMany(devices: [peer.id], text: "Queued")
+        _ = try cli("text", "--all", "-b", "Withdrawn")
+        let cancelled = mac.transfers().first { $0.text == "Withdrawn" }!.id
+        let confirmation = try cli("cancel", cancelled, "--json")
+        precondition(confirmation.contains(cancelled))
+        let receipt = try cli("text", "--background", "--json", "Queued")
+        precondition(receipt.contains("queued") && receipt.contains("ids"))
         let queued = try mac.sendPathsMany(devices: [peer.id], paths: [folder.path])[0]
         mac.stop()
         mac = try start("Mac")

@@ -22,6 +22,9 @@ struct SeloApp: App {
         .defaultSize(width: 900, height: 670)
         .commands {
             SidebarCommands()
+            #if SPARKLE
+            CommandGroup(after: .appInfo) { UpdateButton(updates: delegate.client.updates) }
+            #endif
             CommandGroup(replacing: .newItem) {
                 Button("Send files…") { delegate.client.chooseFiles(for: delegate.client.targets) }
                     .keyboardShortcut("o")
@@ -60,12 +63,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #if !SCREENSHOTS
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(didWake),
             name: NSWorkspace.didWakeNotification, object: nil)
+        #if SPARKLE
+        client.updates.start(client)
+        #endif
         client.start()
         #endif
     }
 
     @objc private func didWake(_ notification: Notification) {
-        client.run { $0.networkChanged(); $0.announceReady() }
+        client.run { try $0.perform(.wake) }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }

@@ -2,6 +2,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 unset SELO_NATIVE_BUILT
+python3 -B -m unittest discover -s macos/Tests -p 'test_*.py'
+for script in macos/*.sh; do bash -n "$script"; done
+swiftc -frontend -parse -D SPARKLE macos/*.swift macos/App/*.swift
 
 case "$(uname -s):${1:-}" in
     Linux:)
@@ -35,10 +38,14 @@ if [[ ${1:-} = --launch ]]; then
         echo "Selo failed to start. See $log." >&2
         exit 1
     fi
-    sleep 3
+    cli=macos/build/Selo.app/Contents/Helpers/selo
+    "$cli" devices --json | python3 -c 'import sys,json; assert isinstance(json.load(sys.stdin),list)'
+    "$cli" transfers --json | python3 -c 'import sys,json; assert isinstance(json.load(sys.stdin),list)'
     kill "$pid"
     wait "$pid" || true
     trap - EXIT
+    "$cli" devices --json
+    if kill -0 "$pid" 2>/dev/null; then exit 1; fi
 fi
 
 macos/screenshots.sh

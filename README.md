@@ -172,16 +172,33 @@ selo notifications --device Phone --app org.example.chat on
 
 ## Install on macOS
 
-Build the [native Mac app](macos/README.md) on macOS 14 or newer with Xcode and Rust. Use Xcode 27 for the latest Mac design.
+The [native Mac app](macos/README.md) requires macOS 14 or newer. It includes
+the `selo` command and a per-user background agent. Both the window and the
+command line use the same paired devices and queue.
+
+Until the first Mac release, [build from source](macos/README.md#build-from-source).
+Once published, download `Selo-macOS.dmg` from [GitHub Releases](https://github.com/FarisZR/selo/releases)
+and drag Selo to Applications, or use Homebrew 6+.
 
 ```sh
-macos/build.sh release
-open macos/build/Selo.app
+brew tap fariszr/tap
+brew trust --cask fariszr/tap/selo
+brew install --cask fariszr/tap/selo
+open -a Selo
 ```
 
-Drop files on a device, send from Finder with **Services → Send with Selo**,
-or use the menu bar to send your clipboard. Closing the window keeps Selo
-available to receive transfers. Downloads appear in `~/Downloads/Selo`.
+The Mac cask links the bundled command. For a disk image install, choose
+**Selo → Settings → General → Install in ~/.local/bin**. The signed app checks
+for updates to the whole bundle. The separate `selo-cli` cask is Linux-only.
+
+Drop files on a device, use **Services → Send with Selo** in Finder or send
+from the terminal. Received files appear in `~/Downloads/Selo`.
+
+```sh
+selo devices --json
+selo send --background --json -d Phone report.pdf
+selo transfers --json
+```
 
 ## Install on Linux
 

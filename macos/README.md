@@ -1,5 +1,52 @@
 # Selo for macOS
 
+Selo.app includes the window, the `selo` command and one per-user background
+agent. The agent opens the device identity, relay and queue. The window and
+command line talk to it over XPC. Selo registers the agent on first launch.
+If macOS asks, allow it under **System Settings → General → Login Items**.
+Keep Selo.app in Applications. The agent runs at login, and the app's **Open
+at login** preference controls the menu bar and window separately.
+
+## Install
+
+After the first Mac release, download `Selo-macOS.dmg` from
+[GitHub Releases](https://github.com/FarisZR/selo/releases) and drag Selo to
+Applications. Choose **Selo → Settings → General → Install in ~/.local/bin**
+to link the command, then include that directory in your shell or agent's
+`PATH`. You can also run `/Applications/Selo.app/Contents/Helpers/selo`
+directly. The [Homebrew installation](../README.md#install-on-macos) links
+the command for you. Neither method needs a separate daemon package.
+
+Signed distribution builds check for updates while the app is running.
+Use **Selo → Check for Updates…** or change automatic checks and installation
+in **Settings → Updates**. The app, CLI and agent update together. Selo asks
+Sparkle to delay relaunch during active transfers. Offline sends remain queued.
+
+## Command line
+
+```sh
+selo pair
+selo devices --json
+selo send -d Phone report.pdf
+selo text --background --json -d Phone "Build finished"
+selo transfers --json
+selo cancel TRANSFER_ID --json
+```
+
+The command can start the containing app on first use in a signed-in Mac
+session. A CLI invoked by an automation must run as the same user. Use
+`--help` for one-time transfers, clipboard and sharing controls. A device ID
+works anywhere a name is accepted. Ambiguous names fail without sending.
+
+`devices` and `transfers` return JSON arrays with `--json`. Transfer history
+omits message bodies. `send`, `text` and `send-once` return an object with
+`ids` and `status` (`queued` with `--background`, otherwise `done` after
+delivery). A queued receipt confirms acceptance only. Check each ID in
+`transfers --json` for the final phase. `cancel --json` returns the ID.
+Errors go to standard error and give a nonzero exit status.
+
+## Build from source
+
 Requires macOS 14 or newer, Xcode 27 with its command line tools for the latest appearance, and stable Rust. On older Macs, you can build with Xcode 16 or newer. From the repository root, run
 
 ```sh
@@ -8,7 +55,7 @@ ditto macos/build/Selo.app /Applications/Selo.app
 open /Applications/Selo.app
 ```
 
-Omit `release` for a development build. The script builds for the current Mac, generates Swift bindings, packages the engine in the app and signs both locally. This is an ad hoc signature for testing. Distribution outside the build machine needs a Developer ID signature and notarization.
+Omit `release` for a development build. Both local modes use ad hoc signatures for the current Mac and omit Sparkle. Only distribute the signed, notarized build described below.
 
 ## Using Selo
 
@@ -18,7 +65,7 @@ Omit `release` for a development build. The script builds for the current Mac, g
 - Search transfers by device, name or text. Press ⌘1, ⌘2 or ⌘3 to show all transfers, received items or sent items. Control-click the toolbar to customize it.
 - Received files go to `~/Downloads/Selo`. Clearing history leaves them there. The engine stores identity, device settings and outstanding sends under `~/Library/Application Support/Selo`.
 - Keep queued files in place and unchanged until delivery. If Selo detects an edit while waiting, it stops the transfer. Send the file again to share the new version.
-- Closing the window leaves Selo available in the menu bar. Quitting stops delivery until the next launch. Turn on **Open at login** in Settings to keep it available after a restart.
+- Closing the window leaves Selo available in the menu bar. Quitting the app leaves file transfers and the CLI running through the background agent. Keep the app open for clipboard monitoring, notifications, call muting and automatic update checks.
 - Open **Selo → Settings** (⌘,) for relay and continuity preferences. Automatic clipboard sending starts off. When enabled, Selo checks for changes once a second while there is an eligible device. It skips invitations, items marked private or transient, and text over 256 KB. You can also send clipboard text manually.
 - Allow local network access for direct transfers and notifications for phone alerts. Use the menu beside a device to change **Sharing**, filter notification apps or remove the device from your network. Muting a mirrored app leaves its notifications on the phone. Dismissing one tells the phone to dismiss it too.
 - This client receives other devices’ notifications and call alerts. It does not collect notifications or call state from other Mac apps. Call muting uses the current audio output’s mute control when supported.
@@ -31,8 +78,48 @@ macos/check.sh
 
 Run this from the repository root. Linux with Swift 6 runs the workspace checks and the Swift integration test. On a Mac or in a macOS VM, run it from Terminal in a signed-in desktop session. It tests the engine, builds and checks the app signature, runs the Swift test, then saves `macos/build/Selo.zip` and seven PNGs in `macos/build/screenshots`. The gallery uses sample devices and opens no pairing session.
 
-In a disposable Mac test account, use `macos/check.sh --launch` to also launch the packaged app and verify engine startup. This opens the account’s real Selo data and can request notification access.
+In a disposable Mac test account, use `macos/check.sh --launch` to also launch the packaged app and verify the CLI connects before and after quitting the app. This opens the account’s real Selo data and can request notification access.
 
 For just the Swift test, run `macos/test.sh` on either platform. It pairs two engines with temporary identities, verifies transfers and continuity events, then restarts both with a folder and text queued.
 
 On a Mac, also check Finder Services, camera access, local network access, notification actions, login and sleep/wake. With a paired Android phone, ring, answer and end a call. Confirm that a previously muted output stays muted and that Selo restores an output it muted.
+
+
+## Publish a Mac release
+
+Use a Mac with Xcode, Rust, Python 3 and GitHub CLI access to the repository.
+Prepare a Developer ID Application certificate and a Keychain profile for
+`xcrun notarytool`. Set `DEVELOPER_ID` to the signing identity, `TEAM_ID` to the
+Apple team ID and `NOTARY_PROFILE` to that profile name. Set up
+[Sparkle signing](https://sparkle-project.org/documentation/publishing/) once.
+
+```sh
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+macos/sparkle.sh
+macos/build/sparkle/bin/generate_keys
+```
+
+Back up the private key securely and use the same signing key for later
+releases. Only its public key goes in the app. Use a clean checkout of the
+published stable GitHub tag whose version matches the workspace. To build,
+notarize and publish the Mac assets for that tag, run
+
+```sh
+macos/release.py vX.Y.Z --publish
+```
+
+Omit `--publish` for a local build that still submits to Apple for notarization.
+Move that build out of `macos/build/vX.Y.Z` before rebuilding the same version.
+The script signs both architectures and their nested helpers, notarizes and
+staples the disk image, and uses Sparkle to sign the final image and feed.
+It uploads `Selo-macOS.dmg` and `appcast.xml` to the versioned GitHub release.
+It also publishes a copy of the signed feed at the fixed `macos-updates`
+prerelease. This keeps the feed available when another platform ships alone.
+If only that last upload fails, restore the channel feed from the versioned
+release's exact signed `appcast.xml`. Never edit a signed feed or replace a
+versioned download.
+
+The [tap](https://github.com/FarisZR/homebrew-tap) reads GitHub Releases on
+its usual schedule and pins the newest complete Mac image by SHA-256. Before
+publishing broadly, test an upgrade on a Mac with a queued send, check
+`selo --version`, then verify delivery after reconnecting the recipient.

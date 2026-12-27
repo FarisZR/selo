@@ -1,6 +1,8 @@
 import Foundation
 
-enum Event: Sendable {
+enum Event: Codable, Sendable {
+    case settings(String, String, Features)
+    case cleared
     case devices
     case paired(Device)
     case transfer(Transfer)

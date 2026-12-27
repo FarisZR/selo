@@ -77,7 +77,7 @@ struct LinkPanel: View {
         busy = true
         let code = link.trimmingCharacters(in: .whitespacesAndNewlines)
         if pairing {
-            client.run({ try $0.pair(link: code) }, then: { _ in client.panel = nil }, failed: { busy = false })
+            client.run({ try $0.perform(.pair(code)) }, then: { _ in client.panel = nil }, failed: { busy = false })
         } else {
             client.send(files, text: text, to: [], once: code, failed: { busy = false })
         }
@@ -142,12 +142,11 @@ struct Invitation: View {
         return
         #else
         client.run({ engine in
-            if pairing { return try ReceiveCode(link: engine.startPairing(), id: "") }
-            return try engine.startReceiving()
+            try engine.call(pairing ? .startPairing : .receive, as: ReceiveCode.self)
         }, then: { result in
             // Closing the window can race the first address lookup.
             guard generation == token else {
-                if !pairing { client.run { $0.stopReceiving(id: result.id) } }
+                if !pairing { client.run { try $0.perform(.stopReceiving(result.id)) } }
                 return
             }
             display(result)
@@ -168,8 +167,8 @@ struct Invitation: View {
 
     private func stop() {
         generation = nil
-        if pairing { client.run { $0.stopPairing() } }
-        else if let code { client.run { $0.stopReceiving(id: code.id) } }
+        if pairing { client.run { try $0.perform(.stopPairing) } }
+        else if let code { client.run { try $0.perform(.stopReceiving(code.id)) } }
         code = nil
         image = nil
     }

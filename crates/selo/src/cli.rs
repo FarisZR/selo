@@ -365,6 +365,14 @@ async fn run(command: Command, json: bool) -> Result<()> {
             .await
         }
         Command::Cancel { id } => {
+            let pending = selo.list_transfers().await?.into_iter().any(|t| {
+                let field = |key: &str| t.get(key).and_then(|v| <&str>::try_from(v).ok());
+                field("id") == Some(id.as_str())
+                    && matches!(field("phase"), Some("waiting" | "connecting" | "active"))
+            });
+            if !pending {
+                bail!("No pending transfer with that ID.");
+            }
             selo.cancel(&id).await?;
             if json {
                 println!("{}", serde_json::json!({"id": id}));
@@ -388,7 +396,7 @@ async fn run(command: Command, json: bool) -> Result<()> {
                     rows.push(serde_json::json!({
                         "id": string("id"), "phase": string("phase"), "deviceId": string("device"),
                         "deviceName": string("device-name"), "bytesDone": number("done"), "bytesTotal": number("total"),
-                        "incoming": t.get("incoming").and_then(|v|bool::try_from(v).ok()).unwrap_or(false),
+                        "incoming": t.get("incoming").and_then(|v| bool::try_from(v).ok()).unwrap_or(false),
                         "title": string("title"), "error": string("error")
                     }));
                 } else {

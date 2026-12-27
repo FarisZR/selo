@@ -1,3 +1,4 @@
+import ServiceManagement
 import SwiftUI
 
 enum Filter: Hashable {
@@ -45,7 +46,10 @@ struct Home: View {
                 if let message = client.startupFailure {
                     ContentUnavailableView {
                         Label("Couldn’t start Selo", systemImage: "exclamationmark.triangle")
-                    } description: { Text(message) } actions: { Button("Try again", action: client.start) }
+                    } description: { Text(message) } actions: {
+                        Button("Try again", action: client.start)
+                        Button("Login Items…") { SMAppService.openSystemSettingsLoginItems() }
+                    }
                 } else if !client.ready {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if client.devices.isEmpty && client.transfers.isEmpty {
@@ -259,7 +263,7 @@ struct Transfers: View {
                 if let text = item.text { Button("Copy") { client.copy(text) } }
                 if !item.saved.isEmpty { Button("Show in Finder") { item.reveal() } }
                 if item.saved.count == 1 { Button("Open") { NSWorkspace.shared.open(URL(fileURLWithPath: item.saved[0])) } }
-                if !item.finished { Button("Cancel transfer") { client.run { $0.cancel(transfer: item.id) } } }
+                if !item.finished { Button("Cancel transfer") { client.run { try $0.perform(.cancel(item.id)) } } }
             }
         } primaryAction: { ids in
             if let item = items.first(where: { ids.contains($0.id) }) {
@@ -359,7 +363,7 @@ struct TransferRow: View {
             }
             Spacer()
             if !item.finished {
-                Button { client.run { $0.cancel(transfer: item.id) } } label: {
+                Button { client.run { try $0.perform(.cancel(item.id)) } } label: {
                     Label("Cancel transfer", systemImage: "xmark.circle")
                 }.help("Cancel transfer")
             } else if let text = item.text {

@@ -121,9 +121,9 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
                 }
             } else if let device = info["device"], let id = info["id"] {
                 if action == "mute", let app = info["app"] {
-                    client.run { try $0.setNotificationApp(device: device, app: app, enabled: false) }
+                    client.run { try $0.perform(.filter(device, app, false)) }
                 } else if action == "dismiss" || action == UNNotificationDismissActionIdentifier {
-                    client.run { try $0.dismissNotification(device: device, id: id) }
+                    client.run { try $0.perform(.dismiss(device, id)) }
                 }
             }
         }
