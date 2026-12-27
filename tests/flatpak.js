@@ -13,10 +13,14 @@ if (!status.disabled || !status.installed)
 await client.setServiceEnabled(true);
 if ((await client.getServiceStatus()).disabled)
     throw new Error('Host service was not enabled');
-await client.setGnomeInstalled(true);
-if (!await client.gnomeInstalled())
-    throw new Error('GNOME extensions were not linked');
-await client.setGnomeInstalled(false);
-if (await client.gnomeInstalled())
-    throw new Error('GNOME extensions were not removed');
-await client.setGnomeInstalled(true);
+for (const desktop of ['Gnome', 'Kde']) {
+    await client.setIntegrationInstalled(desktop, true);
+    if (!await client.integrationInstalled(desktop))
+        throw new Error(`${desktop} integration was not linked`);
+    await client.setIntegrationInstalled(desktop, false);
+    if (await client.integrationInstalled(desktop))
+        throw new Error(`${desktop} integration was not removed`);
+    await client.setIntegrationInstalled(desktop, true);
+}
+if (!await client.integrationInstalled('Gnome'))
+    throw new Error('Changing KDE integration removed GNOME integration');

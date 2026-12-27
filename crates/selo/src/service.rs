@@ -10,7 +10,7 @@ use std::{
 use anyhow::{Result, bail};
 use clap::Subcommand;
 
-use crate::system;
+use crate::{desktop, system};
 
 const UNIT: &str = "selo.service";
 const DISABLED_MARKER: &str = "service-disabled";
@@ -191,11 +191,21 @@ impl Control {
     }
 
     fn gnome_installed(&self) -> bool {
-        crate::gnome::installed()
+        desktop::installed(desktop::GNOME)
     }
 
     fn set_gnome_installed(&mut self, enabled: bool) -> zbus::fdo::Result<()> {
-        crate::gnome::set_installed(enabled).map_err(|e| zbus::fdo::Error::Failed(e.to_string()))
+        desktop::set_installed(desktop::GNOME, enabled)
+            .map_err(|e| zbus::fdo::Error::Failed(e.to_string()))
+    }
+
+    fn kde_installed(&self) -> bool {
+        desktop::installed(desktop::KDE)
+    }
+
+    fn set_kde_installed(&mut self, enabled: bool) -> zbus::fdo::Result<()> {
+        desktop::set_installed(desktop::KDE, enabled)
+            .map_err(|e| zbus::fdo::Error::Failed(e.to_string()))
     }
 }
 

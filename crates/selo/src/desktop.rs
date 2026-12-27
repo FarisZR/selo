@@ -1,5 +1,5 @@
-//! GNOME loads extensions from the host. Link only the two shipped by the
-//! installed Flatpak, so upgrades follow its active deployment.
+//! Shells and file managers load extensions on the host. Only link known
+//! files from the active deployment so the links follow Flatpak updates.
 
 use std::{
     fs,
@@ -12,8 +12,15 @@ use std::{
 use anyhow::{Context, Result, bail};
 
 const UUID: &str = "selo@fariszr.github.io";
-const EXTENSION: &str = "gnome-shell/extensions/selo@fariszr.github.io";
-const MENU: &str = "nautilus-python/extensions/selo-nautilus.py";
+
+pub const GNOME: [&str; 2] = [
+    "gnome-shell/extensions/selo@fariszr.github.io",
+    "nautilus-python/extensions/selo-nautilus.py",
+];
+pub const KDE: [&str; 2] = [
+    "plasma/plasmoids/io.github.fariszr.Selo",
+    "kio/servicemenus/io.github.fariszr.Selo.desktop",
+];
 
 fn deployment() -> Result<PathBuf> {
     let out = Command::new("flatpak")
@@ -27,15 +34,15 @@ fn deployment() -> Result<PathBuf> {
     Ok(path.with_file_name("active").join("files/share"))
 }
 
-fn linked(source: &Path, data: &Path) -> bool {
-    [EXTENSION, MENU]
+fn linked(files: [&str; 2], source: &Path, data: &Path) -> bool {
+    files
         .iter()
         .all(|file| fs::read_link(data.join(file)).is_ok_and(|target| target == source.join(file)))
 }
 
-fn sync_links(source: &Path, data: &Path, enabled: bool) -> Result<()> {
+fn sync_links(files: [&str; 2], source: &Path, data: &Path, enabled: bool) -> Result<()> {
     let mut changes = Vec::new();
-    for file in [EXTENSION, MENU] {
+    for file in files {
         let target = source.join(file);
         let link = data.join(file);
         if enabled && !target.exists() {
@@ -52,7 +59,7 @@ fn sync_links(source: &Path, data: &Path, enabled: bool) -> Result<()> {
                     changes.push((target, link));
                 }
             }
-            _ if enabled => bail!("Remove the old Selo GNOME installation first."),
+            _ if enabled => bail!("Remove the old Selo desktop integration first."),
             _ => {}
         }
     }
@@ -67,20 +74,20 @@ fn sync_links(source: &Path, data: &Path, enabled: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn installed() -> bool {
-    deployment().is_ok_and(|source| linked(&source, &crate::system::xdg_data_home()))
+pub fn installed(files: [&str; 2]) -> bool {
+    deployment().is_ok_and(|source| linked(files, &source, &crate::system::xdg_data_home()))
 }
 
-pub fn set_installed(enabled: bool) -> Result<()> {
+pub fn set_installed(files: [&str; 2], enabled: bool) -> Result<()> {
     let source = deployment()?;
     let data = crate::system::xdg_data_home();
-    if !enabled && linked(&source, &data) {
+    if files == GNOME && !enabled && linked(files, &source, &data) {
         let _ = Command::new("gnome-extensions")
             .args(["disable", UUID])
             .output();
     }
-    sync_links(&source, &data, enabled)?;
-    if enabled {
+    sync_links(files, &source, &data, enabled)?;
+    if files == GNOME && enabled {
         // A new extension may not be visible to Shell until the next login.
         let _ = Command::new("gnome-extensions")
             .args(["enable", UUID])
@@ -95,29 +102,36 @@ mod tests {
 
     #[test]
     fn links_follow_updates_and_preserve_other_installs() {
-        let root = std::env::temp_dir().join(format!("selo-gnome-{}", std::process::id()));
+        for files in [GNOME, KDE] {
+            check_links(files);
+        }
+    }
+
+    fn check_links(files: [&str; 2]) {
+        let [extension, menu] = files;
+        let root = std::env::temp_dir().join(format!("selo-desktop-{}", std::process::id()));
         let data = root.join("data");
         let source = root.join("active");
         for version in ["first", "second"] {
             let dir = root.join(version);
-            fs::create_dir_all(dir.join(EXTENSION)).unwrap();
-            fs::create_dir_all(dir.join(MENU).parent().unwrap()).unwrap();
-            fs::write(dir.join(MENU), version).unwrap();
+            fs::create_dir_all(dir.join(extension)).unwrap();
+            fs::create_dir_all(dir.join(menu).parent().unwrap()).unwrap();
+            fs::write(dir.join(menu), version).unwrap();
         }
         symlink(root.join("first"), &source).unwrap();
-        sync_links(&source, &data, true).unwrap();
-        sync_links(&source, &data, true).unwrap();
-        assert!(linked(&source, &data));
+        sync_links(files, &source, &data, true).unwrap();
+        sync_links(files, &source, &data, true).unwrap();
+        assert!(linked(files, &source, &data));
         fs::remove_file(&source).unwrap();
         symlink(root.join("second"), &source).unwrap();
-        assert_eq!(fs::read_to_string(data.join(MENU)).unwrap(), "second");
-        sync_links(&source, &data, false).unwrap();
-        assert!(!data.join(EXTENSION).exists());
-        fs::write(data.join(MENU), "other").unwrap();
-        assert!(sync_links(&source, &data, true).is_err());
-        assert!(!data.join(EXTENSION).exists());
-        sync_links(&source, &data, false).unwrap();
-        assert_eq!(fs::read_to_string(data.join(MENU)).unwrap(), "other");
+        assert_eq!(fs::read_to_string(data.join(menu)).unwrap(), "second");
+        sync_links(files, &source, &data, false).unwrap();
+        assert!(!data.join(extension).exists());
+        fs::write(data.join(menu), "other").unwrap();
+        assert!(sync_links(files, &source, &data, true).is_err());
+        assert!(!data.join(extension).exists());
+        sync_links(files, &source, &data, false).unwrap();
+        assert_eq!(fs::read_to_string(data.join(menu)).unwrap(), "other");
         fs::remove_dir_all(root).unwrap();
     }
 }

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Exercise D-Bus activation in a private session. Never touch the real user
-# service or GNOME extensions, even when testing on a developer's desktop.
+# service or desktop extensions, even when testing on a developer's desktop.
 set -euo pipefail
 app=io.github.fariszr.Selo
 export FLATPAK_USER_DIR="${FLATPAK_USER_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/flatpak}"
@@ -48,6 +48,8 @@ flatpak run --user --command=gjs "$app" -m /dev/stdin < tests/flatpak.js
 "$SELO_TEST_BINARY" config | grep 'Selo integration test'
 test -f "$XDG_DATA_HOME/gnome-shell/extensions/selo@fariszr.github.io/extension.js"
 test -f "$XDG_DATA_HOME/nautilus-python/extensions/selo-nautilus.py"
+test -f "$XDG_DATA_HOME/plasma/plasmoids/$app/contents/ui/main.qml"
+test -x "$XDG_DATA_HOME/kio/servicemenus/$app.desktop"
 flatpak run --user "$app" &
 pid=$!
 trap 'kill "$pid" "$daemon" 2>/dev/null || true' EXIT

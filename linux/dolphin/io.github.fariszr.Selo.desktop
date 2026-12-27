@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Service
+MimeType=application/octet-stream;inode/directory;
+X-KDE-Protocol=file
+Actions=send;
+X-KDE-Priority=TopLevel
+
+[Desktop Action send]
+Name=Send with Selo…
+Icon=io.github.fariszr.Selo
+Exec=flatpak run io.github.fariszr.Selo --send %F

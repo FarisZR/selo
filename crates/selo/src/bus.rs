@@ -1,6 +1,5 @@
 //! The D-Bus interface between the daemon and everything with a face: the
-//! command line, the app window, the GNOME Shell extension and the file
-//! manager menu.
+//! command line, the app window, the shell integrations and the file manager menus.
 
 use std::{
     collections::HashMap,

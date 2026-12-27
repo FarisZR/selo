@@ -52,6 +52,20 @@ async function checkSetup() {
     await waitForPage('empty');
     if (win.visible_dialog?.title !== 'One-time transfer' || !win.lookup_action('pair').enabled)
         throw new Error('The app did not resume the original request');
+
+    const paths = ['/home/user/report & draft.pdf', '/media/Photos'];
+    win.selectFiles(paths);
+    if (!win._selection.revealed)
+        throw new Error('Missing Dolphin selection');
+    let sent;
+    win._client.sendMany = async (ids, files) => { sent = {ids, files}; };
+    await win._chooseAndSend([{id: 'phone'}, {id: 'laptop'}]);
+    if (sent?.ids.join() !== 'phone,laptop' || sent.files.join() !== paths.join() || win._selection.revealed)
+        throw new Error('Dolphin selection was not sent exactly once');
+    win.selectFiles(paths);
+    win._selection.emit('button-clicked');
+    if (win._selectedFiles.length || win._selection.revealed)
+        throw new Error('Cancelling kept the Dolphin selection');
 }
 
 if (ARGV[0]) {

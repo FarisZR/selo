@@ -173,13 +173,13 @@ export class SeloClient {
         return this._call(CONTROL_IFACE, 'SetEnabled', new GLib.Variant('(b)', [enabled]), null);
     }
 
-    async gnomeInstalled() {
-        const reply = await this._call(CONTROL_IFACE, 'GnomeInstalled', null, new GLib.VariantType('(b)'));
+    async integrationInstalled(desktop) {
+        const reply = await this._call(CONTROL_IFACE, desktop + 'Installed', null, new GLib.VariantType('(b)'));
         return reply.deepUnpack()[0];
     }
 
-    setGnomeInstalled(enabled) {
-        return this._call(CONTROL_IFACE, 'SetGnomeInstalled', new GLib.Variant('(b)', [enabled]), null);
+    setIntegrationInstalled(desktop, enabled) {
+        return this._call(CONTROL_IFACE, 'Set' + desktop + 'Installed', new GLib.Variant('(b)', [enabled]), null);
     }
 
     async listDevices() {

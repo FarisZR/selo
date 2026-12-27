@@ -288,6 +288,10 @@ class SeloWindow extends Adw.ApplicationWindow {
 
         toolbar.add_top_bar(header);
 
+        this._selection = new Adw.Banner({button_label: 'Cancel', use_markup: false});
+        this._selection.connect('button-clicked', () => this.selectFiles([]));
+        toolbar.add_top_bar(this._selection);
+
         this._mainStack = new Gtk.Stack({
             transition_type: Gtk.StackTransitionType.CROSSFADE,
         });
@@ -1137,7 +1141,22 @@ class SeloWindow extends Adw.ApplicationWindow {
         dialog.present(this);
     }
 
+    // Dolphin passes host paths. Only the daemon needs to open them.
+    selectFiles(paths) {
+        this._selectedFiles = paths;
+        this._selection.revealed = paths.length > 0;
+        if (paths.length)
+            this._selection.title = paths.length === 1
+                ? `Choose a device for ${GLib.path_get_basename(paths[0])}`
+                : `Choose a device for ${paths.length} items`;
+    }
+
     _chooseAndSend(devices, onSelected = null) {
+        if (!onSelected && this._selectedFiles?.length) {
+            const paths = this._selectedFiles;
+            this.selectFiles([]);
+            return this._sendFiles(devices, paths);
+        }
         const dialog = new Gtk.FileDialog({
             title: onSelected ? 'Send without pairing' : `Send to ${devicesLabel(devices)}`,
             accept_label: 'Send',
@@ -1561,8 +1580,17 @@ class SeloWindow extends Adw.ApplicationWindow {
         group.add(serviceRow);
 
         page.add(group);
-        if (GLib.getenv('FLATPAK_ID') === 'io.github.fariszr.Selo')
-            page.add(this._buildGnomeGroup(dialog));
+        if (GLib.getenv('FLATPAK_ID') === 'io.github.fariszr.Selo') {
+            const integrations = new Adw.PreferencesGroup({
+                title: 'Desktop integration',
+                description: 'These extensions run outside the app. Log out and back in to apply changes.',
+            });
+            integrations.add(this._integrationRow(dialog, 'Gnome', 'GNOME Quick Settings and Files',
+                'Install nautilus-python for the Files menu'));
+            integrations.add(this._integrationRow(dialog, 'Kde', 'KDE Plasma and Dolphin',
+                'Show Selo in the system tray and Dolphin menu on Plasma 6.4 or later'));
+            page.add(integrations);
+        }
         page.add(this._buildContinuityGroup());
         dialog.connect('closed', () => {
             this._continuityRows.clear();
@@ -1572,17 +1600,9 @@ class SeloWindow extends Adw.ApplicationWindow {
         dialog.present(this);
     }
 
-    _buildGnomeGroup(dialog) {
-        const group = new Adw.PreferencesGroup({
-            title: 'GNOME',
-            description: 'These extensions run outside the app. Install nautilus-python for the Files menu. Log out and back in to apply changes.',
-        });
-        const row = new Adw.SwitchRow({
-            title: 'Quick Settings and Files menu',
-            sensitive: false,
-        });
-        group.add(row);
-        this._client.gnomeInstalled().then(installed => {
+    _integrationRow(dialog, desktop, title, subtitle) {
+        const row = new Adw.SwitchRow({title, subtitle, sensitive: false});
+        this._client.integrationInstalled(desktop).then(installed => {
             row.active = installed;
             row.sensitive = true;
             row.connect('notify::active', async () => {
@@ -1590,7 +1610,7 @@ class SeloWindow extends Adw.ApplicationWindow {
                     return;
                 row.sensitive = false;
                 try {
-                    await this._client.setGnomeInstalled(row.active);
+                    await this._client.setIntegrationInstalled(desktop, row.active);
                     dialog.add_toast(new Adw.Toast({title: 'Log out and back in to apply changes'}));
                 } catch (err) {
                     row.active = !row.active;
@@ -1602,7 +1622,7 @@ class SeloWindow extends Adw.ApplicationWindow {
         }).catch(() => {
             row.subtitle = 'Install or update selo-cli on this computer';
         });
-        return group;
+        return row;
     }
 
     _buildContinuityGroup() {

@@ -6,6 +6,7 @@
   <a href="https://github.com/FarisZR/selo/releases/latest"><img src="https://img.shields.io/github/v/release/FarisZR/selo?style=flat-square&color=2457D6&label=release" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/FarisZR/selo?style=flat-square&color=334155" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/Linux-GNOME%2048%E2%80%9351-3584e4?style=flat-square" alt="Linux GNOME 48-51">
+  <img src="https://img.shields.io/badge/Linux-KDE%20Plasma%206.4%2B-1d99f3?style=flat-square" alt="Linux KDE Plasma 6.4+">
   <img src="https://img.shields.io/badge/Android-11%2B-3ddc84?style=flat-square" alt="Android 11+">
 </p>
 
@@ -29,6 +30,14 @@ mobile data.
   <img src="docs/assets/linux-app.png" alt="Selo GTK4 / Libadwaita app, Continuity preferences, and Nautilus right-click menu" width="100%">
   <br>
   <em>GTK4 / Libadwaita app, Continuity preferences, and Files (Nautilus) right-click menu</em>
+</p>
+
+### Linux — KDE Plasma system tray
+
+<p align="center">
+  <img src="docs/assets/kde-plasma.png" alt="Selo in the KDE Plasma system tray with a phone, laptop and two example transfers" width="640">
+  <br>
+  <em>Send files and clipboard text, track progress and cancel transfers in the Plasma panel</em>
 </p>
 
 ### Android — Material 3 Expressive
@@ -85,7 +94,7 @@ Open **One-time transfer**. On Android, tap **Send** or **Receive** or swipe
 between them. **Receive** displays a QR code immediately. Rotating the device
 keeps the same code. Switching back to **Send** closes it and keeps your draft.
 
-In GNOME, choose **Show code** to receive. Keep the code open while
+In the Linux app, choose **Show code** to receive. Keep the code open while
 the sender scans it with Selo on Android or pastes the one-time link. Choose
 files or enter text. The transfer appears in recent transfers as **Guest**.
 
@@ -112,7 +121,7 @@ clients can prevent direct connections.
 
 Selo uses public iroh relays by default. To choose a different home relay for
 this device, enter the HTTPS address of an iroh relay under **Settings → Relay
-server** on Android or **Preferences → Relay server** in GNOME. Clear the
+server** on Android or **Preferences → Relay server** in the Linux app. Clear the
 field to restore public relays. Configure each device separately. Address discovery
 is unchanged and a peer can still advertise its own relay.
 
@@ -128,8 +137,9 @@ notifications and CLI. Direct local transfers can still work during an outage.
 
 ## Continuity
 
-- **Shared clipboard** syncs text through the GNOME Shell extension. On
-  Android 13 and later, choose **Settings → Automatic clipboard**, then enable
+- **Shared clipboard** syncs text through the GNOME Shell extension or the
+  KDE Plasma widget. On Android 13 and later, choose **Settings → Automatic
+  clipboard**, then enable
   **Selo automatic clipboard** in Accessibility. When Android shows a copy
   preview, the service briefly displays a clipboard indicator and sends the
   new text to the paired devices you enabled. Android keeps the optional
@@ -175,7 +185,7 @@ selo notifications --device Phone --app org.example.chat on
 ### CLI and background service
 
 On x86-64 and ARM64, start with [Homebrew](https://brew.sh) 6+ on Linux.
-This is all you need on a headless server. The GNOME app uses the same
+This is all you need on a headless server. The Linux app uses the same
 service, paired devices and transfer queue.
 
 ```sh
@@ -185,7 +195,7 @@ brew install --cask selo-cli
 ```
 
 Homebrew sets up, enables, and starts `selo.service` automatically. Check or
-toggle it anytime from the CLI (or from Preferences in the GNOME app):
+toggle it anytime from the CLI (or from Preferences in the desktop app):
 
 ```sh
 selo service status
@@ -193,10 +203,10 @@ selo service disable
 selo service enable
 ```
 
-### GNOME desktop
+### GNOME and KDE Plasma
 
 Open [Install Selo](https://flatpak.fariszr.com/selo.flatpakref)
-in GNOME Software, or use [Flatpak](https://flatpak.org/setup/).
+in GNOME Software or KDE Discover, or use [Flatpak](https://flatpak.org/setup/).
 
 ```sh
 flatpak install --user https://flatpak.fariszr.com/selo.flatpakref
@@ -217,13 +227,21 @@ to Downloads to open received files. If the service uses a custom
 installing the Flatpak. Keep `selo-cli` installed and run
 `brew update && brew upgrade --cask selo-cli`. You don't need to pair again.
 
-For GNOME Shell 48–51, turn on **Preferences → GNOME → Quick Settings and
-Files menu**. Both extensions come with the Flatpak. The service links them
-into your user profile so GNOME can load them outside the sandbox. For the
-Files menu, install `python3-nautilus` on Debian/Ubuntu, `nautilus-python` on
-Fedora or `python-nautilus` on Arch. Log out and back in. If needed, enable
-**Selo** in Extensions. Turn off the switch before uninstalling the Flatpak
-to remove both links.
+Both desktops use the same GTK window. Under **Preferences → Desktop
+integration**, turn on the extensions for your desktop. The service links
+them from the Flatpak into your user profile so they can run outside the
+sandbox. Log out and back in after changing these switches. Turn them off
+before uninstalling the Flatpak to remove the links.
+
+- **GNOME Quick Settings and Files** supports GNOME Shell 48–51. For the Files
+  menu, install `python3-nautilus` on Debian/Ubuntu, `nautilus-python` on
+  Fedora or `python-nautilus` on Arch. If needed, enable **Selo** in Extensions.
+- **KDE Plasma and Dolphin** supports Plasma 6.4 or later. Open **Selo** in
+  the system tray to send files or clipboard text to one device or all of
+  them, track progress, cancel transfers or add a device. Look under hidden
+  icons when idle. The widget uses Plasma’s clipboard manager for automatic
+  sync while **Shared clipboard** is on. In Dolphin, right-click local files
+  or folders, choose **Send with Selo…** and select a device in Selo.
 
 ### Headless servers and scripts
 
@@ -261,12 +279,12 @@ To update later:
 
 ```sh
 brew update && brew upgrade --cask selo-cli
-flatpak update --user io.github.fariszr.Selo  # GNOME only
+flatpak update --user io.github.fariszr.Selo  # desktop app
 ```
 
 ### From source
 
-To test the GNOME Flatpak locally with the matching service and the Flathub
+To test the desktop Flatpak locally with the matching service and the Flathub
 remote configured, run
 
 ```sh
@@ -276,7 +294,11 @@ flatpak-builder --user --install-deps-from=flathub --install --force-clean \
 flatpak run io.github.fariszr.Selo
 ```
 
-For a native development install, use the source installer instead. Remove
+To test the Plasma widget against a local debug build, run
+`bash tests/plasma.sh target/debug/selo` with Plasma 6.4+, Xvfb, xauth,
+xclip and dbus-monitor installed. This uses a private desktop and session bus.
+
+For a native GNOME development install, use the source installer instead. Remove
 any Flatpak integration links first.
 
 ```sh
@@ -331,7 +353,7 @@ clipboards and leaves the test files in Downloads. It requires `adb`,
 
 ## Cutting a release
 
-Push a version tag to publish the Linux CLI archives, the GNOME Flatpak
+Push a version tag to publish the Linux CLI archives, the desktop Flatpak
 installer and repository inputs, and the signed Android APK to GitHub Releases.
 The [Homebrew tap](https://github.com/FarisZR/homebrew-tap) tracks the CLI.
 The [Flatpak publisher](https://github.com/FarisZR/flatpak) checks the
