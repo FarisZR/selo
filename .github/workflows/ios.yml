@@ -1,46 +1,68 @@
 name: iOS
 on:
-  push:
-    branches: [main]
-    paths: ["ios/**", "crates/engine/**", "crates/ffi/**", "Cargo.*", ".github/workflows/ios.yml"]
-  pull_request:
-    paths: ["ios/**", "crates/engine/**", "crates/ffi/**", "Cargo.*", ".github/workflows/ios.yml"]
+  workflow_call:
+    inputs:
+      runners:
+        type: string
+        required: true
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ios-${{ github.ref }}
+  group: ios-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  swift:
-    runs-on: ubuntu-latest
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.runners || '["ubuntu-latest","macos-26"]') }}
+    name: ${{ matrix.os == 'macos-26' && 'Xcode build' || 'Swift transfers' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 30 || 15 }}
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - run: ios/test.sh
-
-  simulator:
-    runs-on: macos-26
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Identify toolchain
+        id: toolchain
+        run: |
+          rustc -V > "$RUNNER_TEMP/toolchain"
+          if [[ "$RUNNER_OS" == macOS ]]; then xcodebuild -version >> "$RUNNER_TEMP/toolchain"; fi
+          echo "key=$(shasum "$RUNNER_TEMP/toolchain" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Reuse native library and generated Swift bindings
+        id: native
+        uses: actions/cache@v5
         with:
-          targets: aarch64-apple-ios-sim
-      - uses: Swatinem/rust-cache@v2
-      - run: ios/native.sh simulator
-      - run: brew install xcodegen
-      - name: Build app and share extension
-        run: ios/simulator.sh build
-      - name: Capture screens and check engine startup
+          path: ${{ runner.os == 'macOS' && 'ios/Generated' || 'ios/build/Host' }}
+          key: ios-native-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.key }}-${{ hashFiles('Cargo.*', 'crates/engine/src/**', 'crates/engine/Cargo.toml', 'crates/ffi/**', 'ios/native.sh', '.github/workflows/ios.yml') }}
+      - if: steps.native.outputs.cache-hit != 'true'
+        name: Build unoptimized test library
+        env:
+          RUSTFLAGS: -C opt-level=0 -C debuginfo=0
+          CARGO_INCREMENTAL: "0"
+        run: |
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            rustup target add aarch64-apple-ios-sim
+            ios/native.sh simulator
+          else
+            ios/native.sh host
+          fi
+      - if: runner.os == 'Linux'
+        run: SELO_NATIVE_BUILT=1 ios/test.sh
+      - if: runner.os == 'macOS'
+        name: Build app and Share extension
+        run: |
+          command -v xcodegen || brew install xcodegen
+          ios/simulator.sh build
+      - if: runner.os == 'macOS' && github.event_name == 'workflow_dispatch'
+        name: Capture screens and check engine startup
         timeout-minutes: 12
         run: ios/simulator.sh capture
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: runner.os == 'macOS' && github.event_name == 'workflow_dispatch'
         with:
           name: ios-simulator
           path: ios/Screenshots/

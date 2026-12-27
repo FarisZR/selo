@@ -22,7 +22,13 @@ Choose the Selo scheme and an iPhone or iPad. On an Intel Mac use the
 are added or removed. Run the native script again after changing Rust.
 The archives for the device and simulator use separate directories.
 
-To run the CI walkthrough from the repository root, build the simulator
+CI builds the app and Share extension for iOS source changes. Edits to the
+Swift integration test or the shared files it exercises run that test on Linux.
+The native library and generated bindings are cached separately for each
+platform. To launch the simulator and capture screenshots on GitHub, choose
+**Actions → iOS → Run workflow**.
+
+To run the walkthrough from the repository root, build the simulator
 archive and run `./ios/simulator.sh`. It checks that the extension is embedded,
 captures example screens and launches the app with a fresh Rust identity. See
 `ios/Screenshots`. Sample devices and the nonfunctional QR code are compiled

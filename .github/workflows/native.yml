@@ -2,8 +2,25 @@ name: CI
 
 on:
   push:
-    branches: [main, "feature/**", "fix/**"]
+    branches: [main]
+    paths: &sources
+      - 'Cargo.*'
+      - rustfmt.toml
+      - 'crates/**'
+      - 'linux/**'
+      - 'android/**'
+      - 'ios/**'
+      - 'tests/flatpak*'
+      - 'tests/plasma*'
+      - '.github/actions/linux/**'
+      - .github/ci.py
+      - .github/test_ci.py
+      - .github/workflows/native.yml
+      - .github/workflows/ios.yml
+      - '!**/*.md'
+      - '!**/.gitignore'
   pull_request:
+    paths: *sources
 
 permissions:
   contents: read
@@ -13,53 +30,95 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      rust: ${{ steps.select.outputs.rust }}
+      android: ${{ steps.select.outputs.android }}
+      linux: ${{ steps.select.outputs.linux }}
+      ios: ${{ steps.select.outputs.ios }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+      - run: python3 -B .github/test_ci.py
+      - id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/ci.py
+
   engine:
+    needs: changes
+    if: needs.changes.outputs.rust != ''
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: ${{ fromJSON(needs.changes.outputs.rust) }}
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --check
-        if: runner.os == 'Linux'
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-        if: runner.os == 'Linux'
-      - run: cargo test -p selo-engine
-      - run: cargo test -p selo
-        if: runner.os == 'Linux'
+      - if: runner.os == 'Linux'
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo test --locked --workspace
+      - if: runner.os != 'Linux'
+        run: cargo test --locked -p selo-engine
 
   linux:
+    needs: changes
+    if: needs.changes.outputs.linux != ''
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release -p selo
+      - run: cargo build --locked --release -p selo
       - uses: ./.github/actions/linux
         with:
           arch: x86_64
 
   android:
+    needs: changes
+    if: needs.changes.outputs.android != ''
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 21
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android, armv7-linux-androideabi, x86_64-linux-android
+          targets: ${{ github.event_name == 'pull_request' && 'aarch64-linux-android' || 'aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android' }}
       - uses: Swatinem/rust-cache@v2
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew assembleRelease lintRelease
+      - if: github.event_name == 'pull_request'
+        name: Check one debug ABI
+        run: |
+          mkdir -p ../.cargo
+          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> ../.cargo/config.toml
+          ./gradlew -Pselo.abis=arm64-v8a assembleDebug lintDebug
+        working-directory: android
+      - if: github.event_name == 'push'
+        run: ./gradlew assembleRelease lintRelease
         working-directory: android
       - uses: actions/upload-artifact@v4
         with:
           name: selo-android
-          path: android/app/build/outputs/apk/release/*.apk
+          path: android/app/build/outputs/apk/*/*.apk
+
+  ios:
+    needs: changes
+    if: needs.changes.outputs.ios != ''
+    uses: ./.github/workflows/ios.yml
+    with:
+      runners: ${{ needs.changes.outputs.ios }}
