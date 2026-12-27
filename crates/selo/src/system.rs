@@ -25,8 +25,12 @@ pub fn config_dir() -> PathBuf {
     xdg_config_home().join("selo")
 }
 
+pub fn xdg_data_home() -> PathBuf {
+    xdg("XDG_DATA_HOME", ".local/share")
+}
+
 pub fn data_dir() -> PathBuf {
-    xdg("XDG_DATA_HOME", ".local/share").join("selo")
+    xdg_data_home().join("selo")
 }
 
 pub fn download_dir() -> PathBuf {

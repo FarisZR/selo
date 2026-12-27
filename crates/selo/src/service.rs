@@ -23,6 +23,8 @@ pub enum Action {
     Disable,
     /// Show whether the background service is enabled and running
     Status,
+    #[command(hide = true)]
+    Control,
     /// Set up and start the background service unless the user disabled it
     #[command(hide = true)]
     Setup {
@@ -162,14 +164,54 @@ fn is_active() -> bool {
     matches!(systemctl(&["is-active", "--quiet", UNIT]), Ctl::Ran(out) if out.status.success())
 }
 
-pub fn run(action: Action) -> Result<()> {
+pub async fn run(action: Action) -> Result<()> {
     match action {
+        Action::Control => control().await,
         Action::Enable => enable(),
         Action::Disable => disable(),
         Action::Status => status(),
         Action::Setup { quiet } => setup(quiet),
         Action::Teardown { quiet } => teardown(quiet),
     }
+}
+
+// The window must be able to turn the daemon back on even when it is
+// disabled. D-Bus starts this short-lived helper independently of selo.service.
+struct Control;
+
+#[zbus::interface(name = "io.github.fariszr.Selo.Control1")]
+impl Control {
+    fn get_status(&self) -> (bool, bool, bool, bool) {
+        service_status()
+    }
+
+    fn set_enabled(&mut self, enabled: bool) -> zbus::fdo::Result<()> {
+        let result = if enabled { enable() } else { disable() };
+        result.map_err(|e| zbus::fdo::Error::Failed(e.to_string()))
+    }
+
+    fn gnome_installed(&self) -> bool {
+        crate::gnome::installed()
+    }
+
+    fn set_gnome_installed(&mut self, enabled: bool) -> zbus::fdo::Result<()> {
+        crate::gnome::set_installed(enabled).map_err(|e| zbus::fdo::Error::Failed(e.to_string()))
+    }
+}
+
+async fn control() -> Result<()> {
+    let bus = crate::bus::session_builder()
+        .serve_at(crate::bus::PATH, Control)
+        .name("io.github.fariszr.Selo.Control")
+        .build()
+        .await?;
+    let idle = std::time::Duration::from_secs(10);
+    while tokio::time::timeout(idle, bus.monitor_activity())
+        .await
+        .is_ok()
+    {}
+    bus.graceful_shutdown().await;
+    Ok(())
 }
 
 fn enable() -> Result<()> {
@@ -223,11 +265,16 @@ fn stop_and_disable(allow_all_errors: bool) -> Result<()> {
     Ok(())
 }
 
-fn status() -> Result<()> {
+fn service_status() -> (bool, bool, bool, bool) {
     let disabled = is_disabled();
     let installed = unit_installed();
     let enabled = query_flag(&["is-enabled", UNIT], "enabled");
     let active = is_active();
+    (disabled, installed, enabled, active)
+}
+
+fn status() -> Result<()> {
+    let (disabled, installed, enabled, active) = service_status();
     println!("{}", format_status(disabled, installed, enabled, active));
     Ok(())
 }
