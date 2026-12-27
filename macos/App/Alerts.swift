@@ -1,0 +1,153 @@
+import AppKit
+import CoreAudio
+import UserNotifications
+
+@MainActor
+final class Alerts: NSObject, UNUserNotificationCenterDelegate {
+    private weak var client: Client?
+    private let center = UNUserNotificationCenter.current()
+    private var calls: [String: Timer] = [:]
+    private var mutedDevice: AudioDeviceID?
+
+    func start(_ client: Client) {
+        self.client = client
+        center.delegate = self
+        let actions = [
+            UNNotificationAction(identifier: "dismiss", title: "Dismiss on device"),
+            UNNotificationAction(identifier: "mute", title: "Mute app here")
+        ]
+        center.setNotificationCategories([
+            UNNotificationCategory(identifier: "mirror", actions: actions, intentIdentifiers: [],
+                                   options: .customDismissAction)
+        ])
+        center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    }
+
+    func stop() {
+        for key in Array(calls.keys) { end(key) }
+        restore()
+    }
+
+    private func post(_ id: String, _ title: String, _ body: String, info: [String: String] = [:]) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.userInfo = info
+        if info["device"] != nil { content.categoryIdentifier = "mirror" }
+        content.sound = .default
+        center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) { _ in }
+    }
+
+    func warning(_ text: String) {
+        post("relay", "Relay server", text)
+    }
+
+    func transfer(_ item: Transfer) {
+        if item.phase == .failed {
+            post(item.id, "Transfer failed", item.error ?? item.title)
+        } else if item.incoming && item.phase == .done {
+            post(item.id, "Received from \(item.deviceName)", item.title, info: ["transfer": item.id])
+        }
+    }
+
+    func mirror(_ event: NotificationEvent) {
+        let n = event.notification
+        post("mirror/\(event.deviceId)/\(n.id)", "\(n.app) · \(event.deviceName)",
+             [n.title, n.text].filter { !$0.isEmpty }.joined(separator: "\n"),
+             info: ["device": event.deviceId, "id": n.id, "app": n.appId])
+    }
+
+    func remove(_ device: String, _ id: String) {
+        center.removeDeliveredNotifications(withIdentifiers: ["mirror/\(device)/\(id)"])
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+        withCompletionHandler completion: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completion([.banner, .sound, .list])
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+        withCompletionHandler completion: @escaping () -> Void) {
+        let info = response.notification.request.content.userInfo as? [String: String] ?? [:]
+        let action = response.actionIdentifier
+        Task { @MainActor in
+            defer { completion() }
+            guard let client else { return }
+            if action == UNNotificationDefaultActionIdentifier {
+                client.showWindow()
+                if let id = info["transfer"], let transfer = client.transfers.first(where: { $0.id == id }) {
+                    if let text = transfer.text { client.panel = .text(text) }
+                    else { NSWorkspace.shared.activateFileViewerSelecting(transfer.saved.map { URL(fileURLWithPath: $0) }) }
+                }
+            } else if let device = info["device"], let id = info["id"] {
+                if action == "mute", let app = info["app"] {
+                    client.run { try $0.setNotificationApp(device: device, app: app, enabled: false) }
+                } else if action == "dismiss" || action == UNNotificationDismissActionIdentifier {
+                    client.run { try $0.dismissNotification(device: device, id: id) }
+                }
+            }
+        }
+    }
+
+    func call(_ event: CallEvent) {
+        let call = event.call
+        let key = "\(event.deviceId)/\(call.id)"
+        calls[key]?.invalidate()
+        if call.phase == .ended || client?.allows(event.deviceId, \.calls) != true {
+            end(key)
+        } else {
+            let ringing = call.phase == .ringing
+            if ringing {
+                post("call/\(key)", call.caller.isEmpty ? "Incoming call" : call.caller,
+                     [call.app, event.deviceName].filter { !$0.isEmpty }.joined(separator: " · "))
+            } else { center.removeDeliveredNotifications(withIdentifiers: ["call/\(key)"]) }
+            // A missing end event must not leave the Mac silent.
+            calls[key] = Timer.scheduledTimer(withTimeInterval: ringing ? 90 : 7200, repeats: false) { [weak self] _ in
+                Task { @MainActor in self?.end(key); self?.checkCalls() }
+            }
+        }
+        checkCalls()
+    }
+
+    private func end(_ key: String) {
+        calls.removeValue(forKey: key)?.invalidate()
+        center.removeDeliveredNotifications(withIdentifiers: ["call/\(key)"])
+    }
+
+    func checkCalls() {
+        for key in Array(calls.keys) {
+            let device = String(key.prefix { $0 != "/" })
+            if client?.allows(device, \.calls) != true { end(key) }
+        }
+        guard !calls.isEmpty, UserDefaults.standard.bool(forKey: "mute") else { restore(); return }
+        if mutedDevice == nil, let device = defaultOutput(), changeMute(device, to: 1) {
+            mutedDevice = device
+        }
+    }
+
+    private func restore() {
+        if let device = mutedDevice { _ = changeMute(device, to: 0) }
+        mutedDevice = nil
+    }
+
+    private func defaultOutput() -> AudioDeviceID? {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var id = AudioDeviceID(0)
+        var size = UInt32(MemoryLayout.size(ofValue: id))
+        let result = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &id)
+        return result == noErr ? id : nil
+    }
+
+    // Only restore the specific output we muted, never a pre-existing mute.
+    private func changeMute(_ device: AudioDeviceID, to value: UInt32) -> Bool {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyMute,
+            mScope: kAudioDevicePropertyScopeOutput, mElement: kAudioObjectPropertyElementMain)
+        var current: UInt32 = 0
+        var size = UInt32(MemoryLayout.size(ofValue: current))
+        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &current) == noErr,
+              current != value else { return false }
+        current = value
+        return AudioObjectSetPropertyData(device, &address, 0, nil, size, &current) == noErr
+    }
+}

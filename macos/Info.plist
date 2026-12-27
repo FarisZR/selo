@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key><string>io.github.fariszr.Selo</string>
+    <key>CFBundleExecutable</key><string>Selo</string>
+    <key>CFBundleName</key><string>Selo</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleIconFile</key><string>Selo</string>
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>LSMultipleInstancesProhibited</key><true/>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Selo connects directly to your devices to transfer files on this network.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>Scan a Selo pairing or one-time transfer code.</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key><string>io.github.fariszr.Selo.link</string>
+            <key>CFBundleURLSchemes</key><array><string>selo</string></array>
+        </dict>
+    </array>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeRole</key><string>Viewer</string>
+            <key>LSHandlerRank</key><string>Alternate</string>
+            <key>LSItemContentTypes</key><array><string>public.item</string><string>public.folder</string></array>
+        </dict>
+    </array>
+    <key>NSServices</key>
+    <array>
+        <dict>
+            <key>NSMenuItem</key><dict><key>default</key><string>Send with Selo</string></dict>
+            <key>NSMessage</key><string>sendWithSelo</string>
+            <key>NSPortName</key><string>Selo</string>
+            <key>NSSendTypes</key>
+            <array><string>public.file-url</string><string>public.utf8-plain-text</string></array>
+        </dict>
+    </array>
+</dict>
+</plist>

@@ -2,6 +2,7 @@
 # Linux can also run the Swift integration tests against these bindings.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+if [[ ${SELO_NATIVE_BUILT:-} = 1 ]]; then exit 0; fi
 out=macos/build
 mkdir -p "$out"
 profile=${1:-debug}

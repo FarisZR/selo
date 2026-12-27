@@ -1,0 +1,157 @@
+import ServiceManagement
+import SwiftUI
+
+struct Preferences: View {
+    @ObservedObject var client: Client
+    @State private var name = ""
+    @State private var relay = ""
+    @State private var login = SMAppService.mainApp.status == .enabled
+    @State private var saving = false
+    @AppStorage("autoCopy") private var autoCopy = false
+    @AppStorage("mute") private var mute = true
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text("Settings").font(.title2.bold()).padding(.top, 20)
+            Form {
+                Section("This Mac") {
+                    TextField("Device name", text: $name)
+                    Toggle("Open at login", isOn: Binding(get: { login }, set: setLogin))
+                    if SMAppService.mainApp.status == .requiresApproval {
+                        Button("Allow in System Settings…") { SMAppService.openSystemSettingsLoginItems() }
+                    }
+                }
+                Section {
+                    FeatureToggles(features: $client.features) { client.save($0, device: nil) }
+                    Toggle("Automatically send copied text", isOn: $autoCopy)
+                        .disabled(!client.features.clipboard)
+                        .onChange(of: autoCopy) { client.updateClipboard() }
+                    Toggle("Mute this Mac during calls", isOn: $mute)
+                        .disabled(!client.features.calls)
+                        .onChange(of: mute) { client.alerts.checkCalls() }
+                    Button("Notification settings…") {
+                        if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                } header: { Text("Continuity") } footer: {
+                    Text("Automatic sharing reads new clipboard text, skipping Selo links and items marked private.")
+                }
+                Section {
+                    TextField("Relay server", text: $relay, prompt: Text("Default"))
+                } footer: { Text("Enter an HTTPS address or leave blank to use public relays.") }
+            }.formStyle(.grouped)
+            HStack {
+                Spacer()
+                Button("Done", action: apply)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(saving || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }.padding([.horizontal, .bottom], 20)
+        }
+        .frame(width: 480, height: 540)
+        .onAppear { name = client.name; relay = client.relay }
+    }
+
+    private func apply() {
+        let name = name, relay = relay
+        saving = true
+        client.run({ engine in
+            try engine.setRelayUrl(url: relay)
+            if engine.name() != name { engine.setName(name: name) }
+            return (engine.name(), engine.relayUrl())
+        }, then: { result in
+            client.name = result.0
+            client.relay = result.1
+            client.panel = nil
+        }, failed: { saving = false })
+    }
+
+    private func setLogin(_ enabled: Bool) {
+        Task {
+            do {
+                if enabled { try SMAppService.mainApp.register() }
+                else { try await SMAppService.mainApp.unregister() }
+            } catch { client.error(error.localizedDescription) }
+            login = SMAppService.mainApp.status == .enabled
+            if SMAppService.mainApp.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+        }
+    }
+}
+
+struct FeatureToggles: View {
+    @Binding var features: Features
+    var save: (Features) -> Void
+
+    var body: some View {
+        Group {
+            Toggle(isOn: $features.clipboard) { Label("Shared clipboard", systemImage: "doc.on.clipboard") }
+            Toggle(isOn: $features.notifications) { Label("Mirrored notifications", systemImage: "bell") }
+            Toggle(isOn: $features.calls) { Label("Call alerts", systemImage: "phone") }
+        }.onChange(of: features) { save(features) }
+    }
+}
+
+struct Sharing: View {
+    @ObservedObject var client: Client
+    let device: Device
+    @State private var filter = NotificationApps(blockNew: false, apps: [])
+    @State private var features: Features
+    @State private var confirm = false
+    @State private var query = ""
+
+    init(client: Client, device: Device) {
+        self.client = client
+        self.device = device
+        _features = State(initialValue: device.share)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Label(device.name, systemImage: device.icon).font(.title2.bold()).padding(.top, 20)
+            Form {
+                Section("Sharing") {
+                    FeatureToggles(features: $features) { client.save($0, device: device.id) }
+                }
+                Section {
+                    HStack {
+                        Button("Allow all") { set(nil, true) }
+                        Button("Block all") { set(nil, false) }
+                        Spacer()
+                        Text(filter.blockNew ? "New apps blocked" : "New apps allowed").foregroundStyle(.secondary)
+                    }
+                    if filter.apps.isEmpty {
+                        Text("Apps appear here when they send a notification.").foregroundStyle(.secondary)
+                    } else {
+                        if filter.apps.count > 6 { TextField("Search apps", text: $query) }
+                        ForEach(filter.apps.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)
+                            || $0.id.localizedCaseInsensitiveContains(query) }, id: \.id) { app in
+                            Toggle(app.name, isOn: Binding(get: { app.enabled }, set: { set(app.id, $0) }))
+                                .help(app.id)
+                        }
+                    }
+                } header: { Text("Notifications from \(device.name)") }
+            }.formStyle(.grouped)
+            HStack {
+                Button("Remove device…", role: .destructive) { confirm = true }
+                Spacer()
+                Button("Done") { client.panel = nil }.keyboardShortcut(.defaultAction)
+            }.padding([.horizontal, .bottom], 20)
+        }
+        .frame(width: 460, height: 460)
+        .onAppear { load() }
+        .alert("Remove \(device.name)?", isPresented: $confirm) {
+            Button("Cancel", role: .cancel) {}
+            Button("Remove", role: .destructive) {
+                client.run({ try $0.unpair(device: device.id) }, then: { client.panel = nil })
+            }
+        } message: { Text("This disconnects the device from your network and cancels its transfers.") }
+    }
+
+    private func load() {
+        client.run({ try $0.notificationApps(device: device.id) }, then: { filter = $0 })
+    }
+
+    private func set(_ id: String?, _ enabled: Bool) {
+        client.run({ try $0.setNotificationApp(device: device.id, app: id, enabled: enabled) }, then: { load() })
+    }
+}

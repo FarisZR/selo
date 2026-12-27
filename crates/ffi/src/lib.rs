@@ -458,6 +458,11 @@ impl Selo {
         self.engine.sync();
     }
 
+    pub fn announce_ready(&self) {
+        let _guard = self.runtime.enter();
+        self.engine.announce_ready();
+    }
+
     pub fn probe(&self) {
         let _guard = self.runtime.enter();
         self.engine.probe();
