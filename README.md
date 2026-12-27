@@ -172,7 +172,7 @@ selo notifications --device Phone --app org.example.chat on
 
 ## Install on macOS
 
-Build the [native Mac app](macos/README.md) on macOS 14 or newer with Xcode and Rust.
+Build the [native Mac app](macos/README.md) on macOS 14 or newer with Xcode and Rust. Use Xcode 27 for the latest Mac design.
 
 ```sh
 macos/build.sh release

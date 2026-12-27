@@ -1,6 +1,6 @@
 # Selo for macOS
 
-Requires macOS 14 or newer, Xcode 16 or newer with its command line tools, and stable Rust. From the repository root, run
+Requires macOS 14 or newer, Xcode 27 with its command line tools for the latest appearance, and stable Rust. On older Macs, you can build with Xcode 16 or newer. From the repository root, run
 
 ```sh
 macos/build.sh release
