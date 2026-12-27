@@ -22,13 +22,16 @@ Omit `release` for a development build. The script builds for the current Mac, g
 - Allow local network access for direct transfers and notifications for phone alerts. Use the menu beside a device to change **Sharing**, filter notification apps or remove the device from your network. Muting a mirrored app leaves its notifications on the phone. Dismissing one tells the phone to dismiss it too.
 - This client receives other devices’ notifications and call alerts. It does not collect notifications or call state from other Mac apps. Call muting uses the current audio output’s mute control when supported.
 
-## Checks
+## Local checks
 
 ```sh
-macos/test.sh
-macos/screenshots.sh
+macos/check.sh
 ```
 
-The first command works on macOS and Linux with Swift 6. It runs two real engines with temporary identities, verifies transfers and continuity events, then restarts both with a folder and text queued. The second runs a separate Mac gallery build with sample devices, writes PNGs to `macos/build/screenshots` and exits. It does not open a pairing session.
+Run this from the repository root. Linux with Swift 6 runs the workspace checks and the Swift integration test. On a Mac or in a macOS VM, run it from Terminal in a signed-in desktop session. It tests the engine, builds and checks the app signature, runs the Swift test, then saves `macos/build/Selo.zip` and seven PNGs in `macos/build/screenshots`. The gallery uses sample devices and opens no pairing session.
+
+In a disposable Mac test account, use `macos/check.sh --launch` to also launch the packaged app and verify engine startup. This opens the account’s real Selo data and can request notification access.
+
+For just the Swift test, run `macos/test.sh` on either platform. It pairs two engines with temporary identities, verifies transfers and continuity events, then restarts both with a folder and text queued.
 
 On a Mac, also check Finder Services, camera access, local network access, notification actions, login and sleep/wake. With a paired Android phone, ring, answer and end a call. Confirm that a previously muted output stays muted and that Selo restores an output it muted.
