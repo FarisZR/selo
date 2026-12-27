@@ -32,7 +32,7 @@ use crate::{
     proto::{
         self, ALPN_INTRO, ALPN_LINK, ALPN_PAIR, DeviceInfo, Msg, TOPIC_WAKE, Wake, WakeTarget,
     },
-    store::{PeerVersion, Queued, Store, clean_name, load_or_create_key},
+    store::{FailedSend, PeerVersion, Queued, Store, clean_name, load_or_create_key},
     transfer::Job,
     wake::{self, PushResult, Urgency},
 };
@@ -188,6 +188,7 @@ impl Engine {
             .build()?;
 
         let queue = std::mem::take(&mut store.state.queue);
+        let failures = store.state.failed_sends.clone();
         let inner = Arc::new(Inner {
             config,
             store: Mutex::new(store),
@@ -213,6 +214,9 @@ impl Engine {
             started: tokio::time::Instant::now(),
             shutdown: CancellationToken::new(),
         });
+        for failure in failures {
+            inner.add_job(Job::from_failure(failure));
+        }
         // No transfer may rewrite the queue until the entire batch is in memory.
         if !queue.is_empty() {
             let pending: Vec<_> = queue.into_iter().filter_map(|q| inner.resume(q)).collect();
@@ -301,6 +305,7 @@ impl Engine {
             .lock()
             .unwrap()
             .retain(|j| !j.snapshot().phase.is_final());
+        self.inner.save_queue();
     }
 
     /// Opens this device for pairing and returns the link to show. Each link
@@ -512,7 +517,11 @@ impl Engine {
         let jobs = self.inner.jobs.lock().unwrap().clone();
         for job in jobs {
             if let Err(e) = job.park(&self.spool_dir()) {
-                warn!("could not keep transfer for later: {e:#}");
+                job.fail(
+                    &self.inner,
+                    format!("Could not keep transfer for later: {e:#}"),
+                );
+                job.cancel.cancel();
             }
         }
         self.inner.save_queue();
@@ -1871,9 +1880,15 @@ impl Inner {
                 queued.once,
             ),
             Err(e) => {
-                let job = Job::outgoing(queued.id, queued.peer, name, Vec::new(), None, None);
-                self.add_job(job.clone());
-                job.fail(self, format!("{e:#}"));
+                let _ = std::fs::remove_dir_all(spool_dir(&self.config.data_dir).join(&queued.id));
+                self.add_job(Job::from_failure(FailedSend {
+                    id: queued.id,
+                    peer: queued.peer,
+                    peer_name: name,
+                    names: crate::transfer::top_level(queued.files.iter().map(|f| f.name.as_str())),
+                    file_count: queued.files.len(),
+                    error: format!("{e:#}"),
+                }));
                 return None;
             }
         };
@@ -1894,15 +1909,15 @@ impl Inner {
     }
 
     pub fn save_queue(&self) {
-        let queue = self
-            .jobs
-            .lock()
-            .unwrap()
-            .iter()
-            .filter_map(|job| job.queued())
-            .collect();
+        let jobs = self.jobs.lock().unwrap();
         let mut store = self.store.lock().unwrap();
-        store.state.queue = queue;
+        let mut failures = Vec::new();
+        store.state.queue = jobs
+            .iter()
+            .filter_map(|job| job.queued(&mut failures))
+            .collect();
+        store.state.failed_sends = failures;
+        drop(jobs);
         store.save_logged();
     }
 }

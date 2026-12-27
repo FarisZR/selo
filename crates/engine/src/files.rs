@@ -96,6 +96,14 @@ impl Source {
         })
     }
 
+    pub(crate) fn check_version(&self) -> Result<()> {
+        let meta = self
+            .file
+            .metadata()
+            .with_context(|| format!("Could not read {}", self.name))?;
+        self.version.check(&FileVersion::of(&meta), &self.name)
+    }
+
     pub fn offer(&self) -> OfferFile {
         OfferFile {
             path: self.name.clone(),

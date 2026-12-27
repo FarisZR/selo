@@ -527,3 +527,49 @@ async fn restart_does_not_send_replacement_files() {
     assert_eq!(item.phase, Phase::Failed);
     assert!(item.error.as_ref().unwrap().contains("changed"));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn parking_rejects_edited_borrowed_files() {
+    let (mut a, b) = paired().await;
+    b.engine.shutdown().await;
+    let path = a.file("lent.txt", b"approved");
+    let file = std::fs::File::open(path).unwrap();
+    let source = selo_engine::Source::from_file(file, "lent.txt".into(), None).unwrap();
+    let id = a.engine.send(b.engine.id(), vec![source]).unwrap();
+    a.file("lent.txt", b"edited in another app");
+    a.engine.park();
+    a.restart("Ana").await;
+    let failed = a.engine.transfers().pop().unwrap();
+    assert_eq!(failed.id, id);
+    assert_eq!(failed.phase, Phase::Failed);
+    assert!(failed.error.as_ref().unwrap().contains("changed"));
+    assert!(!selo_engine::queued_for_anyone(&a.home.path().join("data")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mixed_sources_keep_the_original_version_and_failure_until_cleared() {
+    let (mut a, b) = paired().await;
+    b.engine.shutdown().await;
+    let path = a.file("report", b"selected");
+    let report = selo_engine::Source::open(&path, "report".into()).unwrap();
+    let file = std::fs::File::open(a.file("lent", b"copy")).unwrap();
+    let lent = selo_engine::Source::from_file(file, "lent".into(), None).unwrap();
+    let id = a.engine.send(b.engine.id(), vec![report, lent]).unwrap();
+    a.file("report", b"private edits");
+    a.engine.park();
+    let spool = a.engine.spool_dir().join(&id);
+    assert!(spool.exists());
+    a.restart("Ana").await;
+    assert!(!spool.exists());
+    assert!(!selo_engine::queued_for_anyone(&a.home.path().join("data")));
+    a.engine.set_name("Laptop");
+    a.restart("Ana").await;
+    let failed = a.engine.transfers().pop().unwrap();
+    assert_eq!(failed.id, id);
+    assert_eq!(failed.names, ["report", "lent"]);
+    assert_eq!(failed.phase, Phase::Failed);
+    assert!(failed.error.as_ref().unwrap().contains("changed"));
+    a.engine.clear_finished();
+    a.restart("Ana").await;
+    assert!(a.engine.transfers().is_empty());
+}

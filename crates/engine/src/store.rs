@@ -138,6 +138,17 @@ pub fn clean_name(name: &str) -> String {
         .to_owned()
 }
 
+/// Keep file failures visible without retaining content or retrying the send.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FailedSend {
+    pub id: String,
+    pub peer: EndpointId,
+    pub peer_name: String,
+    pub names: Vec<String>,
+    pub file_count: usize,
+    pub error: String,
+}
+
 /// An outgoing transfer that survives a restart.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Queued {
@@ -170,6 +181,8 @@ pub struct State {
     pub peers: Vec<PeerRecord>,
     #[serde(default)]
     pub queue: Vec<Queued>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failed_sends: Vec<FailedSend>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub claims: Vec<crate::once::Claim>,
     /// Ids of received transfers, so a sender that missed our confirmation
