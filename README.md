@@ -181,6 +181,9 @@ notifications and CLI. Direct local transfers can still work during an outage.
   connection open. Some keyboards and Android versions suppress the preview.
   Open Selo or use the **Send clipboard** Quick Settings tile if a copy was
   missed. Automatic sync skips text marked sensitive and Selo invitation links.
+  Only the device where you copied the text offers it when another device
+  reconnects. To send clipboard text to a named device, update Selo there
+  and reconnect first. Older versions can forward received text to other devices.
 - **Notifications and calls:** opt in to Android Notification Access to mirror
   notifications and incoming call alerts (including VoIP apps) to your other
   devices. Dismissing a notification dismisses it on the other side, and

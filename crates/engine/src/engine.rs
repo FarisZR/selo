@@ -780,6 +780,7 @@ impl Inner {
             name,
             kind: self.config.kind,
             version: Some(env!("CARGO_PKG_VERSION").into()),
+            private_clipboard: true,
             addr,
             wake,
             accepts,
@@ -1086,6 +1087,7 @@ impl Inner {
                 || peer.addr.addrs != device.addr.addrs
                 || peer.wake != device.wake
                 || peer.informed != informed
+                || peer.private_clipboard != device.private_clipboard
                 || peer.accepts != accepts;
             if !changed {
                 return;
@@ -1093,6 +1095,7 @@ impl Inner {
             peer.name = name;
             peer.kind = device.kind;
             peer.version = version;
+            peer.private_clipboard = device.private_clipboard;
             peer.addr = EndpointAddr {
                 id: *id,
                 addrs: device.addr.addrs,
@@ -2324,6 +2327,34 @@ mod tests {
         assert!(greet(device).is_empty());
         phone.inner.link(id, false).await.unwrap();
         assert!(phone.peers()[0].version_note.is_empty());
+        phone.shutdown().await;
+        laptop.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn named_clipboard_requires_a_recipient_that_will_not_forward_it() {
+        let (phone, laptop, _home) = paired_engines(crate::DeviceKind::Laptop).await;
+        let id = laptop.id();
+        let mut old = serde_json::to_value(laptop.inner.device_info_now()).unwrap();
+        old.as_object_mut().unwrap().remove("private_clipboard");
+        let greet = || {
+            phone
+                .inner
+                .update_peer(&id, serde_json::from_value(old.clone()).unwrap(), &None)
+        };
+        greet();
+        let send = || phone.set_clipboard("selected".into(), Some(vec![id]), true);
+        assert!(send().unwrap_err().to_string().contains("Update Selo"));
+        assert!(phone.latest_clipboard().is_none());
+        phone
+            .inner
+            .update_peer(&id, laptop.inner.device_info_now(), &None);
+        send().unwrap();
+        assert!(phone.inner.clipboard_for_greeting(&id).is_some());
+        greet();
+        assert!(phone.inner.clipboard_for_greeting(&id).is_none());
+        phone.set_clipboard("everyone".into(), None, true).unwrap();
+        assert!(phone.inner.clipboard_for_greeting(&id).is_some());
         phone.shutdown().await;
         laptop.shutdown().await;
     }

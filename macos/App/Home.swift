@@ -186,7 +186,7 @@ struct ClipboardActions: View {
         }
         if client.devices.count > 1 {
             Divider()
-            Button("All devices") { client.sendClipboard(to: client.devices.map(\.id)) }
+            Button("All devices") { client.sendClipboard() }
         }
     }
 }

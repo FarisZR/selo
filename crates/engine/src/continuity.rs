@@ -155,7 +155,17 @@ impl Engine {
         let recipients = targets.clone();
         let targets = match targets {
             Some(ids) => {
-                self.inner.check_paired(&ids)?;
+                // Older recipients can forward this text to a third device on reconnect.
+                let store = self.inner.store.lock().unwrap();
+                for id in &ids {
+                    let peer = store.peer(id).context("this device is not paired")?;
+                    if !peer.private_clipboard {
+                        bail!(
+                            "Update Selo on {} and reconnect before sending clipboard text to just that device.",
+                            peer.name
+                        );
+                    }
+                }
                 ids
             }
             None if explicit => self.inner.peer_ids(),
@@ -329,9 +339,17 @@ impl Inner {
 
     /// What a greeting carries for a device that was away.
     pub fn clipboard_for_greeting(&self, peer: &EndpointId) -> Option<Clipboard> {
-        if !self.features().clipboard || !self.allows_peer(peer, |f| f.clipboard) {
-            return None;
-        }
+        let private = {
+            let store = self.store.lock().unwrap();
+            let record = store.peer(peer)?;
+            if !store.state.features.clipboard
+                || !record.share.clipboard
+                || !record.accepts.clipboard
+            {
+                return None;
+            }
+            record.private_clipboard
+        };
         // Only the origin knows which devices were selected for this copy.
         let last = self.continuity.clipboard.lock().unwrap();
         let last = last.as_ref()?;
@@ -339,7 +357,7 @@ impl Inner {
             && last
                 .recipients
                 .as_ref()
-                .is_none_or(|ids| ids.contains(peer)))
+                .is_none_or(|ids| private && ids.contains(peer)))
         .then(|| last.event.item.clone())
     }
 
@@ -586,13 +604,6 @@ impl Inner {
             .filter(|p| allowed(p.share) && allowed(p.accepts))
             .map(|p| p.id)
             .collect()
-    }
-
-    fn allows_peer(&self, id: &EndpointId, allowed: impl Fn(Features) -> bool) -> bool {
-        let store = self.store.lock().unwrap();
-        store
-            .peer(id)
-            .is_some_and(|p| allowed(p.share) && allowed(p.accepts))
     }
 
     pub fn check_paired(&self, ids: &[EndpointId]) -> Result<()> {

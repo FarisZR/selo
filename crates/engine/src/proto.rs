@@ -89,6 +89,9 @@ pub struct DeviceInfo {
     /// Informational only. The negotiated protocol decides compatibility.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
+    /// This device never forwards a received clipboard in a greeting.
+    #[serde(default)]
+    pub private_clipboard: bool,
     pub addr: EndpointAddr,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wake: Option<WakeTarget>,

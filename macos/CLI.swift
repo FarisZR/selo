@@ -92,7 +92,7 @@ final class CLI: CliClient, @unchecked Sendable {
     }
 
     func pushClipboard(text: String, ids: [String], everyone: Bool) throws {
-        let count = try request { try $0.call(.clipboard(text, ids), as: UInt32.self) }
+        let count = try request { try $0.call(.clipboard(text, everyone ? nil : ids, explicit: true), as: UInt32.self) }
         guard count == ids.count else { throw CliError.Message("Sent to \(count) of \(ids.count) devices.") }
     }
 

@@ -24,7 +24,7 @@ enum Request: Codable {
     case send([String], [String], String, String?)
     case cancel(String)
     case name(String), relay(String), features(Bool?, Bool?, Bool?, String?)
-    case clipboard(String, [String]?), latestClipboard
+    case clipboard(String, [String]?, explicit: Bool), latestClipboard
     case pair(String), unpair(String), startPairing, stopPairing
     case receive, stopReceiving(String)
     case apps(String), filter(String, String?, Bool), dismiss(String, String)
@@ -157,9 +157,9 @@ final class AgentSession: @unchecked Sendable {
                 if let device { try engine.setDeviceFeatures(device: device, features: value) }
                 else { engine.setFeatures(features: value); emit(.settings(engine.name(), engine.relayUrl(), value)) }
             }
-        case .clipboard(let text, let ids):
+        case .clipboard(let text, let ids, let explicit):
             guard canSync(text) else { throw Problem("Choose text under 256 KB without Selo invitations.") }
-            if let ids {
+            if explicit {
                 return try encoder.encode(engine.pushClipboardNow(text: text, devices: ids, explicit: true))
             }
             try engine.setClipboard(text: text, devices: nil, explicit: false)
