@@ -227,11 +227,16 @@ to Downloads to open received files. If the service uses a custom
 installing the Flatpak. Keep `selo-cli` installed and run
 `brew update && brew upgrade --cask selo-cli`. You don't need to pair again.
 
-Both desktops use the same GTK window. Under **Preferences → Desktop
-integration**, turn on the extensions for your desktop. The service links
-them from the Flatpak into your user profile so they can run outside the
-sandbox. Log out and back in after changing these switches. Turn them off
-before uninstalling the Flatpak to remove the links.
+Selo automatically enables the matching integration on GNOME or KDE Plasma
+once the Flatpak and the running `selo-cli` service are both present. You
+can install them in either order. Other desktops use the same GTK window
+without automatic integration.
+
+The service links the bundled extensions into your user profile so they can
+run outside the sandbox. If the menus haven't appeared yet, log out and back
+in. You can turn either integration off in **Preferences → Desktop integration**.
+Selo remembers each choice across logins and updates. Turn the integrations
+off before uninstalling the Flatpak to remove the links.
 
 - **GNOME Quick Settings and Files** supports GNOME Shell 48–51. For the Files
   menu, install `python3-nautilus` on Debian/Ubuntu, `nautilus-python` on

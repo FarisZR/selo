@@ -59,6 +59,12 @@ pub async fn run() -> Result<()> {
         .context("Selo is already running")?;
     info!("{} is ready", engine.name());
 
+    let session = bus.clone();
+    tokio::spawn(async move {
+        if let Err(e) = crate::desktop::watch(session).await {
+            warn!("Desktop integration is unavailable: {e}");
+        }
+    });
     let events = tokio::spawn(forward(engine.clone(), bus, service, muter.clone()));
     tokio::spawn({
         let engine = engine.clone();

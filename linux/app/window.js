@@ -637,6 +637,14 @@ class SeloWindow extends Adw.ApplicationWindow {
             this._renderMainState();
             return;
         }
+        // Also cover custom Flatpak installations and sessions where the
+        // service started before the desktop was available.
+        if (GLib.getenv('FLATPAK_ID') === 'io.github.fariszr.Selo') {
+            const session = GLib.getenv('XDG_CURRENT_DESKTOP') || GLib.getenv('XDG_SESSION_DESKTOP')
+                || GLib.getenv('DESKTOP_SESSION');
+            if (session)
+                this._client.ensureDesktop(session).catch(err => console.warn(cleanBusError(err)));
+        }
         if (this._pendingRequest !== null) {
             const link = this._pendingRequest;
             this._pendingRequest = null;
@@ -1583,7 +1591,7 @@ class SeloWindow extends Adw.ApplicationWindow {
         if (GLib.getenv('FLATPAK_ID') === 'io.github.fariszr.Selo') {
             const integrations = new Adw.PreferencesGroup({
                 title: 'Desktop integration',
-                description: 'These extensions run outside the app. Log out and back in to apply changes.',
+                description: 'Selo enables the extensions for your desktop automatically. They run outside the app. You may need to log out and back in.',
             });
             integrations.add(this._integrationRow(dialog, 'Gnome', 'GNOME Quick Settings and Files',
                 'Install nautilus-python for the Files menu'));

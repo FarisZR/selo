@@ -173,6 +173,10 @@ export class SeloClient {
         return this._call(CONTROL_IFACE, 'SetEnabled', new GLib.Variant('(b)', [enabled]), null);
     }
 
+    ensureDesktop(session) {
+        return this._call(CONTROL_IFACE, 'EnsureDesktop', new GLib.Variant('(s)', [session]), null);
+    }
+
     async integrationInstalled(desktop) {
         const reply = await this._call(CONTROL_IFACE, desktop + 'Installed', null, new GLib.VariantType('(b)'));
         return reply.deepUnpack()[0];

@@ -44,6 +44,19 @@ flatpak run --user --command=gjs "$app" -m /dev/stdin 'Enable service' < tests/f
 daemon=$!
 trap 'kill "$daemon" 2>/dev/null || true' EXIT
 gdbus wait --session --timeout 15 "$app"
+# A desktop login must enable just that desktop without opening the app.
+dbus-test-tool echo --name=org.kde.plasmashell &
+shell=$!
+trap 'kill "$shell" "$daemon" 2>/dev/null || true' EXIT
+for i in {1..60}; do
+    if test -x "$XDG_DATA_HOME/kio/servicemenus/$app.desktop"; then break; fi
+    sleep .2
+done
+test -f "$XDG_DATA_HOME/plasma/plasmoids/$app/contents/ui/main.qml"
+test -x "$XDG_DATA_HOME/kio/servicemenus/$app.desktop"
+test ! -e "$XDG_DATA_HOME/gnome-shell/extensions/selo@fariszr.github.io"
+kill "$shell"
+trap 'kill "$daemon" 2>/dev/null || true' EXIT
 flatpak run --user --command=gjs "$app" -m /dev/stdin < tests/flatpak.js
 "$SELO_TEST_BINARY" config | grep 'Selo integration test'
 test -f "$XDG_DATA_HOME/gnome-shell/extensions/selo@fariszr.github.io/extension.js"

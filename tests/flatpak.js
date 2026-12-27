@@ -13,13 +13,17 @@ if (!status.disabled || !status.installed)
 await client.setServiceEnabled(true);
 if ((await client.getServiceStatus()).disabled)
     throw new Error('Host service was not enabled');
+await client.ensureDesktop('XFCE');
+if (await client.integrationInstalled('Gnome'))
+    throw new Error('An unknown desktop enabled the GNOME extension');
+await client.ensureDesktop('ubuntu:GNOME');
 for (const desktop of ['Gnome', 'Kde']) {
-    await client.setIntegrationInstalled(desktop, true);
     if (!await client.integrationInstalled(desktop))
         throw new Error(`${desktop} integration was not linked`);
     await client.setIntegrationInstalled(desktop, false);
+    await client.ensureDesktop(desktop);
     if (await client.integrationInstalled(desktop))
-        throw new Error(`${desktop} integration was not removed`);
+        throw new Error(`${desktop} integration did not stay off`);
     await client.setIntegrationInstalled(desktop, true);
 }
 if (!await client.integrationInstalled('Gnome'))
