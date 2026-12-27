@@ -1,0 +1,173 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Linq;
+using System.Text.Json;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Threading;
+
+namespace Selo;
+
+record Mirrored(string Peer, string Name, Notice Item)
+{
+    public string Source => Item.App.Length == 0 ? Name : $"{Item.App} · {Name}";
+    public string Key => $"notice/{Peer}/{Item.Id}";
+}
+
+public partial class MainWindow
+{
+    readonly ObservableCollection<Mirrored> notices = new();
+    readonly Dictionary<(string Peer, string Id), (DispatcherTimer Timeout, TextBlock Label)> calls = new();
+
+    void ShowSharing(object sender, RoutedEventArgs e)
+    {
+        sharing = (Peer)((Button)sender).DataContext;
+        Navigation.SelectedIndex = -1;
+        PeerClipboard.IsChecked = sharing.Share.Clipboard;
+        PeerNotifications.IsChecked = sharing.Share.Notifications;
+        PeerCalls.IsChecked = sharing.Share.Calls;
+        Apps.Children.Clear();
+        Run(LoadApps);
+    }
+
+    void SavePeer(object sender, RoutedEventArgs e) => Run(async () =>
+    {
+        var features = new Features(PeerClipboard.IsChecked == true, PeerNotifications.IsChecked == true, PeerCalls.IsChecked == true);
+        await engine.Request(new { op = "features", peer = sharing!.Id, features });
+    });
+
+    void Unpair(object sender, RoutedEventArgs e)
+    {
+        var device = sharing!;
+        if (MessageBox.Show(this, $"Remove {device.Name} from all your devices? Pending transfers with it will stop.",
+            "Remove device", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes)
+            Run(async () => await engine.Request(new { op = "unpair", peer = device.Id }));
+    }
+
+    void RefreshApps(object sender, RoutedEventArgs e) => Run(LoadApps);
+    void AllowAll(object sender, RoutedEventArgs e) => SetApp(sharing!.Id, null, true);
+    void BlockAll(object sender, RoutedEventArgs e) => SetApp(sharing!.Id, null, false);
+
+    async Task LoadApps()
+    {
+        var peer = sharing?.Id;
+        if (peer == null) return;
+        var result = await engine.Request(new { op = "apps", peer });
+        if (sharing?.Id != peer) return;
+        Apps.Children.Clear();
+        AppHint.Text = result.GetProperty("block_new").GetBoolean()
+            ? "New apps are blocked. Apps appear here as notifications arrive."
+            : "New apps are allowed. Apps appear here as notifications arrive.";
+        foreach (var app in result.GetProperty("apps").EnumerateObject().OrderBy(a => a.Value[0].GetString()))
+        {
+            var id = app.Name;
+            var check = new CheckBox { Content = app.Value[0].GetString(), IsChecked = app.Value[1].GetBoolean(), ToolTip = id };
+            check.Click += (_, _) => SetApp(peer, id, check.IsChecked == true);
+            Apps.Children.Add(check);
+        }
+    }
+
+    void SetApp(string peer, string? app, bool enabled) => Run(async () =>
+    {
+        await engine.Request(new { op = "app", peer, app, enabled });
+        if (!enabled)
+            foreach (var n in notices.Where(n => n.Peer == peer && (app == null || n.Item.AppId == app)).ToArray())
+                RemoveNotice(peer, n.Item.Id);
+        if (sharing?.Id == peer) await LoadApps();
+    });
+
+    void OpenPhone()
+    {
+        BringToFront();
+        Navigation.SelectedIndex = 3;
+    }
+
+    void ReceiveNotification(string peer, string name, Notice item)
+    {
+        if (Mirror.IsChecked != true || !Allows(peer, f => f.Notifications)) return;
+        RemoveNotice(peer, item.Id);
+        if (notices.Count >= 100) RemoveNotice(notices[^1].Peer, notices[^1].Item.Id);
+        var notice = new Mirrored(peer, name, item);
+        notices.Insert(0, notice);
+        UpdateNoticeCount();
+        toasts.Show(item.Title.Length == 0 ? "Notification" : item.Title,
+            $"{notice.Source}\n{item.Text}", notice.Key, OpenPhone, () => Dismiss(notice),
+            () => SetApp(peer, item.AppId, false));
+        if (sharing?.Id == peer) Run(LoadApps);
+    }
+
+    void RemoveNotice(string peer, string id)
+    {
+        if (notices.FirstOrDefault(n => n.Peer == peer && n.Item.Id == id) is not { } notice) return;
+        notices.Remove(notice);
+        toasts.Hide(notice.Key);
+        UpdateNoticeCount();
+    }
+
+    void UpdateNoticeCount()
+    {
+        NoNotifications.Visibility = Visible(notices.Count == 0);
+        PhoneTitle.Text = notices.Count == 0 ? "Phone" : $"Phone ({notices.Count})";
+    }
+
+    void Dismiss(object sender, RoutedEventArgs e) => Dismiss((Mirrored)((Button)sender).DataContext);
+    void Dismiss(Mirrored notice)
+    {
+        RemoveNotice(notice.Peer, notice.Item.Id);
+        Run(async () => await engine.Request(new { op = "dismiss", peer = notice.Peer, id = notice.Item.Id }));
+    }
+
+    void MuteApp(object sender, RoutedEventArgs e)
+    {
+        var notice = (Mirrored)((Button)sender).DataContext;
+        SetApp(notice.Peer, notice.Item.AppId, false);
+    }
+
+    void ReceiveCall(string peer, string name, Call call)
+    {
+        var key = (peer, call.Id);
+        RemoveCall(key);
+        if (call.Phase != "ended" && Alerts.IsChecked == true && Allows(peer, f => f.Calls))
+        {
+            var ringing = call.Phase == "ringing";
+            var caller = string.IsNullOrWhiteSpace(call.Caller) ? "Unknown caller" : call.Caller;
+            var source = string.IsNullOrWhiteSpace(call.App) ? name : $"{call.App} · {name}";
+            var title = ringing ? "Incoming call" : "Call in progress";
+            var label = new TextBlock { Text = $"{title} · {caller}\n{source}", TextWrapping = TextWrapping.Wrap,
+                Style = (Style)FindResource("Section") };
+            CallList.Children.Add(label);
+            // Restore audio even when a phone goes offline before it can report the end.
+            var timer = new DispatcherTimer { Interval = ringing ? TimeSpan.FromSeconds(90) : TimeSpan.FromHours(2) };
+            timer.Tick += (_, _) => { RemoveCall(key); UpdateAudio(); };
+            timer.Start();
+            calls[key] = (timer, label);
+            if (ringing) toasts.Show(title, $"{caller} · {source}", $"call/{peer}/{call.Id}", OpenPhone);
+        }
+        UpdateAudio();
+    }
+
+    void RemoveCall((string Peer, string Id) key)
+    {
+        if (!calls.Remove(key, out var call)) return;
+        call.Timeout.Stop();
+        CallList.Children.Remove(call.Label);
+        toasts.Hide($"call/{key.Peer}/{key.Id}");
+    }
+
+    void PrunePhoneEvents()
+    {
+        foreach (var n in notices.ToArray())
+            if (Mirror.IsChecked != true || !Allows(n.Peer, f => f.Notifications)) RemoveNotice(n.Peer, n.Item.Id);
+        foreach (var key in calls.Keys.ToArray())
+            if (Alerts.IsChecked != true || !Allows(key.Peer, f => f.Calls)) RemoveCall(key);
+        UpdateAudio();
+    }
+
+    void UpdateAudio()
+    {
+        if (calls.Count != 0 && Mute.IsChecked == true) audio.Mute();
+        else audio.Restore();
+    }
+}

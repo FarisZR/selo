@@ -29,7 +29,7 @@ jobs:
         if: runner.os == 'Linux'
       - run: cargo clippy --workspace --all-targets -- -D warnings
         if: runner.os == 'Linux'
-      - run: cargo test -p selo-engine
+      - run: cargo test -p selo-engine -p selo-windows
       - run: cargo test -p selo
         if: runner.os == 'Linux'
 
@@ -43,6 +43,25 @@ jobs:
       - uses: ./.github/actions/linux
         with:
           arch: x86_64
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: ./windows/build.ps1
+      - run: dotnet run --project windows/tests
+      - run: ./windows/tests/Smoke.ps1
+        shell: powershell
+      - uses: actions/upload-artifact@v4
+        with:
+          name: selo-windows-x86_64
+          path: dist/selo-windows-x86_64.zip
+          if-no-files-found: error
 
   android:
     runs-on: ubuntu-latest

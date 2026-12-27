@@ -7,6 +7,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/FarisZR/selo?style=flat-square&color=334155" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/Linux-GNOME%2048%E2%80%9351-3584e4?style=flat-square" alt="Linux GNOME 48-51">
   <img src="https://img.shields.io/badge/Linux-KDE%20Plasma%206.4%2B-1d99f3?style=flat-square" alt="Linux KDE Plasma 6.4+">
+  <img src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?style=flat-square" alt="Windows 10 and 11">
   <img src="https://img.shields.io/badge/Android-11%2B-3ddc84?style=flat-square" alt="Android 11+">
 </p>
 
@@ -92,7 +93,7 @@ Open **One-time transfer**. On Android, tap **Send** or **Receive** or swipe
 between them. **Receive** displays a QR code immediately. Rotating the device
 keeps the same code. Switching back to **Send** closes it and keeps your draft.
 
-In the Linux app, choose **Show code** to receive. Keep the code open while
+On Windows or Linux, choose **Show code** to receive. Keep the code open while
 the sender scans it with Selo on Android or pastes the one-time link. Choose
 files or enter text. The transfer appears in recent transfers as **Guest**.
 
@@ -155,8 +156,9 @@ clients can prevent direct connections.
 
 Selo uses public iroh relays by default. To choose a different home relay for
 this device, enter the HTTPS address of an iroh relay under **Settings → Relay
-server** on Android or **Preferences → Relay server** in the Linux app. Clear the
-field to restore public relays. Configure each device separately. Address discovery
+server** on Android, **Settings → Relay** on Windows or **Preferences → Relay
+server** in the Linux app. Clear the field
+to restore public relays. Configure each device separately. Address discovery
 is unchanged and a peer can still advertise its own relay.
 
 ```sh
@@ -171,7 +173,7 @@ notifications and CLI. Direct local transfers can still work during an outage.
 
 ## Continuity
 
-- **Shared clipboard** syncs text through the GNOME Shell extension or the
+- **Shared clipboard** syncs text on Windows and through the GNOME Shell extension or the
   KDE Plasma widget. On Android 13 and later, choose **Settings → Automatic
   clipboard**, then enable
   **Selo automatic clipboard** in Accessibility. When Android shows a copy
@@ -203,7 +205,7 @@ apps**. Use **Send** to choose which apps can send notifications to that device
 and **Receive** to choose which apps you see here. Blocked outgoing notifications
 stay on your phone. Call alerts have their own switch.
 
-On Linux, choose **Mute app here** on a mirrored notification to silence that
+On Windows or Linux, choose **Mute app here** on a mirrored notification to silence that
 app from that phone. The original notification stays on the phone. To undo
 this, open **Sharing** for the phone in Selo and turn the app back on.
 
@@ -388,6 +390,41 @@ selo pair                   # shows a QR code
 Pass `--uninstall` with `--cli`, `--gnome`, or neither to remove the matching
 components (your paired devices and keys are kept).
 
+## Install on Windows
+
+For Windows 10 (version 2004 or later) and Windows 11 on x64, extract
+`selo-windows-x86_64.zip` and run `Selo.exe` from the extracted folder.
+The archive includes the .NET runtime. Keep the files together.
+
+- Choose **Pair a device** and scan the QR code on your phone, or paste a
+  pairing link. Use **One-time transfer** for a guest.
+- Drop files or folders into the window, or enter text. Select a device to send.
+  **Transfers** shows progress and where received files went. **Open downloads**
+  opens your Windows Downloads folder.
+- Open **Phone** for mirrored notifications and calls. Use **Sharing** beside
+  each device to choose what to sync and which apps can notify you. **Settings**
+  controls automatic clipboard sync, call muting and media pause.
+- Closing the window leaves Selo in the system tray. Enable automatic startup
+  and File Explorer’s **Send to → Selo** shortcut in **Settings**. To remove the
+  app, turn these off, choose **Quit Selo**, then delete the extracted folder.
+  Pairings, keys and queued transfers stay in `%LOCALAPPDATA%\Selo`.
+
+### Build from source
+
+Install the .NET 10 SDK, stable Rust for x64 MSVC and the Visual Studio C++
+build tools. Run these commands in PowerShell from the repository root.
+
+```powershell
+./windows/build.ps1
+dotnet run --project windows/tests
+```
+
+The build writes `dist/selo-windows-x86_64.zip`. The [Windows client](windows/app)
+uses WPF and the [Rust library](windows/native) in the same process. The test
+starts two clients with temporary profiles and local connections. On Linux,
+run `cargo build -p selo-windows` followed by `dotnet run --project windows/tests`
+to exercise the same bridge without a Windows desktop.
+
 ## Install on Android
 
 Download the latest signed APK from
@@ -435,7 +472,7 @@ clipboards and leaves the test files in Downloads. It requires `adb`,
 ## Cutting a release
 
 Push a version tag to publish the Linux CLI archives, the desktop Flatpak
-installer and repository inputs, and the signed Android APK to GitHub Releases.
+installer and repository inputs, the Windows x64 ZIP and the signed Android APK to GitHub Releases.
 The [Homebrew tap](https://github.com/FarisZR/homebrew-tap) tracks the CLI.
 The [Flatpak publisher](https://github.com/FarisZR/flatpak) checks the
 installer, verifies both architecture bundles in `selo-repository-inputs.tar`

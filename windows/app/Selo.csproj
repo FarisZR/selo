@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <Nullable>enable</Nullable>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <ApplicationIcon>Selo.ico</ApplicationIcon>
+    <NativeLibrary Condition="'$(NativeLibrary)' == ''">../../target/release/selo_windows.dll</NativeLibrary>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="CommunityToolkit.WinUI.Notifications" Version="7.1.2" />
+    <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
+    <Content Include="$(NativeLibrary)" Link="selo_windows.dll" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

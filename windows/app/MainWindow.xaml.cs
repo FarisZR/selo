@@ -1,0 +1,358 @@
+using System;
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using Microsoft.Win32;
+
+namespace Selo;
+
+public partial class MainWindow : Window
+{
+    readonly Engine engine;
+    readonly ClipboardSync clipboard;
+    readonly ObservableCollection<Transfer> transfers = new();
+    readonly Toasts toasts;
+    readonly CallAudio audio;
+    Peer[] peers = [];
+    Peer? sharing;
+    CodeWindow? code;
+    string[] files = [];
+    bool sending;
+    bool stopped;
+    public string DownloadDir { get; }
+
+    internal MainWindow(Engine engine, string downloads, Action<string, string> balloon)
+    {
+        InitializeComponent();
+        this.engine = engine;
+        DownloadDir = downloads;
+        Downloads.Text = $"Files arrive in {downloads}";
+        TransferList.ItemsSource = transfers;
+        NotificationList.ItemsSource = notices;
+        Navigation.SelectedIndex = 0;
+        Startup.IsChecked = Desktop.Startup;
+        Explorer.IsChecked = Desktop.Explorer;
+        Mute.IsChecked = Desktop.Mute;
+        audio = new CallAudio(Report);
+        toasts = new Toasts(Dispatcher, BringToFront, Report, balloon);
+        clipboard = new ClipboardSync(this, text => Run(async () =>
+            await engine.Request(new { op = "clipboard", text, manual = false })), Report);
+    }
+
+    internal void BringToFront()
+    {
+        if (code != null) { code.Activate(); return; }
+        Show();
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Activate();
+        if (Pages.IsEnabled) Refresh();
+    }
+
+    void ClosingWindow(object? sender, CancelEventArgs e)
+    {
+        if (!stopped) { e.Cancel = true; Hide(); }
+    }
+
+    internal void Stop()
+    {
+        stopped = true;
+        clipboard.Stop();
+        audio.Restore();
+        toasts.Stop();
+    }
+
+    void Quit(object sender, RoutedEventArgs e) => Application.Current.Shutdown();
+    internal void Resume() => Run(async () => await engine.Request(new { op = "resume" }));
+    void Refresh(object? sender = null, RoutedEventArgs? e = null) =>
+        Run(async () => await engine.Request(new { op = "probe" }));
+
+    void Navigate(object sender, SelectionChangedEventArgs e)
+    {
+        var index = Navigation.SelectedIndex;
+        if (index != -1) sharing = null;
+        Heading.Text = index switch
+        {
+            0 => "Devices", 1 => "One-time transfer", 2 => "Transfers",
+            3 => "Phone", 4 => "Settings", _ => sharing?.Name ?? "Sharing",
+        };
+        PairButton.Visibility = Devices.Visibility = Visible(index == 0);
+        Compose.Visibility = Visible(index is 0 or 1);
+        OneTime.Visibility = SendOnce.Visibility = Visible(index == 1);
+        History.Visibility = Visible(index == 2);
+        Phone.Visibility = Visible(index == 3);
+        Settings.Visibility = Visible(index == 4);
+        Sharing.Visibility = Visible(index == -1);
+        Scroll.ScrollToTop();
+    }
+
+    static Visibility Visible(bool visible) => visible ? Visibility.Visible : Visibility.Collapsed;
+    void Back(object sender, RoutedEventArgs e) => Navigation.SelectedIndex = 0;
+
+    void Report(string text)
+    {
+        Message.Text = text;
+        Banner.Visibility = Visibility.Visible;
+    }
+    void HideBanner(object sender, RoutedEventArgs e) => Banner.Visibility = Visibility.Collapsed;
+
+    async void Run(Func<Task> work)
+    {
+        try { await work(); }
+        catch (Exception error)
+        {
+            if (stopped) return;
+            Report(error.Message);
+            if (!IsVisible) toasts.Show("Selo", error.Message);
+        }
+    }
+
+    internal void Update(JsonElement message)
+    {
+        if (stopped) return;
+        T Get<T>(string key) => message.GetProperty(key).Deserialize<T>(JsonSerializerOptions.Web)!;
+        switch (Get<string>("event"))
+        {
+            case "fatal":
+                MessageBox.Show(Get<string>("message"), "Selo could not start", MessageBoxButton.OK, MessageBoxImage.Error);
+                Application.Current.Shutdown(1);
+                break;
+            case "state":
+                Pages.IsEnabled = true;
+                Machine.Text = DeviceName.Text = Get<string>("name");
+                Relay.Text = Get<string>("relay");
+                SetPeers(Get<Peer[]>("peers"));
+                ApplyFeatures(Get<Features>("features"));
+                transfers.Clear();
+                foreach (var t in Get<Transfer[]>("transfers")) ShowTransfer(t, false);
+                NoHistory.Visibility = Visible(transfers.Count == 0);
+                if (IsVisible) Refresh();
+                break;
+            case "peers": SetPeers(Get<Peer[]>("peers")); break;
+            case "features": ApplyFeatures(Get<Features>("features")); break;
+            case "paired":
+                if (code is { Pairing: true }) code.Close();
+                Report($"Paired with {Get<string>("name")}");
+                toasts.Show("Device paired", Get<string>("name"));
+                break;
+            case "warning":
+                Report(Get<string>("message"));
+                toasts.Show("Selo connection", Message.Text);
+                break;
+            case "transfer": ShowTransfer(Get<Transfer>("transfer"), true); break;
+            case "clipboard":
+                if (clipboard.Enabled && Allows(Get<string>("peer"), f => f.Clipboard))
+                    Copy(Get<string>("text"));
+                break;
+            case "notification":
+                ReceiveNotification(Get<string>("peer"), Get<string>("name"), Get<Notice>("item"));
+                break;
+            case "dismissed": RemoveNotice(Get<string>("peer"), Get<string>("id")); break;
+            case "call": ReceiveCall(Get<string>("peer"), Get<string>("name"), Get<Call>("item")); break;
+        }
+    }
+
+    bool Allows(string id, Func<Features, bool> check) => peers.Any(p => p.Id == id && check(p.Share));
+
+    void SetPeers(Peer[] list)
+    {
+        peers = list;
+        DeviceList.ItemsSource = list;
+        NoDevices.Visibility = Visible(list.Length == 0);
+        AllButton.Visibility = Visible(list.Length > 1);
+        SendHint.Visibility = Visible(list.Length > 0);
+        if (sharing != null && !list.Any(p => p.Id == sharing.Id)) Navigation.SelectedIndex = 0;
+        PrunePhoneEvents();
+    }
+
+    void ApplyFeatures(Features features)
+    {
+        AutoClipboard.IsChecked = clipboard.Enabled = features.Clipboard;
+        Mirror.IsChecked = features.Notifications;
+        Alerts.IsChecked = features.Calls;
+        PrunePhoneEvents();
+    }
+
+    void SaveFeatures(object sender, RoutedEventArgs e) => Run(async () =>
+    {
+        var features = new Features(AutoClipboard.IsChecked == true, Mirror.IsChecked == true, Alerts.IsChecked == true);
+        ApplyFeatures(features);
+        await engine.Request(new { op = "features", features });
+    });
+
+    void Rename(object sender, RoutedEventArgs e) => Run(async () =>
+    {
+        var name = await engine.Request(new { op = "name", name = DeviceName.Text });
+        Machine.Text = DeviceName.Text = name.GetString();
+        Report("Device name saved");
+    });
+
+    void SaveRelay(object sender, RoutedEventArgs e) => Run(async () =>
+    {
+        var url = await engine.Request(new { op = "relay", url = Relay.Text });
+        Relay.Text = url.GetString();
+        Report(string.IsNullOrEmpty(Relay.Text) ? "Using public relays" : "Relay saved");
+    });
+
+    void SaveStartup(object sender, RoutedEventArgs e) => Run(() =>
+    {
+        try { Desktop.Startup = Startup.IsChecked == true; }
+        finally { Startup.IsChecked = Desktop.Startup; }
+        return Task.CompletedTask;
+    });
+    void SaveExplorer(object sender, RoutedEventArgs e) => Run(() =>
+    {
+        try { Desktop.Explorer = Explorer.IsChecked == true; }
+        finally { Explorer.IsChecked = Desktop.Explorer; }
+        return Task.CompletedTask;
+    });
+    void SaveMute(object sender, RoutedEventArgs e) => Run(() =>
+    {
+        Desktop.Mute = Mute.IsChecked == true;
+        UpdateAudio();
+        return Task.CompletedTask;
+    });
+
+    void StartPairing(object sender, RoutedEventArgs e) => ShowCode(true);
+    void StartReceiving(object sender, RoutedEventArgs e) => ShowCode(false);
+    void ShowCode(bool pairing)
+    {
+        if (!Pages.IsEnabled || code != null) return;
+        code = new CodeWindow(engine, pairing) { Owner = this };
+        code.ShowDialog();
+        code = null;
+    }
+
+    void DragFiles(object sender, DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+        e.Effects = DragDropEffects.Copy;
+        e.Handled = true;
+    }
+
+    void DropFiles(object sender, DragEventArgs e)
+    {
+        if (e.Data.GetData(DataFormats.FileDrop) is not string[] paths) return;
+        AcceptFiles(paths);
+        e.Handled = true;
+    }
+
+    internal void AcceptFiles(string[] paths)
+    {
+        var valid = paths.Where(p => File.Exists(p) || Directory.Exists(p)).ToArray();
+        if (valid.Length == 0) return;
+        if (Navigation.SelectedIndex != 1) Navigation.SelectedIndex = 0;
+        SetFiles(files.Concat(valid).Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
+    }
+
+    void SetFiles(string[] paths)
+    {
+        files = paths;
+        Draft.IsEnabled = paths.Length == 0;
+        Selection.Text = paths.Length == 0 ? "Drop files here or enter text below."
+            : $"{paths.Length} selected · " + string.Join(", ", paths.Take(5).Select(Path.GetFileName));
+        Selection.ToolTip = paths.Length == 0 ? null : string.Join(Environment.NewLine, paths.Take(20));
+    }
+
+    void PickFiles(object? sender = null, RoutedEventArgs? e = null)
+    {
+        var dialog = new OpenFileDialog { Multiselect = true };
+        if (dialog.ShowDialog(this) == true) AcceptFiles(dialog.FileNames);
+    }
+
+    void PickFolder(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFolderDialog { Multiselect = true };
+        if (dialog.ShowDialog(this) == true) AcceptFiles(dialog.FolderNames);
+    }
+
+    void ResetDraft(object sender, RoutedEventArgs e) { SetFiles([]); Draft.Clear(); }
+    void SendToDevice(object sender, RoutedEventArgs e) => Send([((Peer)((Button)sender).DataContext).Id]);
+    void SendAll(object sender, RoutedEventArgs e) => Send(peers.Select(p => p.Id).ToArray());
+    void SendOneTime(object sender, RoutedEventArgs e) => Send([], Destination.Text.Trim());
+
+    void Send(string[] peers, string? link = null) => Run(async () =>
+    {
+        if (sending) return;
+        if (link == "") { Report("Paste a one-time link first"); return; }
+        if (files.Length == 0 && Draft.Text.Length == 0) PickFiles();
+        if (files.Length == 0 && Draft.Text.Length == 0) return;
+        string? text = files.Length == 0 ? Draft.Text : null;
+        var paths = files;
+        sending = true;
+        try
+        {
+            await engine.Request(new { op = "send", peers, link, paths, text });
+            if (files == paths) SetFiles([]);
+            if (Draft.Text == text) Draft.Clear();
+            if (link != null && Destination.Text.Trim() == link) Destination.Clear();
+            Navigation.SelectedIndex = 2;
+        }
+        finally { sending = false; }
+    });
+
+    void SendClipboard(object sender, RoutedEventArgs e) => ShareClipboard(((Peer)((Button)sender).DataContext).Id);
+    internal void ShareClipboard(string? peer = null) => Run(async () =>
+    {
+        var text = ClipboardSync.Read(true) ?? throw new InvalidOperationException("Copy text up to 256 KB first");
+        await engine.Request(new { op = "clipboard", text, peer, manual = true });
+        Report("Clipboard sent");
+        if (!IsVisible) toasts.Show("Selo", Message.Text);
+    });
+
+    void ShowTransfer(Transfer item, bool live)
+    {
+        var previous = transfers.FirstOrDefault(t => t.Id == item.Id && t.Peer == item.Peer && t.Incoming == item.Incoming);
+        if (previous != null) transfers[transfers.IndexOf(previous)] = item;
+        else
+        {
+            while (transfers.Count >= 50 && transfers.LastOrDefault(t => t.Finished) is { } oldest)
+                transfers.Remove(oldest);
+            transfers.Insert(0, item);
+        }
+        NoHistory.Visibility = Visibility.Collapsed;
+        if (item.Incoming && code?.TransferId == item.Id)
+        {
+            code.Close();
+            Navigation.SelectedIndex = 2;
+        }
+        if (!live || previous?.Phase == item.Phase) return;
+        var key = $"transfer/{item.Peer}/{item.Id}";
+        toasts.Hide(key);
+        if (item.Phase is "done" or "failed" or "waiting")
+            toasts.Show(item.Status, item.Error ?? item.Title, key, () =>
+            {
+                BringToFront();
+                Navigation.SelectedIndex = 2;
+                if (item.CanReveal) ShowInFolder(item);
+            });
+    }
+
+    void ClearHistory(object sender, RoutedEventArgs e) => Run(async () =>
+    {
+        await engine.Request(new { op = "clear" });
+        foreach (var item in transfers.Where(t => t.Finished).ToArray()) transfers.Remove(item);
+        NoHistory.Visibility = Visible(transfers.Count == 0);
+    });
+    void Cancel(object sender, RoutedEventArgs e) => Run(async () =>
+        await engine.Request(new { op = "cancel", id = ((Transfer)((Button)sender).DataContext).Id }));
+    void CopyText(object sender, RoutedEventArgs e) => Copy(((Transfer)((Button)sender).DataContext).Text!);
+    void Copy(string text) => Run(() => { ClipboardSync.Write(text); return Task.CompletedTask; });
+    void Reveal(object sender, RoutedEventArgs e) => ShowInFolder((Transfer)((Button)sender).DataContext);
+    void ShowInFolder(Transfer t) => Run(() =>
+    {
+        Process.Start("explorer.exe", $"/select,\"{t.Saved[0]}\"");
+        return Task.CompletedTask;
+    });
+    void OpenDownloads(object sender, RoutedEventArgs e) => ShowDownloads();
+    internal void ShowDownloads() => Run(() =>
+    {
+        Process.Start(new ProcessStartInfo(DownloadDir) { UseShellExecute = true });
+        return Task.CompletedTask;
+    });
+}
