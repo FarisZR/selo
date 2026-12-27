@@ -143,6 +143,7 @@ impl RemoteNotification {
 #[serde(rename_all = "snake_case")]
 pub enum CallPhase {
     Ringing,
+    Talking,
     Ended,
 }
 

@@ -332,7 +332,10 @@ impl Inner {
                 r = self.attempt(&job) => r.err(),
             };
             match stop {
-                None => job.update(&self, |t| t.phase = Phase::Done),
+                None => {
+                    job.update(&self, |t| t.phase = Phase::Done);
+                    info!(id = job.id, "sent");
+                }
                 Some(Stop::Cancelled) => job.update(&self, |t| t.phase = Phase::Cancelled),
                 Some(Stop::Fatal(error)) => job.fail(&self, error),
                 Some(Stop::Link(_)) if job.cancel.is_cancelled() => {

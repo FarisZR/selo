@@ -141,6 +141,11 @@ fn expand<const N: usize>(prk: &hkdf::Prk, info: &[&[u8]]) -> Result<[u8; N]> {
     Ok(out)
 }
 
+#[cfg(test)]
+pub(crate) fn encrypt_for_test(target: &WakeTarget, plaintext: &[u8]) -> Result<Vec<u8>> {
+    encrypt(target, plaintext)
+}
+
 fn encrypt(target: &WakeTarget, plaintext: &[u8]) -> Result<Vec<u8>> {
     let rng = SystemRandom::new();
     let peer_public = B64.decode(target.p256dh.as_bytes()).context("push key")?;
@@ -260,8 +265,12 @@ mod tests {
         };
         assert_eq!(headers("selo", Urgency::High), ["selo", "259200", "high"]);
         assert_eq!(
-            headers("selo-clip", Urgency::Normal),
-            ["selo-clip", "259200", "normal"]
+            headers("selo-clip", Urgency::High),
+            ["selo-clip", "259200", "high"]
+        );
+        assert_eq!(
+            headers("selo-note", Urgency::Normal),
+            ["selo-note", "259200", "normal"]
         );
         assert_eq!(
             headers(TOPIC_CALL, Urgency::High),

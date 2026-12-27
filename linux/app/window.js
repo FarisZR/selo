@@ -44,7 +44,7 @@ const CONTINUITY = [
     {
         key: 'muteOnCall',
         title: 'Mute during calls',
-        subtitle: 'Mute this computer while a paired phone rings',
+        subtitle: 'Mute audio and pause media during calls',
         save: (client, enabled) => client.setMuteOnCall(enabled),
     },
 ];
@@ -207,7 +207,7 @@ class SeloWindow extends Adw.ApplicationWindow {
             onPropertiesChanged: props => this._applyProperties(props),
         });
         this._client.start();
-        this._loadAll();
+        this._loadAll().catch(() => {});
     }
 
     _applyProperties(props) {
@@ -557,11 +557,9 @@ class SeloWindow extends Adw.ApplicationWindow {
 
     async _loadAll() {
         try {
-            const [devices, transfers, props] = await Promise.all([
-                this._client.listDevices(),
-                this._client.listTransfers(),
-                this._client.getProperties(),
-            ]);
+            const devices = await this._client.listDevices();
+            const transfers = await this._client.listTransfers();
+            const props = await this._client.getProperties();
             this._daemonAvailable = true;
             this._offlineError = '';
             this._devices = devices;

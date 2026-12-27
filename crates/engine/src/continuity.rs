@@ -2,15 +2,14 @@
 //! worth a queue: each device gets one attempt, over whatever costs it least.
 
 use std::{
-    collections::HashMap,
     sync::{Arc, Mutex},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Context, Result, bail};
 use iroh::{EndpointId, endpoint::Connection};
 use ring::digest::{SHA256, digest};
-use tracing::debug;
+use tracing::{debug, info};
 
 use crate::{
     CallEvent, ClipboardEvent, Engine, Event, NotificationEvent,
@@ -24,14 +23,11 @@ use crate::{
 
 const MAX_CLIPBOARD: usize = 256 * 1024;
 /// Push services take 4096 bytes, and encryption and headers need some.
-const MAX_INLINE: usize = 2400;
-/// Copying ten things in a row should not wake a phone ten times.
-const CLIPBOARD_PUSH_GAP: Duration = Duration::from_secs(3);
+const MAX_INLINE: usize = 3200;
 
 #[derive(Default)]
 pub(crate) struct Continuity {
     clipboard: Mutex<Option<LastClipboard>>,
-    clipboard_pushes: Mutex<HashMap<EndpointId, Instant>>,
     ended_call: Mutex<Option<String>>,
 }
 
@@ -133,19 +129,18 @@ impl Engine {
             });
             item
         };
+        let bytes = item.text.len();
+        let target_count = targets.len();
         self.inner.fan_out(
             targets,
             Parcel {
                 msg: Msg::Clipboard(item.clone()),
                 push: WakePayload::Clipboard { from_name, item },
-                urgency: if explicit {
-                    Urgency::High
-                } else {
-                    Urgency::Normal
-                },
+                urgency: Urgency::High,
                 insist: explicit,
             },
         );
+        info!(targets = target_count, bytes, explicit, "clipboard sent");
         Ok(())
     }
 
@@ -201,6 +196,8 @@ impl Engine {
             return;
         }
         let call = call.clamped();
+        let phase = call.phase;
+        let target_count = targets.len();
         self.inner.fan_out(
             targets,
             Parcel {
@@ -213,6 +210,7 @@ impl Engine {
                 insist: false,
             },
         );
+        info!(targets = target_count, ?phase, "call alert sent");
     }
 }
 
@@ -264,10 +262,8 @@ impl Inner {
             return self.request(&conn, &parcel.msg).await;
         }
         if let Some(body) = self.inline(&parcel.push).await {
-            if parcel.insist || !self.pushed_clipboard_recently(id, &parcel.push) {
-                let topic = parcel.push.topic();
-                self.push_body(id, &body, parcel.urgency, topic).await;
-            }
+            let topic = parcel.push.topic();
+            self.push_body(id, &body, parcel.urgency, topic).await;
         } else if parcel.insist {
             let conn = self.link(id, true).await?;
             self.request(&conn, &parcel.msg).await?;
@@ -325,25 +321,11 @@ impl Inner {
         }
     }
 
-    fn pushed_clipboard_recently(&self, id: EndpointId, payload: &WakePayload) -> bool {
-        if !matches!(payload, WakePayload::Clipboard { .. }) {
-            return false;
-        }
-        let mut pushes = self.continuity.clipboard_pushes.lock().unwrap();
-        let recent = pushes
-            .get(&id)
-            .is_some_and(|at| at.elapsed() < CLIPBOARD_PUSH_GAP);
-        if !recent {
-            pushes.insert(id, Instant::now());
-        }
-        recent
-    }
-
     // Receiving
 
     pub fn on_payload(&self, from: EndpointId, payload: WakePayload) {
         match payload {
-            WakePayload::Clipboard { item, .. } => self.on_clipboard(from, item),
+            WakePayload::Clipboard { item, .. } => self.on_clipboard(from, item, false),
             WakePayload::Notification { notification, .. } => {
                 self.on_notification(from, notification);
             }
@@ -352,7 +334,7 @@ impl Inner {
         }
     }
 
-    pub fn on_clipboard(&self, from: EndpointId, item: Clipboard) {
+    pub fn on_clipboard(&self, from: EndpointId, item: Clipboard, from_greeting: bool) {
         if !self.features().clipboard || item.origin == self.id() || !is_shareable(&item.text) {
             return;
         }
@@ -361,23 +343,37 @@ impl Inner {
         let (peer, peer_name) =
             origin.unwrap_or_else(|| (from, self.peer_name(&from).unwrap_or_default()));
         let hash = hash(&item.text);
-        let event = ClipboardEvent {
+        let mut event = ClipboardEvent {
             peer,
             peer_name,
             item,
         };
         {
             let mut last = self.continuity.clipboard.lock().unwrap();
-            if last.as_ref().is_some_and(|l| {
-                l.hash == hash || event.item.timestamp_ms < l.event.item.timestamp_ms
-            }) {
-                return;
+            if let Some(prev) = last.as_ref() {
+                if prev.hash == hash {
+                    return;
+                }
+                if from_greeting && event.item.timestamp_ms < prev.event.item.timestamp_ms {
+                    return;
+                }
+                if !from_greeting {
+                    // Never regress the stored timestamp on clock skew, so future greetings stay ordered.
+                    event.item.timestamp_ms =
+                        event.item.timestamp_ms.max(prev.event.item.timestamp_ms);
+                }
             }
             *last = Some(LastClipboard {
                 event: event.clone(),
                 hash,
             });
         }
+        info!(
+            peer = %from.fmt_short(),
+            bytes = event.item.text.len(),
+            from_greeting,
+            "clipboard received"
+        );
         self.emit(Event::Clipboard(event));
     }
 
@@ -405,10 +401,13 @@ impl Inner {
             let mut ended = self.continuity.ended_call.lock().unwrap();
             match call.phase {
                 CallPhase::Ended => *ended = Some(call.id.clone()),
-                CallPhase::Ringing if ended.as_ref() == Some(&call.id) => return,
-                CallPhase::Ringing => {}
+                CallPhase::Ringing | CallPhase::Talking if ended.as_ref() == Some(&call.id) => {
+                    return;
+                }
+                CallPhase::Ringing | CallPhase::Talking => {}
             }
         }
+        info!(peer = %from.fmt_short(), phase = ?call.phase, "call alert received");
         self.emit(Event::Call(CallEvent {
             peer: from,
             peer_name: self.peer_name(&from).unwrap_or_default(),
@@ -509,9 +508,24 @@ mod tests {
             },
         };
         // Half a copied text is worse than none.
-        let whole = engine.inner.inline(&copied(1000)).await.unwrap();
-        assert_eq!(decode_wake_payload(&whole), Some(copied(1000)));
+        let whole = engine.inner.inline(&copied(2500)).await.unwrap();
+        assert_eq!(decode_wake_payload(&whole), Some(copied(2500)));
         assert_eq!(engine.inner.inline(&copied(MAX_INLINE)).await, None);
+        let target = crate::proto::WakeTarget {
+            url: "https://push.example/x".into(),
+            p256dh: data_encoding::BASE64URL_NOPAD.encode(&{
+                use p256::elliptic_curve::sec1::ToSec1Point;
+                p256::SecretKey::from_slice(&[7u8; 32])
+                    .unwrap()
+                    .public_key()
+                    .to_sec1_point(false)
+                    .as_bytes()
+                    .to_vec()
+            }),
+            auth: data_encoding::BASE64URL_NOPAD.encode(&[9u8; 16]),
+            vapid_pkcs8: crate::wake::generate_vapid().unwrap(),
+        };
+        assert!(crate::wake::encrypt_for_test(&target, &whole).is_ok());
 
         let long = WakePayload::Notification {
             from_name: "Ana".into(),

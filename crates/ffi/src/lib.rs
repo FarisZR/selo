@@ -112,6 +112,7 @@ pub struct NotificationEvent {
 #[derive(Clone, Copy, uniffi::Enum)]
 pub enum CallPhase {
     Ringing,
+    Talking,
     Ended,
 }
 
@@ -618,6 +619,7 @@ impl From<engine::CallAlert> for CallAlert {
             app: c.app,
             phase: match c.phase {
                 engine::CallPhase::Ringing => CallPhase::Ringing,
+                engine::CallPhase::Talking => CallPhase::Talking,
                 engine::CallPhase::Ended => CallPhase::Ended,
             },
             timestamp_ms: c.timestamp_ms,
@@ -633,6 +635,7 @@ impl From<CallAlert> for engine::CallAlert {
             app: c.app,
             phase: match c.phase {
                 CallPhase::Ringing => engine::CallPhase::Ringing,
+                CallPhase::Talking => engine::CallPhase::Talking,
                 CallPhase::Ended => engine::CallPhase::Ended,
             },
             timestamp_ms: c.timestamp_ms,

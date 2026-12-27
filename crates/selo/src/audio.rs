@@ -1,20 +1,27 @@
-//! Mutes the default audio output while a paired phone is ringing, and restores
-//! it once ringing ends — only if Selo was the one that muted it.
+//! Mutes the default audio output and pauses playing media while a paired phone
+//! is ringing or in a call, and restores them once the call ends — only for
+//! players and mute state that Selo changed.
 
 use std::{
-    collections::HashSet, fs, io::ErrorKind, path::Path, process::Command, sync::Arc,
+    collections::HashMap, fs, io::ErrorKind, path::Path, process::Command, sync::Arc,
     time::Duration,
 };
 
 use anyhow::Result;
 use selo_engine::{CallPhase, EndpointId};
 use tokio::{sync::Mutex, task::JoinHandle};
-use tracing::debug;
+use tracing::{debug, info, warn};
+use zbus::{Connection, OwnedVariant, fdo::DBusProxy};
 
 use crate::system;
 
 const NO_CALL_MUTE_MARKER: &str = "no-call-mute";
-const SAFETY_TIMEOUT: Duration = Duration::from_secs(90);
+const RINGING_SAFETY_TIMEOUT: Duration = Duration::from_secs(90);
+const TALKING_SAFETY_TIMEOUT: Duration = Duration::from_secs(2 * 60 * 60);
+const MPRIS_PREFIX: &str = "org.mpris.MediaPlayer2.";
+const MPRIS_PATH: &str = "/org/mpris/MediaPlayer2";
+const MPRIS_PLAYER_IFACE: &str = "org.mpris.MediaPlayer2.Player";
+const PROPS_IFACE: &str = "org.freedesktop.DBus.Properties";
 
 fn marker_path() -> std::path::PathBuf {
     system::config_dir().join(NO_CALL_MUTE_MARKER)
@@ -103,80 +110,192 @@ fn set_muted(backend: Backend, muted: bool) {
     }
 }
 
+fn safety_timeout(active: &HashMap<(EndpointId, String), CallPhase>) -> Duration {
+    if active.values().any(|&phase| phase == CallPhase::Talking) {
+        TALKING_SAFETY_TIMEOUT
+    } else {
+        RINGING_SAFETY_TIMEOUT
+    }
+}
+
+async fn pause_playing_media(bus: &Connection) -> Vec<String> {
+    let Ok(dbus) = DBusProxy::new(bus).await else {
+        return Vec::new();
+    };
+    let Ok(names) = dbus.list_names().await else {
+        return Vec::new();
+    };
+    let mut paused = Vec::new();
+    for name in names {
+        let name = name.as_str();
+        if !name.starts_with(MPRIS_PREFIX) {
+            continue;
+        }
+        let status = bus
+            .call_method(
+                Some(name),
+                MPRIS_PATH,
+                Some(PROPS_IFACE),
+                "Get",
+                &(MPRIS_PLAYER_IFACE, "PlaybackStatus"),
+            )
+            .await
+            .ok()
+            .and_then(|reply| reply.body().deserialize::<OwnedVariant>().ok())
+            .and_then(|val| String::try_from(val).ok());
+        if status.as_deref() != Some("Playing") {
+            continue;
+        }
+        match bus
+            .call_method(
+                Some(name),
+                MPRIS_PATH,
+                Some(MPRIS_PLAYER_IFACE),
+                "Pause",
+                &(),
+            )
+            .await
+        {
+            Ok(_) => paused.push(name.to_owned()),
+            Err(e) => debug!("could not pause {name}: {e}"),
+        }
+    }
+    paused
+}
+
+async fn resume_media(bus: &Connection, players: Vec<String>) {
+    for name in players {
+        if let Err(e) = bus
+            .call_method(
+                Some(name.as_str()),
+                MPRIS_PATH,
+                Some(MPRIS_PLAYER_IFACE),
+                "Play",
+                &(),
+            )
+            .await
+        {
+            debug!("could not resume {name}: {e}");
+        }
+    }
+}
+
 #[derive(Default)]
 struct MuterState {
-    active: HashSet<(EndpointId, String)>,
+    active: HashMap<(EndpointId, String), CallPhase>,
     backend: Option<Backend>,
     muted_by_us: bool,
+    paused_players: Vec<String>,
     safety_timer: Option<JoinHandle<()>>,
 }
 
 #[derive(Default)]
 pub struct CallMuter {
+    bus: Option<Connection>,
     state: Mutex<MuterState>,
 }
 
 impl CallMuter {
+    #[cfg(test)]
     pub fn new() -> Self {
         Self::default()
     }
 
+    pub fn with_bus(bus: Connection) -> Self {
+        Self {
+            bus: Some(bus),
+            state: Mutex::default(),
+        }
+    }
+
     pub async fn on_call(self: &Arc<Self>, peer: EndpointId, id: String, phase: CallPhase) {
         match phase {
-            CallPhase::Ringing => {
+            CallPhase::Ringing | CallPhase::Talking => {
                 let mut state = self.state.lock().await;
-                state.active.insert((peer, id));
-                if state.active.len() == 1 && !state.muted_by_us && is_mute_on_call_enabled() {
-                    let result = tokio::task::spawn_blocking(|| {
-                        let (backend, already_muted) = query_muted()?;
+                state.active.insert((peer, id), phase);
+                if state.active.len() == 1
+                    && !state.muted_by_us
+                    && state.paused_players.is_empty()
+                    && is_mute_on_call_enabled()
+                {
+                    match tokio::task::spawn_blocking(|| {
+                        let Some((backend, already_muted)) = query_muted() else {
+                            return Err("neither wpctl nor pactl could query the default sink");
+                        };
                         if already_muted {
-                            return None;
+                            return Ok(None);
                         }
                         set_muted(backend, true);
-                        Some(backend)
+                        Ok(Some(backend))
                     })
                     .await
-                    .ok()
-                    .flatten();
-                    if let Some(backend) = result {
-                        state.backend = Some(backend);
-                        state.muted_by_us = true;
+                    {
+                        Ok(Ok(Some(backend))) => {
+                            state.backend = Some(backend);
+                            state.muted_by_us = true;
+                            info!(?backend, "muted audio for call");
+                        }
+                        Ok(Ok(None)) => {}
+                        Ok(Err(msg)) => warn!("{msg}"),
+                        Err(e) => warn!("could not check audio mute state: {e}"),
+                    }
+                    if let Some(bus) = &self.bus {
+                        let paused = pause_playing_media(bus).await;
+                        if !paused.is_empty() {
+                            info!(count = paused.len(), "paused media for call");
+                            state.paused_players = paused;
+                        }
                     }
                 }
-                if let Some(timer) = state.safety_timer.take() {
-                    timer.abort();
-                }
-                let this = self.clone();
-                state.safety_timer = Some(tokio::spawn(async move {
-                    tokio::time::sleep(SAFETY_TIMEOUT).await;
-                    this.restore().await;
-                }));
+                Self::reset_timer(self, &mut state);
             }
             CallPhase::Ended => {
                 let mut state = self.state.lock().await;
                 state.active.remove(&(peer, id));
                 if state.active.is_empty() {
-                    Self::restore_locked(&mut state).await;
+                    Self::restore_locked(self.bus.as_ref(), &mut state).await;
+                } else {
+                    Self::reset_timer(self, &mut state);
                 }
             }
         }
     }
 
-    pub async fn restore(&self) {
-        let mut state = self.state.lock().await;
-        Self::restore_locked(&mut state).await;
+    fn reset_timer(self: &Arc<Self>, state: &mut MuterState) {
+        if let Some(timer) = state.safety_timer.take() {
+            timer.abort();
+        }
+        let timeout = safety_timeout(&state.active);
+        let this = self.clone();
+        state.safety_timer = Some(tokio::spawn(async move {
+            tokio::time::sleep(timeout).await;
+            this.restore().await;
+        }));
     }
 
-    async fn restore_locked(state: &mut MuterState) {
+    pub async fn restore(&self) {
+        let mut state = self.state.lock().await;
+        Self::restore_locked(self.bus.as_ref(), &mut state).await;
+    }
+
+    async fn restore_locked(bus: Option<&Connection>, state: &mut MuterState) {
         state.active.clear();
         if let Some(timer) = state.safety_timer.take() {
             timer.abort();
+        }
+        let paused = std::mem::take(&mut state.paused_players);
+        if !paused.is_empty()
+            && let Some(bus) = bus
+        {
+            // Match GSConnect: resume players before restoring audio output.
+            resume_media(bus, paused).await;
         }
         if state.muted_by_us {
             let backend = state.backend.take();
             state.muted_by_us = false;
             if let Some(backend) = backend {
                 let _ = tokio::task::spawn_blocking(move || set_muted(backend, false)).await;
+                info!("restored audio after call");
             }
         }
     }
@@ -198,6 +317,57 @@ mod tests {
         assert_eq!(parse_pactl_muted("Mute: no\n"), Some(false));
         assert_eq!(parse_pactl_muted("Mute: yes\n"), Some(true));
         assert_eq!(parse_pactl_muted("unexpected"), None);
+    }
+
+    fn test_peer(hex: &str) -> EndpointId {
+        hex.parse().unwrap()
+    }
+
+    const TEST_PEER_A: &str = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
+    const TEST_PEER_B: &str = "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c";
+
+    #[test]
+    fn picks_safety_timeout_by_call_phase() {
+        let peer = test_peer(TEST_PEER_A);
+        let mut active = HashMap::new();
+        active.insert((peer, "c1".into()), CallPhase::Ringing);
+        assert_eq!(safety_timeout(&active), RINGING_SAFETY_TIMEOUT);
+        active.insert((peer, "c1".into()), CallPhase::Talking);
+        assert_eq!(safety_timeout(&active), TALKING_SAFETY_TIMEOUT);
+        active.insert((peer, "c2".into()), CallPhase::Ringing);
+        assert_eq!(safety_timeout(&active), TALKING_SAFETY_TIMEOUT);
+        active.remove(&(peer, "c1".into()));
+        assert_eq!(safety_timeout(&active), RINGING_SAFETY_TIMEOUT);
+    }
+
+    #[tokio::test]
+    async fn tracks_ringing_talking_and_outgoing_calls() {
+        let peer = test_peer(TEST_PEER_B);
+        let muter = Arc::new(CallMuter::new());
+
+        muter.on_call(peer, "in-1".into(), CallPhase::Ringing).await;
+        assert_eq!(
+            muter.state.lock().await.active.get(&(peer, "in-1".into())),
+            Some(&CallPhase::Ringing)
+        );
+        muter.on_call(peer, "in-1".into(), CallPhase::Talking).await;
+        assert_eq!(
+            muter.state.lock().await.active.get(&(peer, "in-1".into())),
+            Some(&CallPhase::Talking)
+        );
+        muter.on_call(peer, "in-1".into(), CallPhase::Ended).await;
+        assert!(muter.state.lock().await.active.is_empty());
+
+        muter
+            .on_call(peer, "out-1".into(), CallPhase::Talking)
+            .await;
+        assert_eq!(
+            muter.state.lock().await.active.get(&(peer, "out-1".into())),
+            Some(&CallPhase::Talking)
+        );
+        muter.on_call(peer, "out-1".into(), CallPhase::Ended).await;
+        assert!(muter.state.lock().await.active.is_empty());
+        muter.restore().await;
     }
 
     #[test]

@@ -17,10 +17,17 @@ const PROPS_IFACE = 'org.freedesktop.DBus.Properties';
 const DESKTOP_ID = 'io.github.fariszr.Selo.desktop';
 
 // Copying often happens in bursts; only the last text matters.
-const CLIPBOARD_DELAY_MS = 400;
+const CLIPBOARD_DELAY_MS = 100;
 const MAX_CLIPBOARD = 256 * 1024;
 // Password managers mark what they copy with this type.
 const SECRET_MIME_TYPE = 'x-kde-passwordManagerHint';
+const URI_LIST_MIME_TYPE = 'text/uri-list';
+const TEXT_MIMETYPES = [
+    'text/plain;charset=utf-8',
+    'UTF8_STRING',
+    'text/plain',
+    'STRING',
+];
 
 const PORTAL_BUS = 'org.freedesktop.portal.Desktop';
 const PORTAL_PATH = '/org/freedesktop/portal/desktop';
@@ -401,7 +408,10 @@ export default class SeloExtension extends Extension {
         this._portalSeq = 0;
         this._clipboardSync = true;
         this._lastRemoteClip = null;
+        this._ownSelectionSource = null;
+        this._transferring = false;
         this._selectionId = 0;
+        this._clipIdleId = 0;
         this._clipDebounceId = 0;
 
         const iconFile = this.dir
@@ -475,12 +485,8 @@ export default class SeloExtension extends Extension {
             }),
             sub('CopyRequested', (_conn, _sender, _path, _iface, _sig, params) => {
                 const [text] = params.deepUnpack();
-                if (typeof text === 'string' && text.length > 0) {
-                    St.Clipboard.get_default().set_text(
-                        St.ClipboardType.CLIPBOARD,
-                        text
-                    );
-                }
+                if (typeof text === 'string' && text.length > 0)
+                    this._setClipboardText(text);
             }),
             sub('ClipboardReceived', (_conn, _sender, _path, _iface, _sig, params) => {
                 const [, , text] = params.deepUnpack();
@@ -501,9 +507,9 @@ export default class SeloExtension extends Extension {
 
         this._selectionId = global.display.get_selection().connect(
             'owner-changed',
-            (_selection, type, _source) => {
+            (_selection, type, source) => {
                 if (type === Meta.SelectionType.SELECTION_CLIPBOARD)
-                    this._onClipboardOwnerChanged();
+                    this._onClipboardOwnerChanged(source);
             }
         );
 
@@ -541,14 +547,21 @@ export default class SeloExtension extends Extension {
         }
         this._clearClipDebounce();
         this._lastRemoteClip = null;
+        this._ownSelectionSource = null;
+        this._transferring = false;
         this._daemonOwner = null;
     }
 
     _clearClipDebounce() {
+        if (this._clipIdleId) {
+            GLib.Source.remove(this._clipIdleId);
+            this._clipIdleId = 0;
+        }
         if (this._clipDebounceId) {
             GLib.Source.remove(this._clipDebounceId);
             this._clipDebounceId = 0;
         }
+        this._transferring = false;
     }
 
     _onProperties(properties) {
@@ -560,38 +573,84 @@ export default class SeloExtension extends Extension {
             this._clearClipDebounce();
     }
 
-    _onClipboardReceived(text) {
-        if (!this._clipboardSync || !text || text === this._lastRemoteClip)
+    _setClipboardText(text) {
+        const selection = global.display.get_selection();
+        if (typeof Meta.SelectionSourceMemory?.new === 'function' &&
+            typeof selection?.set_owner === 'function') {
+            const bytes = GLib.Bytes.new(new TextEncoder().encode(text));
+            const source = Meta.SelectionSourceMemory.new('text/plain;charset=utf-8', bytes);
+            this._ownSelectionSource = source;
+            selection.set_owner(Meta.SelectionType.SELECTION_CLIPBOARD, source);
             return;
-        this._lastRemoteClip = text;
+        }
         St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, text);
     }
 
-    _onClipboardOwnerChanged() {
-        if (!this._clipboardSync)
+    _onClipboardReceived(text) {
+        if (!this._clipboardSync || !text)
             return;
-        this._clearClipDebounce();
-        this._clipDebounceId = GLib.timeout_add(
-            GLib.PRIORITY_DEFAULT,
-            CLIPBOARD_DELAY_MS,
-            () => {
-                this._clipDebounceId = 0;
-                if (this._isClipboardSecret())
-                    this._lastRemoteClip = null;
-                else
-                    this._readClipboard(text => this._shareCopiedText(text));
-                return GLib.SOURCE_REMOVE;
-            }
-        );
+        this._lastRemoteClip = text;
+        this._setClipboardText(text);
     }
 
-    _isClipboardSecret() {
+    _onClipboardOwnerChanged(source) {
+        if (!this._clipboardSync)
+            return;
+        // Ignore changes we made ourselves so remote text never echoes back.
+        if (source && source === this._ownSelectionSource)
+            return;
+        // On Wayland an intermediate stream emits a second owner-changed; match GSConnect.
+        if (this._transferring)
+            return;
+        this._transferring = true;
+        if (this._clipIdleId)
+            GLib.Source.remove(this._clipIdleId);
+        // Wait for Mutter to finish updating selection state before reading mimetypes.
+        this._clipIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+            this._clipIdleId = 0;
+            this._transferring = false;
+            if (this._clipDebounceId)
+                GLib.Source.remove(this._clipDebounceId);
+            this._clipDebounceId = GLib.timeout_add(
+                GLib.PRIORITY_DEFAULT,
+                CLIPBOARD_DELAY_MS,
+                () => {
+                    this._clipDebounceId = 0;
+                    this._readClipboardForSync();
+                    return GLib.SOURCE_REMOVE;
+                }
+            );
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _readClipboardForSync() {
+        const mimetypes = this._getClipboardMimeTypes();
+        if (mimetypes !== null) {
+            if (mimetypes.length === 0 ||
+                mimetypes.includes(SECRET_MIME_TYPE) ||
+                mimetypes.includes(URI_LIST_MIME_TYPE)) {
+                this._lastRemoteClip = null;
+                return;
+            }
+            const mimetype = TEXT_MIMETYPES.find(type => mimetypes.includes(type));
+            if (!mimetype) {
+                this._lastRemoteClip = null;
+                return;
+            }
+            this._readClipboard(text => this._shareCopiedText(text), mimetype);
+            return;
+        }
+        this._readClipboard(text => this._shareCopiedText(text), null);
+    }
+
+    _getClipboardMimeTypes() {
         try {
             const types = global.display.get_selection()
                 .get_mimetypes(Meta.SelectionType.SELECTION_CLIPBOARD);
-            return types?.includes(SECRET_MIME_TYPE) ?? false;
+            return Array.isArray(types) ? types : null;
         } catch {
-            return false;
+            return null;
         }
     }
 
@@ -606,11 +665,43 @@ export default class SeloExtension extends Extension {
     }
 
     _sendClipboard() {
-        this._readClipboard(text => this._pushClipboard(text, true));
+        const mimetypes = this._getClipboardMimeTypes();
+        const mimetype = mimetypes
+            ? TEXT_MIMETYPES.find(type => mimetypes.includes(type)) ?? null
+            : null;
+        this._readClipboard(text => this._pushClipboard(text, true), mimetype);
     }
 
-    _readClipboard(onText) {
+    _readClipboard(onText, mimetype = null) {
         const cancellable = this._daemonCancellable;
+        const selection = global.display.get_selection();
+        if (mimetype &&
+            typeof selection?.transfer_async === 'function' &&
+            typeof selection?.transfer_finish === 'function' &&
+            typeof Gio.MemoryOutputStream?.new_resizable === 'function') {
+            const stream = Gio.MemoryOutputStream.new_resizable();
+            selection.transfer_async(
+                Meta.SelectionType.SELECTION_CLIPBOARD,
+                mimetype,
+                -1,
+                stream,
+                cancellable,
+                (sel, res) => {
+                    try {
+                        sel.transfer_finish(res);
+                        const bytes = stream.steal_as_bytes();
+                        const data = bytes?.get_data?.();
+                        const text = data ? new TextDecoder().decode(data) : '';
+                        if (text && cancellable && !cancellable.is_cancelled())
+                            onText(text);
+                    } catch (err) {
+                        if (!err.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
+                            console.error(`Selo: clipboard read failed: ${err.message}`);
+                    }
+                }
+            );
+            return;
+        }
         St.Clipboard.get_default().get_text(
             St.ClipboardType.CLIPBOARD,
             (_clipboard, text) => {

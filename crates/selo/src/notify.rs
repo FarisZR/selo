@@ -135,7 +135,7 @@ impl Notifier {
         {
             Ok(id) => Some(id),
             Err(e) => {
-                tracing::debug!("no notification: {e}");
+                tracing::warn!("desktop notification failed: {e}");
                 None
             }
         }
@@ -149,27 +149,42 @@ impl Notifier {
         };
         match (t.direction, t.phase) {
             (Direction::Receive, Phase::Done) => {
-                let (body, actions, subject) = match &t.text {
+                let (summary, body, actions, subject) = match &t.text {
                     Some(text) if is_link(text) => (
+                        format!("From {peer}"),
                         text.clone(),
                         vec!["default", "Open", "copy", "Copy"],
                         Subject::Text(text.trim().into()),
                     ),
                     Some(text) => (
+                        format!("From {peer}"),
                         text.chars().take(300).collect(),
                         vec!["copy", "Copy"],
                         Subject::Text(text.clone()),
                     ),
-                    None => (
-                        title(t),
-                        vec!["default", "Open", "show", "Show in Files"],
-                        Subject::Files(t.saved.clone()),
-                    ),
+                    None => {
+                        let folder = t
+                            .saved
+                            .first()
+                            .and_then(|p| p.parent())
+                            .and_then(|p| p.file_name())
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .or_else(|| {
+                                self.engine
+                                    .download_dir()
+                                    .file_name()
+                                    .map(|n| n.to_string_lossy().into_owned())
+                            })
+                            .unwrap_or_else(|| "Downloads".into());
+                        (
+                            format!("Received from {peer}"),
+                            format!("{}\nSaved to {folder}", title(t)),
+                            vec!["default", "Open", "show", "Show in Files"],
+                            Subject::Files(t.saved.clone()),
+                        )
+                    }
                 };
-                if let Some(id) = self
-                    .show(replaces, &format!("From {peer}"), &body, &actions)
-                    .await
-                {
+                if let Some(id) = self.show(replaces, &summary, &body, &actions).await {
                     self.open.lock().await.insert(id, subject);
                 }
             }
@@ -180,9 +195,9 @@ impl Notifier {
                     self.waiting.lock().await.insert(t.id.clone(), id);
                 }
             }
-            // Only worth saying if we said earlier that it would take a while.
-            (Direction::Send, Phase::Done) if replaces != 0 => {
-                self.show(replaces, &format!("Sent to {peer}"), &title(t), &[])
+            (Direction::Send, Phase::Done) => {
+                let hints = HashMap::from([("transient", true.into())]);
+                self.show_with(replaces, &format!("Sent to {peer}"), &title(t), &[], hints)
                     .await;
             }
             (_, Phase::Failed) => {
@@ -254,7 +269,7 @@ impl Notifier {
                     calls.insert(key, id);
                 }
             }
-            CallPhase::Ended => self.close(calls.remove(&key)).await,
+            CallPhase::Talking | CallPhase::Ended => self.close(calls.remove(&key)).await,
         }
     }
 

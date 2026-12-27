@@ -242,12 +242,6 @@ pub fn commit(download_dir: &Path, partial: &Path, files: &[OfferFile]) -> Resul
             None => root,
         };
         let from = partial.join(index.to_string());
-        if let Some(mtime) = file.mtime
-            && let Ok(handle) = File::options().write(true).open(&from)
-        {
-            // Cosmetic, and some filesystems refuse it.
-            let _ = handle.set_modified(UNIX_EPOCH + Duration::from_secs(mtime));
-        }
         std::fs::rename(&from, &target)
             .with_context(|| format!("could not save {}", target.display()))?;
     }

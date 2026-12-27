@@ -846,3 +846,118 @@ async fn receiver_feature_advertisement_stops_sender() {
         "server advertised no calls or notifications"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn call_talking_delivers_and_late_talking_after_end_is_dropped() {
+    let [a, b] = devices(["Ana", "Ben"]).await;
+    pair(&a, &b).await;
+    let mut events = b.engine.events();
+    let call = |phase| CallAlert {
+        id: "call-talking-1".into(),
+        caller: "Dana".into(),
+        app: "Phone".into(),
+        phase,
+        timestamp_ms: 1,
+    };
+    for phase in [CallPhase::Ringing, CallPhase::Talking, CallPhase::Ended] {
+        a.engine.push_call(call(phase));
+        let got = until(&mut events, |e| match e {
+            Event::Call(c) => Some(c),
+            _ => None,
+        })
+        .await;
+        assert_eq!(got.call, call(phase));
+    }
+    a.engine.push_call(call(CallPhase::Talking));
+    stays_quiet(&mut events, |e| matches!(e, Event::Call(_))).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn live_clipboard_ignores_clock_skew_while_greeting_keeps_order() {
+    let [a, b] = devices(["Ana", "Ben"]).await;
+    pair(&a, &b).await;
+    let mut events = b.engine.events();
+    let wake = |id: &str, text: &str, timestamp_ms: u64| {
+        json!({
+            "from": { "id": a.id(), "addrs": [] },
+            "ready": false,
+            "payload": WakePayload::Clipboard {
+                from_name: "Ana".into(),
+                item: Clipboard {
+                    id: id.into(),
+                    text: text.into(),
+                    timestamp_ms,
+                    origin: a.id(),
+                },
+            }
+        })
+        .to_string()
+        .into_bytes()
+    };
+
+    // Newer local clock timestamp stored first.
+    b.engine
+        .handle_wake(&wake("c1", "first", 1_000_000))
+        .unwrap();
+    let first = until(&mut events, |e| match e {
+        Event::Clipboard(c) => Some(c),
+        _ => None,
+    })
+    .await;
+    assert_eq!(first.item.text, "first");
+
+    // Live update with an earlier sender timestamp is still applied,
+    // without regressing the stored timestamp.
+    b.engine.handle_wake(&wake("c2", "second", 500)).unwrap();
+    let second = until(&mut events, |e| match e {
+        Event::Clipboard(c) => Some(c),
+        _ => None,
+    })
+    .await;
+    assert_eq!(second.item.text, "second");
+    assert_eq!(second.item.timestamp_ms, 1_000_000);
+
+    // Exact duplicate is dropped.
+    b.engine
+        .handle_wake(&wake("c3", "second", 2_000_000))
+        .unwrap();
+    stays_quiet(&mut events, |e| matches!(e, Event::Clipboard(_))).await;
+
+    // Older greeting is still ignored when a device reconnects.
+    let [c, d] = devices(["Cal", "Dee"]).await;
+    // Set before pairing so it travels only inside the later Hello greeting.
+    c.engine.set_clipboard("old".into(), None, true).unwrap();
+    pair(&c, &d).await;
+    let mut d_events = d.engine.events();
+    d.engine
+        .handle_wake(
+            &json!({
+                "from": { "id": c.id(), "addrs": [] },
+                "ready": false,
+                "payload": WakePayload::Clipboard {
+                    from_name: "Cal".into(),
+                    item: Clipboard {
+                        id: "d1".into(),
+                        text: "newer".into(),
+                        timestamp_ms: u64::MAX / 2,
+                        origin: c.id(),
+                    },
+                }
+            })
+            .to_string()
+            .into_bytes(),
+        )
+        .unwrap();
+    let newer = until(&mut d_events, |e| match e {
+        Event::Clipboard(c) => Some(c),
+        _ => None,
+    })
+    .await;
+    assert_eq!(newer.item.text, "newer");
+    c.reaches(&d, "hello").await;
+    stays_quiet(
+        &mut d_events,
+        |e| matches!(e, Event::Clipboard(c) if c.item.text == "old"),
+    )
+    .await;
+}

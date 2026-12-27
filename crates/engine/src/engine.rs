@@ -1161,7 +1161,7 @@ impl Inner {
                 send.finish()?;
                 self.update_peer(&id, device, &sent);
                 if let Some(item) = clipboard {
-                    self.on_clipboard(id, item);
+                    self.on_clipboard(id, item, true);
                 }
                 if let Some(ours) = ours
                     && let Ok(Ok(None)) = tokio::time::timeout(REPLY_TIMEOUT, send.stopped()).await
@@ -1185,7 +1185,7 @@ impl Inner {
                 }
             }
             Msg::Clipboard(item) => {
-                self.on_clipboard(id, item);
+                self.on_clipboard(id, item, false);
                 acknowledge(&mut send).await?;
             }
             Msg::Notification(notification) => {
@@ -1362,7 +1362,7 @@ impl Inner {
                 self.gossip(false);
             }
             if let Some(item) = clipboard {
-                self.on_clipboard(id, item);
+                self.on_clipboard(id, item, true);
             }
             // Letting go before the end looks as if we had not read it, and
             // the peer would tell us everything again.

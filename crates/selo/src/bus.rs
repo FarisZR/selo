@@ -421,6 +421,7 @@ fn phase(phase: Phase) -> &'static str {
 pub fn call_phase(phase: CallPhase) -> &'static str {
     match phase {
         CallPhase::Ringing => "ringing",
+        CallPhase::Talking => "talking",
         CallPhase::Ended => "ended",
     }
 }

@@ -41,19 +41,21 @@ pub async fn run() -> Result<()> {
         resident: true,
     })
     .await?;
-    let muter = Arc::new(CallMuter::new());
     let bus = bus::session_builder()
-        .serve_at(
+        .name(bus::NAME)
+        .build()
+        .await
+        .context("Selo is already running")?;
+    let muter = Arc::new(CallMuter::with_bus(bus.clone()));
+    bus.object_server()
+        .at(
             bus::PATH,
             Service {
                 engine: engine.clone(),
                 muter: muter.clone(),
             },
         )
-        .name(bus::NAME)
-        .build()
-        .await
-        .context("Selo is already running")?;
+        .await?;
     let service: InterfaceRef<Service> = bus.object_server().interface(bus::PATH).await?;
     info!("{} is ready", engine.name());
 
