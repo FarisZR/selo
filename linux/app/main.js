@@ -27,6 +27,10 @@ const APP_CSS = `
 .selo-transfer-progress progress {
     min-height: 4px;
 }
+
+.selo-install-commands {
+    padding: 12px 16px;
+}
 `;
 
 function loadCssAndIcons() {
@@ -86,12 +90,8 @@ app.connect('command-line', (_app, cmdline) => {
         win = new SeloWindow(app);
     win.present();
 
-    if (openPair)
-        win.openPairPage();
-    if (pairLink?.startsWith('selo://receive/'))
-        win.openOneTime(pairLink);
-    else if (pairLink)
-        win.promptPairLink(pairLink);
+    if (openPair || pairLink)
+        win.openRequest(pairLink);
 
     return 0;
 });

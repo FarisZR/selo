@@ -180,7 +180,7 @@ service, paired devices and transfer queue.
 
 ```sh
 brew tap fariszr/tap
-brew trust fariszr/tap
+brew trust --cask fariszr/tap/selo-cli
 brew install --cask selo-cli
 ```
 
@@ -195,13 +195,17 @@ selo service enable
 
 ### GNOME desktop
 
-With the service installed, open [Install Selo](https://flatpak.fariszr.com/selo.flatpakref)
+Open [Install Selo](https://flatpak.fariszr.com/selo.flatpakref)
 in GNOME Software, or use [Flatpak](https://flatpak.org/setup/).
 
 ```sh
 flatpak install --user https://flatpak.fariszr.com/selo.flatpakref
 flatpak run io.github.fariszr.Selo
 ```
+
+If you open the app before installing `selo-cli`, choose **Copy commands**
+and run them in a terminal with [Homebrew](https://brew.sh) installed.
+Leave the window open. Selo connects automatically when the service starts.
 
 The app comes from the [signed FarisZR repository](https://flatpak.fariszr.com/).
 Flathub supplies the GNOME runtime. Transfers continue when you close the
