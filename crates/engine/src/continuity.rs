@@ -9,11 +9,11 @@ use std::{
 use anyhow::{Context, Result, bail};
 use iroh::{EndpointId, endpoint::Connection};
 use ring::digest::{SHA256, digest};
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
 use crate::{
     CallEvent, ClipboardEvent, Engine, Event, NotificationEvent,
-    engine::{DIAL_TIMEOUT, Inner, NotPaired, REPLY_TIMEOUT, new_id},
+    engine::{Inner, NotPaired, REPLY_TIMEOUT, new_id},
     proto::{
         self, CallAlert, CallPhase, Clipboard, Features, Msg, RemoteNotification, Wake,
         WakePayload, clamp,
@@ -90,8 +90,66 @@ impl Engine {
         targets: Option<Vec<EndpointId>>,
         explicit: bool,
     ) -> Result<()> {
-        if !is_shareable(&text) || (!explicit && !self.features().clipboard) {
+        let Some((targets, parcel, bytes)) = self.prepare_clipboard(text, targets, explicit)?
+        else {
             return Ok(());
+        };
+        let target_count = targets.len();
+        self.inner.fan_out(targets, parcel);
+        info!(targets = target_count, bytes, explicit, "clipboard sent");
+        Ok(())
+    }
+
+    /// Shares copied text and waits for each peer's delivery result, returning
+    /// how many peers received it.
+    pub async fn send_clipboard_now(
+        &self,
+        text: String,
+        targets: Option<Vec<EndpointId>>,
+        explicit: bool,
+    ) -> Result<usize> {
+        let Some((targets, parcel, bytes)) = self.prepare_clipboard(text, targets, explicit)?
+        else {
+            return Ok(0);
+        };
+        let target_count = targets.len();
+        let parcel = Arc::new(parcel);
+        let mut set = tokio::task::JoinSet::new();
+        for id in targets {
+            let (inner, parcel, pending) =
+                (self.inner.clone(), parcel.clone(), self.inner.pending());
+            set.spawn(async move {
+                let _pending = pending;
+                match inner.deliver(id, &parcel).await {
+                    Ok(()) => true,
+                    Err(e) => {
+                        warn!(peer = %id.fmt_short(), "clipboard not delivered: {e:#}");
+                        false
+                    }
+                }
+            });
+        }
+        let mut delivered = 0;
+        while let Some(res) = set.join_next().await {
+            if matches!(res, Ok(true)) {
+                delivered += 1;
+            }
+        }
+        info!(
+            targets = target_count,
+            delivered, bytes, explicit, "clipboard sent"
+        );
+        Ok(delivered)
+    }
+
+    fn prepare_clipboard(
+        &self,
+        text: String,
+        targets: Option<Vec<EndpointId>>,
+        explicit: bool,
+    ) -> Result<Option<(Vec<EndpointId>, Parcel, usize)>> {
+        if !is_shareable(&text) || (!explicit && !self.features().clipboard) {
+            return Ok(None);
         }
         let targets = match targets {
             Some(ids) => {
@@ -102,14 +160,14 @@ impl Engine {
             None => self.inner.targets_for(|f| f.clipboard),
         };
         if targets.is_empty() && !explicit {
-            return Ok(());
+            return Ok(None);
         }
         let from_name = self.name();
         let hash = hash(&text);
         let item = {
             let mut last = self.inner.continuity.clipboard.lock().unwrap();
             if !explicit && last.as_ref().is_some_and(|l| l.hash == hash) {
-                return Ok(());
+                return Ok(None);
             }
             // Later than what it replaces, even if another clock is ahead.
             let after = last.as_ref().map_or(0, |l| l.event.item.timestamp_ms);
@@ -130,8 +188,7 @@ impl Engine {
             item
         };
         let bytes = item.text.len();
-        let target_count = targets.len();
-        self.inner.fan_out(
+        Ok(Some((
             targets,
             Parcel {
                 msg: Msg::Clipboard(item.clone()),
@@ -139,9 +196,8 @@ impl Engine {
                 urgency: Urgency::High,
                 insist: explicit,
             },
-        );
-        info!(targets = target_count, bytes, explicit, "clipboard sent");
-        Ok(())
+            bytes,
+        )))
     }
 
     /// The last text copied here or received, whichever is newer.
@@ -240,7 +296,7 @@ impl Inner {
             tokio::spawn(async move {
                 let _pending = pending;
                 if let Err(e) = this.deliver(id, &parcel).await {
-                    debug!(peer = %id.fmt_short(), "not delivered: {e:#}");
+                    warn!(peer = %id.fmt_short(), "not delivered: {e:#}");
                 }
             });
         }
@@ -258,12 +314,14 @@ impl Inner {
             store.peer(&id).ok_or(NotPaired)?.wake.is_some()
         };
         if !can_wake {
-            let conn = tokio::time::timeout(DIAL_TIMEOUT, self.link(id, false)).await??;
+            let conn = self.link(id, false).await?;
             return self.request(&conn, &parcel.msg).await;
         }
         if let Some(body) = self.inline(&parcel.push).await {
             let topic = parcel.push.topic();
-            self.push_body(id, &body, parcel.urgency, topic).await;
+            if !self.push_body(id, &body, parcel.urgency, topic).await {
+                bail!("wake-up push failed");
+            }
         } else if parcel.insist {
             let conn = self.link(id, true).await?;
             self.request(&conn, &parcel.msg).await?;

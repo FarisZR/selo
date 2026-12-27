@@ -761,18 +761,20 @@ async fn per_device_sharing_filters_continuity_targets() {
         timestamp_ms: 1,
     });
 
-    until(&mut laptop_events, |e| {
-        matches!(e, Event::Clipboard(c) if c.item.text == "secret").then_some(())
+    // All three are fanned out concurrently and may arrive in any order.
+    let (mut got_clip, mut got_note, mut got_call) = (false, false, false);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !(got_clip && got_note && got_call) {
+            match laptop_events.recv().await.unwrap() {
+                Event::Clipboard(c) if c.item.text == "secret" => got_clip = true,
+                Event::Notification(n) if n.notification.id == "n1" => got_note = true,
+                Event::Call(c) if c.call.id == "c1" => got_call = true,
+                _ => {}
+            }
+        }
     })
-    .await;
-    until(&mut laptop_events, |e| {
-        matches!(e, Event::Notification(n) if n.notification.id == "n1").then_some(())
-    })
-    .await;
-    until(&mut laptop_events, |e| {
-        matches!(e, Event::Call(c) if c.call.id == "c1").then_some(())
-    })
-    .await;
+    .await
+    .expect("expected clipboard, notification, and call events on laptop");
 
     let leaked = tokio::time::timeout(Duration::from_millis(400), async {
         loop {
@@ -960,4 +962,32 @@ async fn live_clipboard_ignores_clock_skew_while_greeting_keeps_order() {
         |e| matches!(e, Event::Clipboard(c) if c.item.text == "old"),
     )
     .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn send_clipboard_now_reports_delivery_count() {
+    let [a, b] = devices(["Ana", "Ben"]).await;
+    pair(&a, &b).await;
+    let mut events = b.engine.events();
+
+    let delivered = a
+        .engine
+        .send_clipboard_now("hello".into(), None, true)
+        .await
+        .unwrap();
+    assert_eq!(delivered, 1);
+    let got = until(&mut events, |e| match e {
+        Event::Clipboard(c) => Some(c),
+        _ => None,
+    })
+    .await;
+    assert_eq!(got.item.text, "hello");
+
+    b.engine.shutdown().await;
+    let delivered = a
+        .engine
+        .send_clipboard_now("offline".into(), None, true)
+        .await
+        .unwrap();
+    assert_eq!(delivered, 0);
 }

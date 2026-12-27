@@ -398,6 +398,21 @@ impl Selo {
         Ok(self.engine.set_clipboard(text, ids, explicit)?)
     }
 
+    /// Shares copied text and waits until each peer receives it, returning how
+    /// many peers succeeded.
+    pub fn push_clipboard_now(
+        &self,
+        text: String,
+        devices: Option<Vec<String>>,
+        explicit: bool,
+    ) -> Result<u32> {
+        let ids = devices.as_deref().map(parse_ids).transpose()?;
+        let count = self
+            .runtime
+            .block_on(self.engine.send_clipboard_now(text, ids, explicit))?;
+        Ok(u32::try_from(count).unwrap_or(u32::MAX))
+    }
+
     pub fn latest_clipboard(&self) -> Option<ClipboardEvent> {
         self.engine.latest_clipboard().map(Into::into)
     }
