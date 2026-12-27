@@ -1,13 +1,12 @@
 use std::{
     collections::{HashMap, HashSet},
     io::{IsTerminal, Read, Write},
-    path::PathBuf,
     process::ExitCode,
 };
 
 use anyhow::{Result, bail};
-use clap::{Parser, Subcommand, ValueEnum};
 use futures_util::StreamExt;
+use selo_commands::{Args, Command, Parser, Switch, Targets};
 use zbus::{DBusError, proxy};
 
 use crate::{
@@ -22,6 +21,7 @@ use crate::{
 )]
 trait Selo {
     fn list_devices(&self) -> zbus::Result<Vec<DeviceRow>>;
+    fn list_transfers(&self) -> zbus::Result<Vec<Dict>>;
     fn send(&self, device: &str, files: &[String]) -> zbus::Result<String>;
     fn send_text(&self, device: &str, text: &str) -> zbus::Result<String>;
     fn send_many(&self, devices: &[&str], files: &[String]) -> zbus::Result<Vec<String>>;
@@ -88,122 +88,6 @@ trait Selo {
     fn transfer_changed(&self, transfer: Dict) -> zbus::Result<()>;
 }
 
-/// Send files to your paired devices.
-#[derive(Parser)]
-#[command(name = "selo", version)]
-struct Args {
-    #[command(subcommand)]
-    command: Command,
-}
-
-#[derive(Subcommand)]
-enum Command {
-    /// Send files and folders
-    Send {
-        #[command(flatten)]
-        to: Targets,
-        /// Return at once and deliver in the background
-        #[arg(short, long)]
-        background: bool,
-        #[arg(required = true)]
-        files: Vec<PathBuf>,
-    },
-    /// Send text or a link; reads standard input when none is given
-    Text {
-        #[command(flatten)]
-        to: Targets,
-        text: Option<String>,
-    },
-    /// Copy text to the clipboard of your devices, or print the last shared one
-    Clip {
-        /// Name of a device, instead of all of them; can be repeated
-        #[arg(short, long)]
-        device: Vec<String>,
-        /// Copy to all paired devices, which is the default
-        #[arg(long, conflicts_with = "device")]
-        all: bool,
-        text: Option<String>,
-    },
-    /// Show or change settings for this device
-    Config {
-        /// Configure what this computer shares with a specific device
-        #[arg(short, long)]
-        device: Option<String>,
-        /// Use an HTTPS iroh relay address or "default" for the public relays
-        #[arg(long, conflicts_with = "device")]
-        relay: Option<String>,
-        /// Name shown to your other devices
-        #[arg(long)]
-        name: Option<String>,
-        /// Sync copied text
-        #[arg(long)]
-        clipboard: Option<Switch>,
-        /// Show notifications from paired phones
-        #[arg(long)]
-        notifications: Option<Switch>,
-        /// Show incoming calls from paired phones
-        #[arg(long)]
-        calls: Option<Switch>,
-        /// Mute this computer while a paired phone rings
-        #[arg(long)]
-        mute_on_call: Option<Switch>,
-    },
-    /// List or change the apps whose notifications appear on this computer
-    Notifications {
-        /// Device sending the notifications
-        #[arg(short, long)]
-        device: Option<String>,
-        /// App identifier from the list
-        #[arg(long, requires = "state", conflicts_with = "all")]
-        app: Option<String>,
-        /// Change all apps, including new ones
-        #[arg(long, requires = "state")]
-        all: bool,
-        /// Allow or block notifications
-        state: Option<Switch>,
-    },
-    /// Show a QR code and link to receive one transfer without pairing
-    Receive,
-    /// Send files or text to a one-time transfer link
-    SendOnce {
-        link: String,
-        #[arg(conflicts_with = "text")]
-        files: Vec<PathBuf>,
-        /// Send text, or pipe it on standard input if no files are given
-        #[arg(long)]
-        text: Option<String>,
-    },
-    /// List paired devices
-    Devices,
-    /// Show a code for another device, or pair with the link it shows
-    Pair { link: Option<String> },
-    /// Forget a device
-    Unpair { device: String },
-    /// Manage the Selo background service
-    Service {
-        #[command(subcommand)]
-        action: service::Action,
-    },
-    /// Run the background service (normally started for you)
-    Daemon,
-}
-
-#[derive(clap::Args)]
-struct Targets {
-    /// Name of a device; not needed when only one is paired, can be repeated
-    #[arg(short, long)]
-    device: Vec<String>,
-    /// Send to all paired devices
-    #[arg(long, conflicts_with = "device")]
-    all: bool,
-}
-
-#[derive(Clone, Copy, PartialEq, ValueEnum)]
-enum Switch {
-    On,
-    Off,
-}
-
 pub fn main() -> ExitCode {
     let args = Args::parse();
     tracing_subscriber::fmt()
@@ -219,7 +103,7 @@ pub fn main() -> ExitCode {
         .enable_all()
         .build()
         .expect("the async runtime starts");
-    match runtime.block_on(run(args.command)) {
+    match runtime.block_on(run(args.command, args.json)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             let text = match e.downcast_ref::<zbus::Error>() {
@@ -234,7 +118,20 @@ pub fn main() -> ExitCode {
     }
 }
 
-async fn run(command: Command) -> Result<()> {
+async fn run(command: Command, json: bool) -> Result<()> {
+    if json
+        && !matches!(
+            &command,
+            Command::Devices
+                | Command::Transfers
+                | Command::Cancel { .. }
+                | Command::Send { .. }
+                | Command::Text { .. }
+                | Command::SendOnce { .. }
+        )
+    {
+        bail!("--json supports devices, transfers, cancel, send, text and send-once");
+    }
     match command {
         Command::Daemon => return daemon::run().await,
         Command::Service { action } => return service::run(action),
@@ -286,12 +183,13 @@ async fn run(command: Command) -> Result<()> {
                 [(id, _)] => vec![selo.send(id, &files).await?],
                 many => selo.send_many(&ids(many), &files).await?,
             };
-            if background {
-                return Ok(());
-            }
-            follow_all(changes, transfers, targets).await
+            finish_send(changes, transfers, targets, background, json).await
         }
-        Command::Text { to, text } => {
+        Command::Text {
+            to,
+            background,
+            text,
+        } => {
             let targets = pick_many(&selo, to).await?;
             let text = text_or_stdin(text)?;
             let changes = selo.receive_transfer_changed().await?;
@@ -299,7 +197,7 @@ async fn run(command: Command) -> Result<()> {
                 [(id, _)] => vec![selo.send_text(id, &text).await?],
                 many => selo.send_text_many(&ids(many), &text).await?,
             };
-            follow_all(changes, transfers, targets).await
+            finish_send(changes, transfers, targets, background, json).await
         }
         Command::Clip { device, all, text } => {
             if text.is_none() && std::io::stdin().is_terminal() {
@@ -435,7 +333,12 @@ async fn run(command: Command) -> Result<()> {
             selo.stop_receiving(&id).await?;
             result
         }
-        Command::SendOnce { link, files, text } => {
+        Command::SendOnce {
+            link,
+            files,
+            text,
+            background,
+        } => {
             let paths = files
                 .iter()
                 .map(|p| {
@@ -452,10 +355,71 @@ async fn run(command: Command) -> Result<()> {
             };
             let changes = selo.receive_transfer_changed().await?;
             let id = selo.send_once(&link, &paths, &value).await?;
-            follow(changes, &id, "Guest", false).await
+            finish_send(
+                changes,
+                vec![id],
+                vec![(String::new(), "Guest".into())],
+                background,
+                json,
+            )
+            .await
+        }
+        Command::Cancel { id } => {
+            selo.cancel(&id).await?;
+            if json {
+                println!("{}", serde_json::json!({"id": id}));
+            }
+            Ok(())
+        }
+        Command::Transfers => {
+            let mut rows = Vec::new();
+            for t in selo.list_transfers().await? {
+                let string = |key: &str| {
+                    t.get(key)
+                        .and_then(|v| <&str>::try_from(v).ok())
+                        .unwrap_or_default()
+                };
+                let number = |key: &str| {
+                    t.get(key)
+                        .and_then(|v| u64::try_from(v).ok())
+                        .unwrap_or_default()
+                };
+                if json {
+                    rows.push(serde_json::json!({
+                        "id": string("id"), "phase": string("phase"), "deviceId": string("device"),
+                        "deviceName": string("device-name"), "bytesDone": number("done"), "bytesTotal": number("total"),
+                        "incoming": t.get("incoming").and_then(|v|bool::try_from(v).ok()).unwrap_or(false),
+                        "title": string("title"), "error": string("error")
+                    }));
+                } else {
+                    println!(
+                        "{}  {}  {}  {}",
+                        string("id"),
+                        string("phase"),
+                        string("device-name"),
+                        string("title")
+                    );
+                }
+            }
+            if json {
+                println!("{}", serde_json::Value::Array(rows));
+            }
+            Ok(())
         }
         Command::Devices => {
             let devices = selo.list_devices().await?;
+            if json {
+                let rows = devices
+                    .into_iter()
+                    .map(|(id, name, kind, connected)| {
+                        serde_json::json!({
+                            "id": id, "name": name, "kind": kind, "connected": connected
+                        })
+                    })
+                    .collect();
+                println!("{}", serde_json::Value::Array(rows));
+                return Ok(());
+            }
             if devices.is_empty() {
                 println!("No devices yet. Run `selo pair` to add one.");
             }
@@ -562,14 +526,39 @@ fn text_or_stdin(text: Option<String>) -> Result<String> {
     Ok(text)
 }
 
-async fn follow_all(
-    mut changes: TransferChangedStream,
+async fn finish_send(
+    changes: TransferChangedStream,
     transfers: Vec<String>,
     devices: Vec<(String, String)>,
+    background: bool,
+    json: bool,
+) -> Result<()> {
+    if !background {
+        follow_all(changes, &transfers, devices, json).await?;
+    }
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({"ids": transfers, "status": if background {"queued"} else {"done"}})
+        );
+    } else if background {
+        for id in transfers {
+            println!("{id}");
+        }
+    }
+    Ok(())
+}
+
+async fn follow_all(
+    mut changes: TransferChangedStream,
+    transfers: &[String],
+    devices: Vec<(String, String)>,
+    json: bool,
 ) -> Result<()> {
     let names = devices.into_iter().map(|(_, name)| name);
-    let mut left: HashMap<_, _> = transfers.into_iter().zip(names).collect();
-    if left.len() == 1
+    let mut left: HashMap<_, _> = transfers.iter().cloned().zip(names).collect();
+    if !json
+        && left.len() == 1
         && let Some((transfer, name)) = left.iter().next()
     {
         return follow(changes, transfer, name, false).await;
@@ -597,7 +586,11 @@ async fn follow_all(
                 }
                 continue;
             }
-            "done" => println!("Sent to {name}"),
+            "done" => {
+                if !json {
+                    println!("Sent to {name}")
+                }
+            }
             "failed" => failures.push(format!("Could not send to {name}: {}", text("error"))),
             "cancelled" => failures.push(format!("Cancelled for {name}")),
             _ => continue,

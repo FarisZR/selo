@@ -1,0 +1,11 @@
+[package]
+name = "selo-commands"
+description = "Command line shared by Selo's desktop clients"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
+serde.workspace = true

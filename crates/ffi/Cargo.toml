@@ -16,9 +16,13 @@ path = "src/bindgen.rs"
 required-features = ["bindgen"]
 
 [features]
+desktop-cli = ["dep:selo-commands", "dep:serde_json", "dep:qrcode"]
 bindgen = ["uniffi/cli"]
 
 [dependencies]
+qrcode = { version = "0.15", default-features = false, optional = true }
+selo-commands = { path = "../commands", optional = true }
+serde_json = { workspace = true, optional = true }
 anyhow.workspace = true
 thiserror = "2"
 tokio.workspace = true

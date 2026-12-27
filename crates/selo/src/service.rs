@@ -8,34 +8,12 @@ use std::{
 };
 
 use anyhow::{Result, bail};
-use clap::Subcommand;
+use selo_commands::Action;
 
 use crate::system;
 
 const UNIT: &str = "selo.service";
 const DISABLED_MARKER: &str = "service-disabled";
-
-#[derive(Subcommand)]
-pub enum Action {
-    /// Enable and start the background service
-    Enable,
-    /// Stop and disable the background service
-    Disable,
-    /// Show whether the background service is enabled and running
-    Status,
-    /// Set up and start the background service unless the user disabled it
-    #[command(hide = true)]
-    Setup {
-        #[arg(long)]
-        quiet: bool,
-    },
-    /// Stop and disable the background service without changing user preference
-    #[command(hide = true)]
-    Teardown {
-        #[arg(long)]
-        quiet: bool,
-    },
-}
 
 fn disabled_marker() -> PathBuf {
     system::config_dir().join(DISABLED_MARKER)

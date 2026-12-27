@@ -771,3 +771,22 @@ pub extern "system" fn Java_io_github_fariszr_selo_Native_init(
         };
     }
 }
+
+#[cfg(feature = "desktop-cli")]
+#[uniffi::export]
+pub fn parse_cli(arguments: Vec<String>) -> Result<String> {
+    use selo_commands::{Args, Parser};
+    match Args::try_parse_from(arguments) {
+        Ok(args) => serde_json::to_string(&args).map_err(|e| SeloError::Message(e.to_string())),
+        Err(e) if !e.use_stderr() => Ok(serde_json::json!({"help": e.to_string()}).to_string()),
+        Err(e) => Err(SeloError::Message(e.to_string())),
+    }
+}
+
+#[cfg(feature = "desktop-cli")]
+#[uniffi::export]
+pub fn terminal_qr(link: String) -> Result<String> {
+    let code = qrcode::QrCode::with_error_correction_level(link, qrcode::EcLevel::L)
+        .map_err(|e| SeloError::Message(e.to_string()))?;
+    Ok(code.render::<qrcode::render::unicode::Dense1x2>().build())
+}
