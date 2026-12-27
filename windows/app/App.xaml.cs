@@ -14,6 +14,7 @@ public partial class App : Application
 {
     static readonly string Pipe = "Selo-" + WindowsIdentity.GetCurrent().User;
     FileStream? instance;
+    readonly System.Threading.Mutex running = new(false, "Selo.Desktop.Running");
     Engine? engine;
     Forms.NotifyIcon? tray;
     MainWindow? window;
@@ -105,6 +106,7 @@ public partial class App : Application
         window?.Stop();
         engine?.Dispose();
         instance?.Dispose();
+        running.Dispose();
         base.OnExit(e);
     }
 }

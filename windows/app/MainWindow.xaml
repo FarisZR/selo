@@ -189,6 +189,10 @@
                             <Button Content="Save relay" DockPanel.Dock="Right" Margin="8,0,0,0" Click="SaveRelay"/>
                             <TextBox x:Name="Relay" AutomationProperties.Name="Relay address"/>
                         </DockPanel>
+                        <TextBlock Text="Updates" Style="{StaticResource Section}"/>
+                        <CheckBox x:Name="AutoUpdate" Content="Download and install updates automatically" Click="SaveUpdates"/>
+                        <TextBlock x:Name="UpdateStatus" Style="{StaticResource Hint}" AutomationProperties.LiveSetting="Polite"/>
+                        <Button x:Name="UpdateButton" Content="Check for updates" Click="UpdateClicked"/>
                     </StackPanel>
                     <StackPanel x:Name="Sharing" Visibility="Collapsed">
                         <Button Content="Back to devices" Click="Back"/>

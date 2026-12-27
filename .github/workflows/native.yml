@@ -53,14 +53,20 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - run: ./windows/build.ps1
+      - name: Install Inno Setup if needed
+        run: |
+          if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --version=6.5.4 -y --no-progress
+          }
+      - run: ./windows/build.ps1 -Installer
+      - run: dotnet run --project windows/sign -- dist 1.2.3 --test
       - run: dotnet run --project windows/tests
       - run: ./windows/tests/Smoke.ps1
         shell: powershell
       - uses: actions/upload-artifact@v4
         with:
           name: selo-windows-x86_64
-          path: dist/selo-windows-x86_64.zip
+          path: dist/selo-windows*
           if-no-files-found: error
 
   android:

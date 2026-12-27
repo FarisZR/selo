@@ -392,9 +392,16 @@ components (your paired devices and keys are kept).
 
 ## Install on Windows
 
-For Windows 10 (version 2004 or later) and Windows 11 on x64, extract
-`selo-windows-x86_64.zip` and run `Selo.exe` from the extracted folder.
-The archive includes the .NET runtime. Keep the files together.
+On Windows 10 (version 2004 or later) or Windows 11 on x64, run
+`selo-windows-x86_64-setup.exe` from [GitHub Releases](https://github.com/FarisZR/selo/releases/latest).
+It installs for your account and includes the .NET runtime. Windows may show an
+unknown publisher warning on first install.
+
+Selo checks GitHub once a day while running. It downloads updates and restarts
+in the tray after transfers and calls finish. Close the window to let it
+restart. Open **Settings → Updates** to check now or turn off automatic updates.
+The portable ZIP requires manual updates. To switch from the ZIP, choose **Quit
+Selo** in the tray before running the installer.
 
 - Choose **Pair a device** and scan the QR code on your phone, or paste a
   pairing link. Use **One-time transfer** for a guest.
@@ -405,21 +412,23 @@ The archive includes the .NET runtime. Keep the files together.
   each device to choose what to sync and which apps can notify you. **Settings**
   controls automatic clipboard sync, call muting and media pause.
 - Closing the window leaves Selo in the system tray. Enable automatic startup
-  and File Explorer’s **Send to → Selo** shortcut in **Settings**. To remove the
-  app, turn these off, choose **Quit Selo**, then delete the extracted folder.
-  Pairings, keys and queued transfers stay in `%LOCALAPPDATA%\Selo`.
+  and File Explorer’s **Send to → Selo** shortcut in **Settings**. Choose
+  **Quit Selo** before uninstalling. Pairings, keys and queued transfers stay
+  in `%LOCALAPPDATA%\Selo`.
 
 ### Build from source
 
 Install the .NET 10 SDK, stable Rust for x64 MSVC and the Visual Studio C++
-build tools. Run these commands in PowerShell from the repository root.
+build tools. Install Inno Setup 6 to build the installer, or omit `-Installer`
+for the portable ZIP alone. Run in PowerShell from the repository root.
 
 ```powershell
-./windows/build.ps1
+./windows/build.ps1 -Installer
 dotnet run --project windows/tests
+dotnet run --project windows/sign -- dist 1.2.3 --test
 ```
 
-The build writes `dist/selo-windows-x86_64.zip`. The [Windows client](windows/app)
+The build writes the ZIP and installer to `dist`. The [Windows client](windows/app)
 uses WPF and the [Rust library](windows/native) in the same process. The test
 starts two clients with temporary profiles and local connections. On Linux,
 run `cargo build -p selo-windows` followed by `dotnet run --project windows/tests`
@@ -472,7 +481,19 @@ clipboards and leaves the test files in Downloads. It requires `adb`,
 ## Cutting a release
 
 Push a version tag to publish the Linux CLI archives, the desktop Flatpak
-installer and repository inputs, the Windows x64 ZIP and the signed Android APK to GitHub Releases.
+installer and repository inputs, the Windows x64 installer and ZIP, and the signed
+Android APK to GitHub Releases.
+
+Windows releases use a stable `vX.Y.Z` tag. The [signing tool](windows/sign)
+signs the NetSparkle feed with Ed25519 and ML-DSA-65. Both signatures and the
+installer’s SHA-384 digest and Ed25519 signature must verify before installation.
+GitHub Actions uses `SELO_WINDOWS_PRIVATE_KEY` and `SELO_WINDOWS_MLDSA_SEED`
+(each a base64-encoded 32-byte seed). Back up both privately. The matching
+[public keys](windows/updates) ship in the client. Changing keys requires a
+migration for installed clients. Pull requests use disposable test keys.
+These signatures are separate from Windows Authenticode.
+
+
 The [Homebrew tap](https://github.com/FarisZR/homebrew-tap) tracks the CLI.
 The [Flatpak publisher](https://github.com/FarisZR/flatpak) checks the
 installer, verifies both architecture bundles in `selo-repository-inputs.tar`

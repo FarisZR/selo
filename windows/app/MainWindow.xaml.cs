@@ -39,6 +39,7 @@ public partial class MainWindow : Window
         Startup.IsChecked = Desktop.Startup;
         Explorer.IsChecked = Desktop.Explorer;
         Mute.IsChecked = Desktop.Mute;
+        StartUpdates();
         audio = new CallAudio(Report);
         toasts = new Toasts(Dispatcher, BringToFront, Report, balloon);
         clipboard = new ClipboardSync(this, text => Run(async () =>
@@ -62,6 +63,9 @@ public partial class MainWindow : Window
     internal void Stop()
     {
         stopped = true;
+        updateTimer.Stop();
+        checking?.Cancel();
+        pending?.Dispose();
         clipboard.Stop();
         audio.Restore();
         toasts.Stop();

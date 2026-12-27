@@ -26,14 +26,16 @@ jobs:
       version_code: ${{ steps.tag.outputs.version_code }}
     steps:
       - id: tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TAG="${{ inputs.tag }}"
+            TAG="$INPUT_TAG"
           else
             TAG="${GITHUB_REF#refs/tags/}"
           fi
           VERSION="${TAG#v}"
-          if ! [[ "$VERSION" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+) ]]; then
+          if ! [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
             echo "Tag must look like vX.Y.Z, got: $TAG" >&2
             exit 1
           fi
@@ -72,14 +74,25 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - run: ./windows/build.ps1
+      - name: Install Inno Setup if needed
+        run: |
+          if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --version=6.5.4 -y --no-progress
+          }
+      - run: ./windows/build.ps1 -Installer -Version ${{ needs.meta.outputs.version }}
+      - run: dotnet run --project windows/sign -- dist 1.2.3 --test
       - run: dotnet run --project windows/tests
       - run: ./windows/tests/Smoke.ps1
         shell: powershell
+      - name: Sign and verify Windows updates
+        env:
+          SELO_WINDOWS_PRIVATE_KEY: ${{ secrets.SELO_WINDOWS_PRIVATE_KEY }}
+          SELO_WINDOWS_MLDSA_SEED: ${{ secrets.SELO_WINDOWS_MLDSA_SEED }}
+        run: dotnet run --no-build --project windows/sign -- dist ${{ needs.meta.outputs.version }}
       - uses: actions/upload-artifact@v4
         with:
           name: selo-windows-x86_64
-          path: dist/selo-windows-x86_64.zip
+          path: dist/selo-windows*
           if-no-files-found: error
 
   android:
@@ -149,7 +162,9 @@ jobs:
           cp ../linux/selo.flatpakref .
           tar -cf selo-repository-inputs.tar selo-x86_64.flatpak selo-aarch64.flatpak
           files=(selo-cli-linux-x86_64.tar.gz selo-cli-linux-arm64.tar.gz
-                 selo.flatpakref selo-repository-inputs.tar selo-windows-x86_64.zip "selo-android-${TAG}.apk")
+                 selo.flatpakref selo-repository-inputs.tar selo-windows-x86_64.zip
+                 selo-windows-x86_64-setup.exe selo-windows.xml selo-windows.xml.signature
+                 selo-windows.xml.mldsa "selo-android-${TAG}.apk")
           sha256sum "${files[@]}" > SHA256SUMS
           cat SHA256SUMS
           if gh release view "$TAG" >/dev/null 2>&1; then
