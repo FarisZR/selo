@@ -1,6 +1,6 @@
 [package]
 name = "selo-ffi"
-description = "The Selo engine for Kotlin, and later Swift"
+description = "The Selo engine for Kotlin and Swift"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

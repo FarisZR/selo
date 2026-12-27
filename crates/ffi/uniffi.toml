@@ -1,3 +1,7 @@
 [bindings.kotlin]
 package_name = "io.github.fariszr.selo.engine"
 android = true
+
+[bindings.swift]
+module_name = "SeloEngine"
+ffi_module_name = "SeloFFI"
