@@ -7,11 +7,14 @@ using Org.BouncyCastle.Crypto.Parameters;
 using Org.BouncyCastle.Crypto.Signers;
 using Selo;
 
+// Fast checks sign the small app host. Releases also verify the real installer.
+var quick = args is ["--test"];
+if (quick) args = [AppContext.BaseDirectory, "1.2.3", "--test"];
 if (args.Length != 2 && args is not [_, _, "--test"])
     throw new ArgumentException("Expected a release directory and version, optionally followed by --test.");
 var test = args is [_, _, "--test"];
 var version = Version.Parse(args[1]);
-var installer = Path.Combine(args[0], UpdateFeed.Installer);
+var installer = quick ? Environment.ProcessPath! : Path.Combine(args[0], UpdateFeed.Installer);
 var feed = Path.Combine(args[0], UpdateFeed.Feed);
 var ed = new Ed25519PrivateKeyParameters(Seed("SELO_WINDOWS_PRIVATE_KEY"), 0);
 var ml = MLDsaPrivateKeyParameters.FromSeed(MLDsaParameters.ml_dsa_65, Seed("SELO_WINDOWS_MLDSA_SEED"));

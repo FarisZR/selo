@@ -1,0 +1,43 @@
+import unittest
+
+from ci import checks
+
+
+class Selection(unittest.TestCase):
+    def test_no_native_work(self):
+        self.assertFalse(any(checks(["README.md", "windows/README.md", "docs/image.png", "web/app.js"]).values()))
+
+    def test_platform_boundaries(self):
+        cases = {
+            "android/app/Main.kt": {"android"},
+            "crates/ffi/src/lib.rs": {"android", "fmt", "lint"},
+            "linux/app/main.js": {"desktop"},
+            "tests/flatpak.sh": {"desktop"},
+            "macos/App/Home.swift": {"mac"},
+            "crates/selo/src/bus.rs": {"cli", "fmt", "lint"},
+            "crates/commands/src/lib.rs": {"cli", "fmt", "lint"},
+            "crates/engine/src/files.rs": {"engine", "fmt", "lint", "win_engine"},
+            "crates/engine/src/lib.rs": {"engine", "fmt", "lint"},
+            "Cargo.lock": {"engine", "fmt", "lint"},
+            "windows/sign/Program.cs": {"windows", "win_updates"},
+            "windows/updates/UpdateFeed.cs": {"windows", "win_dll", "win_app", "win_updates"},
+            "windows/app/MainWindow.xaml": {"windows", "win_dll", "win_app"},
+            "windows/tests/Program.cs": {"windows", "win_dll", "win_bridge"},
+            "windows/native/src/lib.rs": {"windows", "win_dll", "win_native", "win_bridge", "win_app"},
+            "windows/Selo.iss": {"windows", "win_dll", "win_app", "win_package", "win_updates"},
+        }
+        for path, expected in cases.items():
+            with self.subTest(path=path):
+                self.assertEqual({k for k, v in checks([path]).items() if v}, expected)
+
+    def test_mixed_paths_and_full_run(self):
+        result = checks(["windows/app/Engine.cs", "android/app/Main.kt", "windows/updates/UpdateFeed.cs"])
+        self.assertTrue(result["win_bridge"] and result["win_updates"] and result["android"])
+        self.assertFalse(result["win_package"])
+        full = checks([], full=True)
+        self.assertFalse(full.pop("win_dll"))
+        self.assertTrue(all(full.values()))
+
+
+if __name__ == "__main__":
+    unittest.main()

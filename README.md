@@ -439,6 +439,11 @@ starts two clients with temporary profiles and local connections. On Linux,
 run `cargo build -p selo-windows` followed by `dotnet run --project windows/tests`
 to exercise the same bridge without a Windows desktop.
 
+Run `dotnet run --project windows/sign -- --test` to check signed updates
+without building an installer. Pull requests run the Windows checks selected
+by [the changed files](.github/ci.py). To get a self-contained ZIP and installer
+for a branch, run [CI](.github/workflows/native.yml) manually in GitHub Actions.
+
 ## Install on Android
 
 Download the latest signed APK from

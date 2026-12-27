@@ -1,8 +1,9 @@
 # Run on a clean Windows CI runner, with an empty user profile.
+param([switch]$Check, [switch]$SkipInstaller)
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
-Expand-Archive dist/selo-windows-x86_64.zip -DestinationPath target/windows-smoke -Force
+if (!$Check) { Expand-Archive dist/selo-windows-x86_64.zip -DestinationPath target/windows-smoke -Force }
 function Test-SeloWindow($app) {
     # Get-Process can lose the exit code once the last Windows handle closes.
     $handle = $app.Handle
@@ -36,6 +37,8 @@ function Test-SeloWindow($app) {
 }
 
 Test-SeloWindow ([System.Diagnostics.Process]::Start((Resolve-Path target/windows-smoke/Selo.exe).Path))
+if ($SkipInstaller) { return }
+
 $setup = "dist/selo-windows-x86_64-setup.exe"
 function Invoke-SeloSetup($exe) {
     Write-Host "Running $exe"

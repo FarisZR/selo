@@ -4,10 +4,14 @@ inputs:
   arch:
     description: Architecture name for the Homebrew archive
     required: true
+  test-binary:
+    description: Exercise the Flatpak with this local CLI and skip release artifacts
+    required: false
 runs:
   using: composite
   steps:
     - name: Package CLI tarball
+      if: inputs.test-binary == ''
       shell: bash
       run: |
         mkdir -p stage/data dist
@@ -17,6 +21,7 @@ runs:
         install -m 644 linux/data/io.github.fariszr.Selo.Control.service stage/data/
         tar -C stage -czf "dist/selo-cli-linux-${{ inputs.arch }}.tar.gz" .
     - uses: actions/upload-artifact@v4
+      if: inputs.test-binary == ''
       with:
         name: linux-cli-${{ inputs.arch }}
         path: dist/selo-cli-linux-${{ inputs.arch }}.tar.gz
@@ -27,8 +32,10 @@ runs:
         sudo apt-get update
         sudo apt-get install -y --no-install-recommends flatpak flatpak-builder ostree elfutils appstream librsvg2-common dbus-daemon dbus-tests libglib2.0-bin xvfb xauth x11-utils
         flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
-    - name: Build and test the release deployment
+    - name: Build and test the deployment
       shell: bash
+      env:
+        TEST_BINARY: ${{ inputs.test-binary }}
       run: |
         app=io.github.fariszr.Selo
         arch=$(flatpak --default-arch)
@@ -36,9 +43,11 @@ runs:
         flatpak remote-add --user --no-gpg-verify selo-ci "$PWD/flatpak-repo"
         flatpak install --user --noninteractive -y selo-ci "$app"
         test "$(flatpak info --user --show-commit "$app")" = "$(ostree --repo=flatpak-repo rev-parse "app/$app/$arch/stable")"
-        xvfb-run -a bash tests/flatpak.sh target/release/selo
+        xvfb-run -a bash tests/flatpak.sh "${TEST_BINARY:-target/release/selo}"
+        if [[ -n "$TEST_BINARY" ]]; then exit 0; fi
         flatpak build-bundle flatpak-repo "dist/selo-$arch.flatpak" "$app" stable
     - uses: actions/upload-artifact@v4
+      if: inputs.test-binary == ''
       with:
         name: flatpak-${{ runner.arch }}
         path: dist/*.flatpak
