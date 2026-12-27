@@ -148,6 +148,8 @@ pub enum Action {
     Disable,
     /// Show whether the background service is enabled and running
     Status,
+    #[command(hide = true)]
+    Control,
     /// Set up and start the background service unless the user disabled it
     #[command(hide = true)]
     Setup {

@@ -185,33 +185,15 @@ available to receive transfers. Downloads appear in `~/Downloads/Selo`.
 
 ## Install on Linux
 
-Requires [Homebrew](https://brew.sh) 6+ on Linux (x86_64 or ARM64).
+### CLI and background service
 
-### GNOME desktop (one command)
-
-Installs the CLI, auto-starts `selo.service`, and adds the GNOME Shell 48–51
-Quick Settings extension, GTK4/Libadwaita app window, and Files ("Send to")
-right-click menu:
+On x86-64 and ARM64, start with [Homebrew](https://brew.sh) 6+ on Linux.
+This is all you need on a headless server. The GNOME app uses the same
+service, paired devices and transfer queue.
 
 ```sh
 brew tap fariszr/tap
-brew trust fariszr/tap
-brew install --cask selo-gnome
-```
-
-Log out and back in if needed to load the extension. For the Files ("Send to")
-right-click menu, install your distro's `nautilus-python` package
-(`python3-nautilus` on Debian/Ubuntu, `nautilus-python` on Fedora,
-`python-nautilus` on Arch) and restart Files (`nautilus -q`).
-
-### Headless servers (CLI & service only)
-
-The CLI/daemon package stays separate from GNOME, so servers and agents never
-pull in desktop files or GTK:
-
-```sh
-brew tap fariszr/tap
-brew trust fariszr/tap
+brew trust --cask fariszr/tap/selo-cli
 brew install --cask selo-cli
 ```
 
@@ -224,8 +206,41 @@ selo service disable
 selo service enable
 ```
 
-On a headless server (so the daemon stays up after logout and agents can call
-`selo` anytime):
+### GNOME desktop
+
+Open [Install Selo](https://flatpak.fariszr.com/selo.flatpakref)
+in GNOME Software, or use [Flatpak](https://flatpak.org/setup/).
+
+```sh
+flatpak install --user https://flatpak.fariszr.com/selo.flatpakref
+flatpak run io.github.fariszr.Selo
+```
+
+If you open the app before installing `selo-cli`, choose **Copy commands**
+and run them in a terminal with [Homebrew](https://brew.sh) installed.
+Leave the window open. Selo connects automatically when the service starts.
+
+The app comes from the [signed FarisZR repository](https://flatpak.fariszr.com/).
+Flathub supplies the GNOME runtime. Transfers continue when you close the
+window. The app uses the file chooser for sending and has read-only access
+to Downloads to open received files. If the service uses a custom
+`SELO_DOWNLOAD_DIR`, grant the Flatpak read access to that folder too.
+
+**Moving from Homebrew?** Run `brew uninstall --cask selo-gnome` before
+installing the Flatpak. Keep `selo-cli` installed and run
+`brew update && brew upgrade --cask selo-cli`. You don't need to pair again.
+
+For GNOME Shell 48–51, turn on **Preferences → GNOME → Quick Settings and
+Files menu**. Both extensions come with the Flatpak. The service links them
+into your user profile so GNOME can load them outside the sandbox. For the
+Files menu, install `python3-nautilus` on Debian/Ubuntu, `nautilus-python` on
+Fedora or `python-nautilus` on Arch. Log out and back in. If needed, enable
+**Selo** in Extensions. Turn off the switch before uninstalling the Flatpak
+to remove both links.
+
+### Headless servers and scripts
+
+To keep the service running after logout and pair a server, run
 
 ```sh
 loginctl enable-linger "$USER"
@@ -258,10 +273,24 @@ selo clip "https://example.com"
 To update later:
 
 ```sh
-brew update && brew upgrade selo-cli selo-gnome
+brew update && brew upgrade --cask selo-cli
+flatpak update --user io.github.fariszr.Selo  # GNOME only
 ```
 
 ### From source
+
+To test the GNOME Flatpak locally with the matching service and the Flathub
+remote configured, run
+
+```sh
+./linux/install.sh --cli
+flatpak-builder --user --install-deps-from=flathub --install --force-clean \
+    target/flatpak linux/io.github.fariszr.Selo.yml
+flatpak run io.github.fariszr.Selo
+```
+
+For a native development install, use the source installer instead. Remove
+any Flatpak integration links first.
 
 ```sh
 ./linux/install.sh --cli    # builds and installs only the CLI and daemon
@@ -315,9 +344,13 @@ clipboards and leaves the test files in Downloads. It requires `adb`,
 
 ## Cutting a release
 
-Push a version tag to build separate Linux CLI (`x86_64`/`arm64`), portable
-GNOME integration, and signed Android APK artifacts and publish a GitHub
-Release:
+Push a version tag to publish the Linux CLI archives, the GNOME Flatpak
+installer and repository inputs, and the signed Android APK to GitHub Releases.
+The [Homebrew tap](https://github.com/FarisZR/homebrew-tap) tracks the CLI.
+The [Flatpak publisher](https://github.com/FarisZR/flatpak) checks the
+installer, verifies both architecture bundles in `selo-repository-inputs.tar`
+and signs them alongside GSeek. The signing key stays in that repository’s
+Actions secrets. Wait for both publishers before announcing the release.
 
 ```sh
 git tag v0.3.0

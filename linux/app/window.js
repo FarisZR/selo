@@ -7,7 +7,10 @@ import Gtk from 'gi://Gtk?version=4.0';
 
 import {cleanBusError, SeloClient} from './bus.js';
 import {QrCodeWidget} from './qr.js';
-import {getServiceStatus, isServiceDisabled, setServiceEnabled} from './service.js';
+
+const INSTALL_COMMANDS = `brew tap fariszr/tap
+brew trust --cask fariszr/tap/selo-cli
+brew install --cask selo-cli`;
 
 function deviceIconName(kind) {
     switch (kind) {
@@ -150,8 +153,7 @@ class SeloWindow extends Adw.ApplicationWindow {
         this._pairingActive = false;
         this._pairingLink = '';
         this._daemonAvailable = false;
-        this._offlineError = '';
-        this._pendingPairLink = null;
+        this._pendingRequest = null;
         this._serviceRow = null;
         this._serviceSyncing = false;
         this._serviceBusy = false;
@@ -199,6 +201,7 @@ class SeloWindow extends Adw.ApplicationWindow {
                 this._devicesKey = null;
                 this._transfers.clear();
                 this._transferOrder = [];
+                this._mainStack.set_visible_child_name('loading');
                 this._syncMainStack();
             },
             onDevicesChanged: () => this._refreshDevices(),
@@ -208,7 +211,6 @@ class SeloWindow extends Adw.ApplicationWindow {
             onPropertiesChanged: props => this._applyProperties(props),
         });
         this._client.start();
-        this._loadAll().catch(() => {});
     }
 
     _applyProperties(props) {
@@ -239,11 +241,11 @@ class SeloWindow extends Adw.ApplicationWindow {
     }
 
     _buildActions() {
-        const pairAction = new Gio.SimpleAction({name: 'pair'});
+        const pairAction = new Gio.SimpleAction({name: 'pair', enabled: false});
         pairAction.connect('activate', () => this.openPairPage());
         this.add_action(pairAction);
 
-        const prefsAction = new Gio.SimpleAction({name: 'preferences'});
+        const prefsAction = new Gio.SimpleAction({name: 'preferences', enabled: false});
         prefsAction.connect('activate', () => this._openPreferences());
         this.add_action(prefsAction);
 
@@ -260,14 +262,13 @@ class SeloWindow extends Adw.ApplicationWindow {
         const toolbar = new Adw.ToolbarView();
         const header = new Adw.HeaderBar();
 
-        this._addButton = new Gtk.Button({
+        const addButton = new Gtk.Button({
             icon_name: 'list-add-symbolic',
             tooltip_text: 'Add device',
             action_name: 'win.pair',
-            sensitive: false,
         });
-        this._addButton.update_property([Gtk.AccessibleProperty.LABEL], ['Add device']);
-        header.pack_start(this._addButton);
+        addButton.update_property([Gtk.AccessibleProperty.LABEL], ['Add device']);
+        header.pack_start(addButton);
         this._onceButton = new Gtk.Button({label: 'One-time transfer', sensitive: false});
         this._onceButton.connect('clicked', () => this.openOneTime());
         header.pack_start(this._onceButton);
@@ -290,6 +291,10 @@ class SeloWindow extends Adw.ApplicationWindow {
         this._mainStack = new Gtk.Stack({
             transition_type: Gtk.StackTransitionType.CROSSFADE,
         });
+        this._mainStack.add_named(new Gtk.Spinner({
+            spinning: true, halign: Gtk.Align.CENTER, valign: Gtk.Align.CENTER,
+        }), 'loading');
+        this._mainStack.add_named(this._buildSetupPage(), 'setup');
 
         // Empty state
         const emptyStatus = new Adw.StatusPage({
@@ -394,6 +399,53 @@ class SeloWindow extends Adw.ApplicationWindow {
             title: 'Selo',
             child: toolbar,
         });
+    }
+
+    _buildSetupPage() {
+        const page = new Adw.StatusPage({
+            icon_name: 'io.github.fariszr.Selo',
+            title: 'Set up Selo',
+            description: 'Selo needs a background service to send and receive files. Run these <a href="https://brew.sh/">Homebrew</a> commands in a terminal to install it.',
+        });
+        const box = new Gtk.Box({
+            orientation: Gtk.Orientation.VERTICAL,
+            spacing: 16,
+            halign: Gtk.Align.CENTER,
+        });
+        const commands = new Gtk.Label({
+            label: INSTALL_COMMANDS,
+            selectable: true,
+            wrap: true,
+            xalign: 0,
+            css_classes: ['monospace', 'card', 'selo-install-commands'],
+        });
+        box.append(commands);
+        const actions = new Gtk.Box({spacing: 12, halign: Gtk.Align.CENTER});
+        const copy = new Gtk.Button({
+            label: 'Copy commands',
+            css_classes: ['pill', 'suggested-action'],
+        });
+        copy.connect('clicked', () => {
+            this.get_clipboard().set(INSTALL_COMMANDS);
+            this._toast('Commands copied');
+        });
+        actions.append(copy);
+        const retry = new Gtk.Button({label: 'Check again', css_classes: ['flat']});
+        retry.connect('clicked', async () => {
+            await this._loadAll();
+            if (this._client && !this._daemonAvailable)
+                this._toast('Still waiting for the Selo service');
+        });
+        actions.append(retry);
+        box.append(actions);
+        box.append(new Gtk.Label({
+            label: 'Selo will connect automatically.\n<a href="https://github.com/FarisZR/selo#install-on-linux">Installation guide</a>',
+            use_markup: true,
+            wrap: true,
+            justify: Gtk.Justification.CENTER,
+        }));
+        page.child = box;
+        return page;
     }
 
     _buildPairPage() {
@@ -532,15 +584,16 @@ class SeloWindow extends Adw.ApplicationWindow {
         this._startPairingSession();
     }
 
-    promptPairLink(link) {
-        const trimmed = link.trim();
-        if (!trimmed)
-            return;
+    // Pairing and one-time links may be the first thing a new user opens.
+    openRequest(link) {
         if (!this._daemonAvailable) {
-            this._pendingPairLink = trimmed;
+            this._pendingRequest = link ?? '';
             return;
         }
-        this._pendingPairLink = null;
+        if (!link)
+            return this.openPairPage();
+        if (link.startsWith('selo://receive/'))
+            return this.openOneTime(link);
 
         const dialog = new Adw.AlertDialog({
             heading: 'Pair with this device?',
@@ -554,7 +607,7 @@ class SeloWindow extends Adw.ApplicationWindow {
 
         dialog.connect('response', (_dlg, response) => {
             if (response === 'pair')
-                this._pairWithLink(trimmed);
+                this._pairWithLink(link.trim());
         });
         dialog.present(this);
     }
@@ -565,7 +618,6 @@ class SeloWindow extends Adw.ApplicationWindow {
             const transfers = await this._client.listTransfers();
             const props = await this._client.getProperties();
             this._daemonAvailable = true;
-            this._offlineError = '';
             this._devices = devices;
             this._applyProperties(props);
 
@@ -576,13 +628,15 @@ class SeloWindow extends Adw.ApplicationWindow {
                 this._transferOrder.push(t.id);
             }
             this._renderMainState();
-
-            if (this._pendingPairLink)
-                this.promptPairLink(this._pendingPairLink);
-        } catch (err) {
+        } catch {
             this._daemonAvailable = false;
-            this._offlineError = cleanBusError(err);
             this._renderMainState();
+            return;
+        }
+        if (this._pendingRequest !== null) {
+            const link = this._pendingRequest;
+            this._pendingRequest = null;
+            this.openRequest(link);
         }
     }
 
@@ -644,19 +698,30 @@ class SeloWindow extends Adw.ApplicationWindow {
         this._toast(`Paired with ${name}`);
     }
 
-    _updateOfflineStatus() {
-        if (isServiceDisabled()) {
+    async _updateOfflineStatus() {
+        if (!this._client)
+            return;
+        // Only offer installation when the helper or service is missing.
+        const status = await this._client.getServiceStatus().catch(err =>
+            err.matches?.(Gio.DBusError, Gio.DBusError.SERVICE_UNKNOWN) ? {installed: false} : null);
+        if (!this._client || this._daemonAvailable)
+            return;
+        if (status?.installed === false) {
+            this._mainStack.set_visible_child_name('setup');
+            return;
+        }
+        this._mainStack.set_visible_child_name('offline');
+        this._enableServiceBtn.visible = Boolean(status);
+        this._retryBtn.visible = !status?.disabled;
+        if (status?.disabled) {
             this._offlineStatus.title = 'Background service is off';
             this._offlineStatus.description =
                 'Turn on the background service to send and receive files.';
             this._enableServiceBtn.label = 'Enable service';
-            this._retryBtn.visible = false;
         } else {
             this._offlineStatus.title = 'Service unavailable';
-            this._offlineStatus.description =
-                this._offlineError || 'Could not reach the Selo background service.';
+            this._offlineStatus.description = 'Could not reach the Selo background service.';
             this._enableServiceBtn.label = 'Start service';
-            this._retryBtn.visible = true;
         }
     }
 
@@ -668,10 +733,9 @@ class SeloWindow extends Adw.ApplicationWindow {
         if (this._serviceRow)
             this._serviceRow.sensitive = false;
         try {
-            await setServiceEnabled(enabled);
+            await this._client.setServiceEnabled(enabled);
             this._toast(enabled ? 'Background service enabled' : 'Background service disabled');
             if (enabled) {
-                this._offlineError = '';
                 await this._loadAll();
             } else {
                 this._daemonAvailable = false;
@@ -697,11 +761,11 @@ class SeloWindow extends Adw.ApplicationWindow {
     }
 
     _syncMainStack() {
-        this._addButton.sensitive = this._daemonAvailable;
+        this.lookup_action('pair').enabled = this._daemonAvailable;
+        this.lookup_action('preferences').enabled = this._daemonAvailable;
         this._onceButton.sensitive = this._daemonAvailable;
         if (!this._daemonAvailable) {
             this._updateOfflineStatus();
-            this._mainStack.set_visible_child_name('offline');
             return false;
         }
 
@@ -1475,7 +1539,8 @@ class SeloWindow extends Adw.ApplicationWindow {
         const serviceRow = new Adw.SwitchRow({
             title: 'Background service',
             subtitle: 'Keep Selo running to send and receive files',
-            active: !isServiceDisabled(),
+            active: this._daemonAvailable,
+            sensitive: false,
         });
         this._serviceRow = serviceRow;
         serviceRow.connect('notify::active', () => {
@@ -1483,15 +1548,21 @@ class SeloWindow extends Adw.ApplicationWindow {
                 return;
             this._toggleService(serviceRow.active);
         });
-        getServiceStatus()
+        this._client.getServiceStatus()
             .then(status => {
-                if (this._serviceRow === serviceRow)
+                if (this._serviceRow === serviceRow) {
                     this._setServiceRowActive(!status.disabled && (status.enabled || status.active));
+                    serviceRow.sensitive = status.installed;
+                }
             })
-            .catch(() => {});
+            .catch(() => {
+                serviceRow.subtitle = 'Install or update selo-cli on this computer';
+            });
         group.add(serviceRow);
 
         page.add(group);
+        if (GLib.getenv('FLATPAK_ID') === 'io.github.fariszr.Selo')
+            page.add(this._buildGnomeGroup(dialog));
         page.add(this._buildContinuityGroup());
         dialog.connect('closed', () => {
             this._continuityRows.clear();
@@ -1499,6 +1570,39 @@ class SeloWindow extends Adw.ApplicationWindow {
         });
         dialog.add(page);
         dialog.present(this);
+    }
+
+    _buildGnomeGroup(dialog) {
+        const group = new Adw.PreferencesGroup({
+            title: 'GNOME',
+            description: 'These extensions run outside the app. Install nautilus-python for the Files menu. Log out and back in to apply changes.',
+        });
+        const row = new Adw.SwitchRow({
+            title: 'Quick Settings and Files menu',
+            sensitive: false,
+        });
+        group.add(row);
+        this._client.gnomeInstalled().then(installed => {
+            row.active = installed;
+            row.sensitive = true;
+            row.connect('notify::active', async () => {
+                if (!row.sensitive)
+                    return;
+                row.sensitive = false;
+                try {
+                    await this._client.setGnomeInstalled(row.active);
+                    dialog.add_toast(new Adw.Toast({title: 'Log out and back in to apply changes'}));
+                } catch (err) {
+                    row.active = !row.active;
+                    dialog.add_toast(new Adw.Toast({title: cleanBusError(err)}));
+                } finally {
+                    row.sensitive = true;
+                }
+            });
+        }).catch(() => {
+            row.subtitle = 'Install or update selo-cli on this computer';
+        });
+        return group;
     }
 
     _buildContinuityGroup() {

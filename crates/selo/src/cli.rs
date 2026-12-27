@@ -134,7 +134,7 @@ async fn run(command: Command, json: bool) -> Result<()> {
     }
     match command {
         Command::Daemon => return daemon::run().await,
-        Command::Service { action } => return service::run(action),
+        Command::Service { action } => return service::run(action).await,
         _ => {}
     }
     let bus = bus::session_connection().await?;

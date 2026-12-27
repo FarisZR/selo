@@ -41,11 +41,7 @@ pub async fn run() -> Result<()> {
         resident: true,
     })
     .await?;
-    let bus = bus::session_builder()
-        .name(bus::NAME)
-        .build()
-        .await
-        .context("Selo is already running")?;
+    let bus = bus::session_builder().build().await?;
     let muter = Arc::new(CallMuter::with_bus(bus.clone()));
     bus.object_server()
         .at(
@@ -57,6 +53,10 @@ pub async fn run() -> Result<()> {
         )
         .await?;
     let service: InterfaceRef<Service> = bus.object_server().interface(bus::PATH).await?;
+    // The desktop app calls ListDevices as soon as the name appears.
+    bus.request_name(bus::NAME)
+        .await
+        .context("Selo is already running")?;
     info!("{} is ready", engine.name());
 
     let events = tokio::spawn(forward(engine.clone(), bus, service, muter.clone()));

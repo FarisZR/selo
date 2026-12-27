@@ -99,12 +99,53 @@ fn devices(ids: &[String]) -> fdo::Result<Vec<EndpointId>> {
     ids.iter().map(|id| device(id)).collect()
 }
 
-fn local_paths(files: &[String]) -> fdo::Result<Vec<PathBuf>> {
-    files
-        .iter()
-        .map(|f| to_path(f))
-        .collect::<Option<_>>()
-        .ok_or_else(|| fdo::Error::InvalidArgs("only local files can be sent".into()))
+// A file chosen inside Flatpak may live under /run/user/UID/doc only
+// until logout. Save its host path so the daemon can reopen it after reboot.
+async fn local_paths(bus: &Connection, files: &[String]) -> fdo::Result<Vec<PathBuf>> {
+    let docs = std::env::var_os("XDG_RUNTIME_DIR").map(|dir| PathBuf::from(dir).join("doc"));
+    let mut paths = Vec::with_capacity(files.len());
+    for file in files {
+        let mut path = to_path(file)
+            .ok_or_else(|| fdo::Error::InvalidArgs("only local files can be sent".into()))?;
+        if let Some(docs) = &docs
+            && let Ok(relative) = path.strip_prefix(docs)
+            && let Some((id, rest)) = relative.to_str().and_then(|s| s.split_once('/'))
+        {
+            let portal = "org.freedesktop.portal.Documents";
+            let info = bus
+                .call_method(
+                    Some(portal),
+                    "/org/freedesktop/portal/documents",
+                    Some(portal),
+                    "Info",
+                    &(id,),
+                )
+                .await?;
+            let (bytes, _): (Vec<u8>, HashMap<String, Vec<String>>) = info.body().deserialize()?;
+            path = document_path(&bytes, Path::new(rest))
+                .ok_or_else(|| fdo::Error::InvalidArgs("Choose the file again".into()))?;
+        }
+        paths.push(path);
+    }
+    Ok(paths)
+}
+
+fn document_path(bytes: &[u8], selected: &Path) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    let host = Path::new(OsStr::from_bytes(bytes.strip_suffix(&[0]).unwrap_or(bytes)));
+    let rest = selected.strip_prefix(host.file_name()?).ok()?;
+    if !host.is_absolute()
+        || !rest
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)))
+    {
+        return None;
+    }
+    Some(if rest.as_os_str().is_empty() {
+        host.to_owned()
+    } else {
+        host.join(rest)
+    })
 }
 
 /// Walking a large folder must not hold up the bus.
@@ -163,9 +204,14 @@ impl Service {
     }
 
     /// Sends files and folders, given as `file://` addresses or paths.
-    async fn send(&self, device_id: &str, files: Vec<String>) -> fdo::Result<String> {
+    async fn send(
+        &self,
+        #[zbus(connection)] bus: &Connection,
+        device_id: &str,
+        files: Vec<String>,
+    ) -> fdo::Result<String> {
         let id = device(device_id)?;
-        let paths = local_paths(&files)?;
+        let paths = local_paths(bus, &files).await?;
         let engine = self.engine.clone();
         blocking(move || engine.send_paths(id, &paths)).await
     }
@@ -173,11 +219,12 @@ impl Service {
     /// Like `Send`, with one transfer for each device, in the same order.
     async fn send_many(
         &self,
+        #[zbus(connection)] bus: &Connection,
         device_ids: Vec<String>,
         files: Vec<String>,
     ) -> fdo::Result<Vec<String>> {
         let ids = devices(&device_ids)?;
-        let paths = local_paths(&files)?;
+        let paths = local_paths(bus, &files).await?;
         let engine = self.engine.clone();
         blocking(move || engine.send_paths_many(&ids, &paths)).await
     }
@@ -256,6 +303,7 @@ impl Service {
 
     async fn send_once(
         &self,
+        #[zbus(connection)] bus: &Connection,
         link: String,
         files: Vec<String>,
         text: String,
@@ -271,7 +319,7 @@ impl Service {
                 "Choose either files or text".into(),
             ));
         }
-        let paths = local_paths(&files)?;
+        let paths = local_paths(bus, &files).await?;
         let engine = self.engine.clone();
         blocking(move || engine.send_paths_once(&link, &paths)).await
     }
@@ -577,7 +625,19 @@ mod tests {
     use std::ffi::OsStr;
     use std::path::Path;
 
-    use super::{resolve_fallback_bus_address, to_path};
+    use super::{document_path, resolve_fallback_bus_address, to_path};
+
+    #[test]
+    fn portal_files_and_directories_keep_their_host_paths() {
+        let resolve = |path: &str| document_path(b"/mnt/Photos\0", Path::new(path));
+        assert_eq!(resolve("Photos").unwrap(), Path::new("/mnt/Photos"));
+        assert_eq!(
+            resolve("Photos/A B.jpg").unwrap(),
+            Path::new("/mnt/Photos/A B.jpg")
+        );
+        assert!(resolve("Another folder").is_none());
+        assert!(resolve("Photos/../outside").is_none());
+    }
 
     #[test]
     fn understands_file_addresses() {

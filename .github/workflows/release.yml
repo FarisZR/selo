@@ -58,40 +58,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release -p selo
-      - name: Package CLI tarball
-        run: |
-          mkdir -p stage/data dist
-          install -m 755 target/release/selo stage/selo
-          install -m 644 linux/data/selo.service stage/data/selo.service
-          install -m 644 linux/data/io.github.fariszr.Selo.service stage/data/io.github.fariszr.Selo.service
-          tar -C stage -czf "dist/selo-cli-linux-${{ matrix.arch }}.tar.gz" .
-      - uses: actions/upload-artifact@v4
+      - uses: ./.github/actions/linux
         with:
-          name: linux-cli-${{ matrix.arch }}
-          path: dist/selo-cli-linux-${{ matrix.arch }}.tar.gz
-          if-no-files-found: error
-
-  gnome:
-    needs: meta
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - name: Package GNOME tarball
-        run: |
-          mkdir -p stage/selo@fariszr.github.io stage/data stage/nautilus dist
-          cp -r linux/gnome-extension/. stage/selo@fariszr.github.io/
-          cp -r linux/app stage/app
-          chmod 755 stage/app/selo-app
-          install -m 644 linux/nautilus/selo-nautilus.py stage/nautilus/selo-nautilus.py
-          install -m 644 linux/data/io.github.fariszr.Selo.desktop stage/data/io.github.fariszr.Selo.desktop
-          install -m 644 linux/data/io.github.fariszr.Selo.metainfo.xml stage/data/io.github.fariszr.Selo.metainfo.xml
-          cp -r linux/data/icons stage/data/icons
-          tar -C stage -czf dist/selo-gnome.tar.gz .
-      - uses: actions/upload-artifact@v4
-        with:
-          name: gnome
-          path: dist/selo-gnome.tar.gz
-          if-no-files-found: error
+          arch: ${{ matrix.arch }}
 
   android:
     needs: meta
@@ -141,7 +110,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [meta, linux, gnome, android]
+    needs: [meta, linux, android]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -157,24 +126,16 @@ jobs:
           TAG: ${{ needs.meta.outputs.tag }}
         run: |
           cd artifacts
-          sha256sum selo-cli-linux-x86_64.tar.gz selo-cli-linux-arm64.tar.gz selo-gnome.tar.gz "selo-android-${TAG}.apk" > SHA256SUMS
+          cp ../linux/selo.flatpakref .
+          tar -cf selo-repository-inputs.tar selo-x86_64.flatpak selo-aarch64.flatpak
+          files=(selo-cli-linux-x86_64.tar.gz selo-cli-linux-arm64.tar.gz
+                 selo.flatpakref selo-repository-inputs.tar "selo-android-${TAG}.apk")
+          sha256sum "${files[@]}" > SHA256SUMS
           cat SHA256SUMS
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" --clobber \
-              selo-cli-linux-x86_64.tar.gz \
-              selo-cli-linux-arm64.tar.gz \
-              selo-gnome.tar.gz \
-              "selo-android-${TAG}.apk" \
-              SHA256SUMS
+            gh release upload "$TAG" --clobber "${files[@]}" SHA256SUMS
           else
-            gh release create "$TAG" \
-              --title "Selo ${TAG}" \
-              --generate-notes \
-              selo-cli-linux-x86_64.tar.gz \
-              selo-cli-linux-arm64.tar.gz \
-              selo-gnome.tar.gz \
-              "selo-android-${TAG}.apk" \
-              SHA256SUMS
+            gh release create "$TAG" --title "Selo ${TAG}" --generate-notes "${files[@]}" SHA256SUMS
           fi
 
   update-homebrew:

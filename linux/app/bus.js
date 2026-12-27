@@ -5,15 +5,13 @@ export const BUS_NAME = 'io.github.fariszr.Selo';
 export const OBJECT_PATH = '/io/github/fariszr/Selo';
 export const IFACE_NAME = 'io.github.fariszr.Selo1';
 const PROPS_IFACE = 'org.freedesktop.DBus.Properties';
+const CONTROL_IFACE = 'io.github.fariszr.Selo.Control1';
 
 export function cleanBusError(err) {
     if (!err)
         return 'Something went wrong';
-    if (Gio.DBusError.is_remote_error(err)) {
-        const stripped = Gio.DBusError.strip_remote_error(err.message);
-        if (stripped)
-            return stripped;
-    }
+    if (Gio.DBusError.is_remote_error(err))
+        Gio.DBusError.strip_remote_error(err);
     return err.message || 'Something went wrong';
 }
 
@@ -140,15 +138,18 @@ export class SeloClient {
     }
 
     _call(iface, method, params, replyType, timeoutMs = -1) {
+        // Only the settings helper may start on demand. Opening the window
+        // must not restart a daemon the user explicitly turned off.
+        const control = iface === CONTROL_IFACE;
         return new Promise((resolve, reject) => {
             this._bus.call(
-                BUS_NAME,
+                control ? BUS_NAME + '.Control' : BUS_NAME,
                 OBJECT_PATH,
                 iface,
                 method,
                 params,
                 replyType,
-                Gio.DBusCallFlags.NO_AUTO_START,
+                control ? Gio.DBusCallFlags.NONE : Gio.DBusCallFlags.NO_AUTO_START,
                 timeoutMs,
                 null,
                 (conn, res) => {
@@ -160,6 +161,25 @@ export class SeloClient {
                 }
             );
         });
+    }
+
+    async getServiceStatus() {
+        const reply = await this._call(CONTROL_IFACE, 'GetStatus', null, new GLib.VariantType('(bbbb)'));
+        const [disabled, installed, enabled, active] = reply.deepUnpack();
+        return {disabled, installed, enabled, active};
+    }
+
+    setServiceEnabled(enabled) {
+        return this._call(CONTROL_IFACE, 'SetEnabled', new GLib.Variant('(b)', [enabled]), null);
+    }
+
+    async gnomeInstalled() {
+        const reply = await this._call(CONTROL_IFACE, 'GnomeInstalled', null, new GLib.VariantType('(b)'));
+        return reply.deepUnpack()[0];
+    }
+
+    setGnomeInstalled(enabled) {
+        return this._call(CONTROL_IFACE, 'SetGnomeInstalled', new GLib.Variant('(b)', [enabled]), null);
     }
 
     async listDevices() {
