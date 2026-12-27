@@ -1,7 +1,12 @@
 # Selo Web
 
 [getselo.app](https://getselo.app/) suggests an installer for the current
-device. Choose **Receive files** or visit [the receiver](https://getselo.app/#receive)
+device. **Other devices** switches the download and the example in the
+encryption diagram. The picker takes its order, icons and beta labels
+from the installation guides. macOS and iOS stay in beta even after
+their installers ship.
+
+Choose **Receive files** or visit [the receiver](https://getselo.app/#receive)
 to start a one-time transfer. Opening the homepage alone never starts a
 relay connection, downloads WebAssembly or takes the receiver lock.
 
@@ -43,6 +48,16 @@ fallback signed APK link in `static/index.html` current for static hosts
 and release lookup failures. Update the filenames in `static/_worker.js`
 if packaging changes. Test the Share extension with the first iPhone IPA
 before removing the preview notice.
+
+## Artwork
+
+`static/lake.svg` is a five-colour vector trace of the original lake
+illustration. Scale it by width and anchor the water to the bottom.
+`static/devices.webp` contains the four device illustrations in a square
+grid. The map draws the transfer paths separately.
+
+The platform marks are served locally. See [icon credits](static/icons-credits.json)
+for sources and licenses. Product names and logos are trademarks of their owners.
 
 ## Receive files
 
