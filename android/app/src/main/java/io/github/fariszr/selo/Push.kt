@@ -214,6 +214,7 @@ class SeloPushService : PushService() {
         // The engine refuses pushes from devices that are not paired. It is not running, so
         // that check is ours.
         fun paired(id: String) = core.cachedDevices().any { it.id == id }
+        Log.i(TAG, "Inline ${event::class.simpleName} received")
         when (event) {
             is WakeInlineEvent.Clipboard -> if (features.clipboard && paired(event.fromId)) {
                 ClipboardSync.applyRemote(

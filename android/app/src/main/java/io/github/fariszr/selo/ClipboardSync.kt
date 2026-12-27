@@ -4,6 +4,8 @@ import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.util.Base64
 import android.util.Log
 import java.security.MessageDigest
@@ -21,6 +23,8 @@ object ClipboardSync {
 
     private class Last(val hash: String?, val timestampMs: Long)
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+
     // Kept on disk too, because a push often starts a fresh process.
     private var last: Last? = null
 
@@ -32,21 +36,33 @@ object ClipboardSync {
         text: String,
         appInForeground: Boolean,
         timestampMs: Long = System.currentTimeMillis(),
+        fromGreeting: Boolean = false,
     ) {
         if (text.isEmpty()) return
         val hash = hash(text)
         val previous = last(context)
-        // Devices greet each other with their last copy, which may predate ours.
-        if (hash == previous.hash || timestampMs < previous.timestampMs) return
-        remember(context, hash, timestampMs)
-        try {
-            context.getSystemService(ClipboardManager::class.java)
-                .setPrimaryClip(ClipData.newPlainText("Selo", text))
-        } catch (e: RuntimeException) {
-            Log.w(TAG, "Could not set the clipboard", e)
+        if (hash == previous.hash) return
+        // Greetings may carry an older copy than what we already have. Live updates
+        // should still apply even when the sender's clock is behind ours.
+        if (fromGreeting && timestampMs < previous.timestampMs) return
+        remember(context, hash, maxOf(timestampMs, previous.timestampMs))
+        val appContext = context.applicationContext
+        val writeClip = Runnable {
+            try {
+                appContext.getSystemService(ClipboardManager::class.java)
+                    ?.setPrimaryClip(ClipData.newPlainText("Selo", text))
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "Could not set the clipboard", e)
+            }
+        }
+        // Push callbacks run on a worker thread, where ClipboardManager may reject calls.
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            writeClip.run()
+        } else {
+            mainHandler.post(writeClip)
         }
         if (!appInForeground) {
-            Notifications.showClipboardReceived(context, fromName, text)
+            Notifications.showClipboardReceived(appContext, fromName, text)
         }
     }
 
@@ -55,22 +71,45 @@ object ClipboardSync {
      * Returns whether there was anything to send.
      */
     @Synchronized
-    fun readAndPush(context: Context, core: Core, explicit: Boolean): Boolean =
-        readAndPushStatus(context, core, explicit) == ReadStatus.Sent
+    fun readAndPush(
+        context: Context,
+        core: Core,
+        explicit: Boolean,
+        deviceIds: List<String>? = null,
+    ): Boolean = readAndPushStatus(context, core, explicit, deviceIds) == ReadStatus.Sent
 
     /** Like [readAndPush], distinguishing sensitive and oversized clips for user feedback. */
     @Synchronized
-    fun readAndPushStatus(context: Context, core: Core, explicit: Boolean): ReadStatus {
+    fun readAndPushStatus(
+        context: Context,
+        core: Core,
+        explicit: Boolean,
+        deviceIds: List<String>? = null,
+    ): ReadStatus {
         val text = when (val result = readShareable(context)) {
             is ReadResult.Text -> result.value
             ReadResult.Empty -> return ReadStatus.Empty
             ReadResult.Sensitive -> return ReadStatus.Sensitive
             ReadResult.TooLarge -> return ReadStatus.TooLarge
         }
+        return pushText(context, core, text, explicit, deviceIds)
+    }
+
+    /** Shares explicitly provided text (for example from the text selection menu). */
+    @Synchronized
+    fun pushText(
+        context: Context,
+        core: Core,
+        text: String,
+        explicit: Boolean,
+        deviceIds: List<String>? = null,
+    ): ReadStatus {
+        if (text.isBlank()) return ReadStatus.Empty
+        if (text.toByteArray().size > MAX_BYTES) return ReadStatus.TooLarge
         val hash = hash(text)
         if (!explicit && hash == last(context).hash) return ReadStatus.Empty
         remember(context, hash, System.currentTimeMillis())
-        core.pushClipboard(text, explicit)
+        core.pushClipboard(text, explicit, deviceIds)
         return ReadStatus.Sent
     }
 

@@ -241,7 +241,7 @@ object Notifications {
     fun showReceived(context: Context, transfer: Transfer) {
         if (!canPost(context)) return
         val id = resultNotificationId(transfer.id)
-        val title = "From ${transfer.deviceName}"
+        val title = "Received from ${transfer.deviceName}"
 
         val text = transfer.text
         if (text != null && transfer.saved.isEmpty()) {
@@ -306,7 +306,7 @@ object Notifications {
             val builder = NotificationCompat.Builder(context, CHANNEL_RECEIVED)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(title)
-                .setContentText(singleFile.name)
+                .setContentText("${singleFile.name} · Saved to Downloads")
                 .setAutoCancel(true)
                 .setContentIntent(openPi)
                 .addAction(0, "Open", openPi)
@@ -329,7 +329,7 @@ object Notifications {
         val builder = NotificationCompat.Builder(context, CHANNEL_RECEIVED)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
-            .setContentText(itemSummary(transfer))
+            .setContentText("${itemSummary(transfer)} · Saved to Downloads")
             .setAutoCancel(true)
             .setContentIntent(openAppPendingIntent(context))
         notifySafe(context, id, builder.build())
@@ -434,6 +434,10 @@ object Notifications {
         val tag = remoteTag(deviceId, call.id)
         if (call.phase == CallPhase.ENDED) {
             lastEndedCall = tag
+            NotificationManagerCompat.from(context).cancel(tag, CALL_ID)
+            return
+        }
+        if (call.phase == CallPhase.TALKING) {
             NotificationManagerCompat.from(context).cancel(tag, CALL_ID)
             return
         }

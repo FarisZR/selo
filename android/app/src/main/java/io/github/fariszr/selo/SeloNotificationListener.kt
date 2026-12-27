@@ -23,13 +23,15 @@ private const val SKIPPED_FLAGS = Notification.FLAG_ONGOING_EVENT or
 // Set by Notification.Builder but not part of the SDK.
 private const val EXTRA_APP_INFO = "android.appInfo"
 
+private const val CALL_STYLE_TEMPLATE = "android.app.Notification\$CallStyle"
+
 /**
  * Shares this phone's notifications and calls. The system binds it once the user grants
  * notification access, and it does nothing until a notification changes.
  */
 class SeloNotificationListener : NotificationListenerService() {
-    /** Notification key to the id of the call that is ringing. */
-    private val activeCalls = ConcurrentHashMap<String, String>()
+    /** Notification key to the active call id and last phase sent. */
+    private val activeCalls = ConcurrentHashMap<String, Pair<String, CallPhase>>()
     /** Notification key to the title and text that were last shared. */
     private val mirroredNotifications = ConcurrentHashMap<String, Pair<String, String>>()
 
@@ -54,7 +56,9 @@ class SeloNotificationListener : NotificationListenerService() {
         if (core.cachedDevices().isEmpty()) return
 
         // Before the checks below, because calls are ongoing.
-        if (sbn.notification.category == Notification.CATEGORY_CALL) {
+        val isCall = sbn.notification.category == Notification.CATEGORY_CALL ||
+            sbn.notification.extras.getString(Notification.EXTRA_TEMPLATE) == CALL_STYLE_TEMPLATE
+        if (isCall) {
             if (features.calls) onCallNotification(core, sbn)
         } else if (features.notifications) {
             mirror(core, sbn)
@@ -71,25 +75,22 @@ class SeloNotificationListener : NotificationListenerService() {
 
     private fun onCallNotification(core: Core, sbn: StatusBarNotification) {
         val extras = sbn.notification.extras
-        if (!isRinging(extras)) {
-            // Answered here, so the other devices can stop.
-            endCall(sbn.key)
-            return
-        }
+        val phase = callPhase(extras)
+        val existing = activeCalls[sbn.key]
         // Dialers use one key for every call, and a device that saw a call end ignores its id.
-        val callId = "${sbn.key}|${sbn.postTime}"
-        // Updates while it rings are the same call.
-        if (activeCalls.putIfAbsent(sbn.key, callId) != null) return
+        val callId = existing?.first ?: "${sbn.key}|${sbn.postTime}"
+        if (existing?.second == phase) return
+        activeCalls[sbn.key] = callId to phase
         val caller = extras.text(Notification.EXTRA_TITLE)
             .ifBlank { extras.text(Notification.EXTRA_CONVERSATION_TITLE) }
             .ifBlank { extras.text(Notification.EXTRA_TEXT) }
         core.pushCall(
-            CallAlert(callId, caller, appLabel(sbn), CallPhase.RINGING, sbn.postTime.toULong()),
+            CallAlert(callId, caller, appLabel(sbn), phase, sbn.postTime.toULong()),
         )
     }
 
     private fun endCall(key: String) {
-        val callId = activeCalls.remove(key) ?: return
+        val callId = activeCalls.remove(key)?.first ?: return
         seloCore.pushCall(
             CallAlert(callId, "", "", CallPhase.ENDED, System.currentTimeMillis().toULong()),
         )
@@ -138,6 +139,8 @@ class SeloNotificationListener : NotificationListenerService() {
             NotificationManagerCompat.getEnabledListenerPackages(context)
                 .contains(context.packageName)
 
+        fun isConnected(): Boolean = instance != null
+
         /** Removes one of this phone's notifications after it was dismissed elsewhere. */
         fun cancelRemoteKey(key: String) {
             val listener = instance ?: return
@@ -152,10 +155,14 @@ class SeloNotificationListener : NotificationListenerService() {
 private fun Bundle.text(key: String): String = getCharSequence(key)?.toString()?.trim().orEmpty()
 
 /** Apps that do not say are taken to be ringing, unless they already count the seconds. */
-private fun isRinging(extras: Bundle): Boolean =
+private fun callPhase(extras: Bundle): CallPhase =
     when (extras.getInt(NotificationCompat.EXTRA_CALL_TYPE)) {
         NotificationCompat.CallStyle.CALL_TYPE_INCOMING,
-        NotificationCompat.CallStyle.CALL_TYPE_SCREENING -> true
-        NotificationCompat.CallStyle.CALL_TYPE_ONGOING -> false
-        else -> !extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER)
+        NotificationCompat.CallStyle.CALL_TYPE_SCREENING -> CallPhase.RINGING
+        NotificationCompat.CallStyle.CALL_TYPE_ONGOING -> CallPhase.TALKING
+        else -> if (extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER)) {
+            CallPhase.TALKING
+        } else {
+            CallPhase.RINGING
+        }
     }

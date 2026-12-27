@@ -25,13 +25,16 @@ class ClipboardCaptureActivity : ComponentActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (!hasFocus || !captured.compareAndSet(false, true)) return
-        val message = when (ClipboardSync.readAndPushStatus(this, seloCore, explicit = true)) {
-            ClipboardSync.ReadStatus.Sent -> "Clipboard sent"
-            ClipboardSync.ReadStatus.Empty -> "Clipboard is empty"
-            ClipboardSync.ReadStatus.Sensitive -> "Private clipboard not sent"
-            ClipboardSync.ReadStatus.TooLarge -> "Clipboard text is too long"
+        // Wait one frame so Android finishes settling window focus before reading the clipboard.
+        window.decorView.post {
+            val message = when (ClipboardSync.readAndPushStatus(this, seloCore, explicit = true)) {
+                ClipboardSync.ReadStatus.Sent -> "Clipboard sent"
+                ClipboardSync.ReadStatus.Empty -> "Clipboard is empty"
+                ClipboardSync.ReadStatus.Sensitive -> "Private clipboard not sent"
+                ClipboardSync.ReadStatus.TooLarge -> "Clipboard text is too long"
+            }
+            Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+            finish()
         }
-        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
-        finish()
     }
 }

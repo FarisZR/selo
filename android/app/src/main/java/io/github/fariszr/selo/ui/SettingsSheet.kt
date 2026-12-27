@@ -1,17 +1,22 @@
 package io.github.fariszr.selo.ui
 
+import android.Manifest
 import android.app.ActivityManager
 import android.app.StatusBarManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.RequiresApi
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -54,6 +59,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import io.github.fariszr.selo.BuildConfig
 import io.github.fariszr.selo.ClipboardTileService
+import io.github.fariszr.selo.Notifications
 import io.github.fariszr.selo.R
 import io.github.fariszr.selo.SeloNotificationListener
 import io.github.fariszr.selo.engine.Features
@@ -81,9 +87,26 @@ fun SettingsSheet(
     var canReadNotifications by remember {
         mutableStateOf(SeloNotificationListener.isAccessGranted(context))
     }
-    // The user may be coming back from granting it.
+    var canPostNotifications by remember {
+        mutableStateOf(Notifications.canPost(context))
+    }
+    var canReadPhoneState by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) ==
+                PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    val phonePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted -> canReadPhoneState = granted }
+    // The user may be coming back from granting permissions.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         canReadNotifications = SeloNotificationListener.isAccessGranted(context)
+        canPostNotifications = Notifications.canPost(context)
+        canReadPhoneState = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_PHONE_STATE,
+        ) == PackageManager.PERMISSION_GRANTED
     }
 
     ModalBottomSheet(
@@ -110,6 +133,14 @@ fun SettingsSheet(
                 subtitle = deviceName,
                 onClick = { showRenameDialog = true },
             )
+
+            if (!canPostNotifications) {
+                SettingsRow(
+                    title = "Allow notifications",
+                    subtitle = "Turn on notifications to see received files and alerts",
+                    onClick = { openAppNotificationSettings(context) },
+                )
+            }
 
             if (batteryStatus.needsAttention) {
                 SettingsRow(
@@ -146,7 +177,7 @@ fun SettingsSheet(
 
             SwitchRow(
                 title = "Shared clipboard",
-                subtitle = "Copy on one device, paste on another",
+                subtitle = "Copy on another device to paste here. Open Selo or use the Quick Settings tile to send from this device.",
                 checked = features.clipboard,
                 onCheckedChange = { onFeaturesChange(features.copy(clipboard = it)) },
             )
@@ -159,11 +190,18 @@ fun SettingsSheet(
             )
             NotificationAccessRow(
                 title = "Call alerts",
-                subtitle = "Show who is calling on your other devices",
-                accessGranted = canReadNotifications,
+                subtitle = "Notify and mute computers during incoming and outgoing calls",
+                accessGranted = canReadNotifications || canReadPhoneState,
                 checked = features.calls,
                 onCheckedChange = { onFeaturesChange(features.copy(calls = it)) },
             )
+            if (!canReadPhoneState) {
+                SettingsRow(
+                    title = "Phone call detection",
+                    subtitle = "Allow phone state access to mute computers during outgoing and incoming calls",
+                    onClick = { phonePermissionLauncher.launch(Manifest.permission.READ_PHONE_STATE) },
+                )
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 SettingsRow(
                     title = "Quick Settings clipboard tile",
@@ -382,6 +420,17 @@ private fun inspectBatteryStatus(context: Context): BatteryStatus {
 private fun openNotificationAccess(context: Context) {
     try {
         context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+    } catch (_: Throwable) {
+    }
+}
+
+private fun openAppNotificationSettings(context: Context) {
+    try {
+        context.startActivity(
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            },
+        )
     } catch (_: Throwable) {
     }
 }

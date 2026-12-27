@@ -870,10 +870,8 @@ class Core(context: Context) {
 
         fun dataDir(context: Context): File = File(context.applicationContext.filesDir, "selo")
 
-        fun downloadDir(): File = File(
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-            "Selo",
-        )
+        fun downloadDir(): File =
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
 
         fun defaultDeviceName(context: Context): String {
             val global = runCatching {

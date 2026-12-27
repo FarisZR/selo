@@ -1,6 +1,8 @@
 package io.github.fariszr.selo
 
 import android.Manifest
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -32,13 +34,17 @@ import io.github.fariszr.selo.ui.MainScreen
 import io.github.fariszr.selo.ui.PairingScreen
 import io.github.fariszr.selo.ui.SettingsSheet
 import io.github.fariszr.selo.ui.SeloTheme
-import io.github.fariszr.selo.ui.readClipboardText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private var lease: Core.Lease? = null
+    private val clipChangedListener = ClipboardManager.OnPrimaryClipChangedListener {
+        if (hasWindowFocus() && seloCore.features.value.clipboard && seloCore.cachedDevices().isNotEmpty()) {
+            ClipboardSync.readAndPush(this, seloCore, explicit = false)
+        }
+    }
 
     private data class PendingShare(
         val uris: List<Uri>,
@@ -79,11 +85,14 @@ class MainActivity : ComponentActivity() {
 
                 fun maybeAskNotificationsAfterPairing() {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        val prefs = getSharedPreferences("selo_prompts", Context.MODE_PRIVATE)
+                        if (prefs.getBoolean("notifications_asked", false)) return
                         val granted = ContextCompat.checkSelfPermission(
                             this@MainActivity,
                             Manifest.permission.POST_NOTIFICATIONS,
                         ) == PackageManager.PERMISSION_GRANTED
                         if (!granted) {
+                            prefs.edit().putBoolean("notifications_asked", true).apply()
                             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                         }
                     }
@@ -153,6 +162,7 @@ class MainActivity : ComponentActivity() {
                 // Register for push when the app is opened with at least one paired device.
                 LaunchedEffect(devices.isNotEmpty()) {
                     if (devices.isNotEmpty()) {
+                        maybeAskNotificationsAfterPairing()
                         Push.ensureRegistered(this@MainActivity, this@MainActivity, core)
                         core.probe()
                     }
@@ -203,33 +213,33 @@ class MainActivity : ComponentActivity() {
                             ).show()
                         },
                         onSendClipboard = { device ->
-                            val clip = readClipboardText(this@MainActivity)
-                            if (clip.isNullOrBlank()) {
-                                Toast.makeText(
-                                    this@MainActivity,
-                                    "Clipboard is empty",
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                            } else {
-                                core.sendText(device.id, clip, device.name)
-                                Toast.makeText(
-                                    this@MainActivity,
-                                    "Sending to ${device.name}",
-                                    Toast.LENGTH_SHORT,
-                                ).show()
+                            val status = ClipboardSync.readAndPushStatus(
+                                this@MainActivity,
+                                core,
+                                explicit = true,
+                                deviceIds = listOf(device.id),
+                            )
+                            val msg = when (status) {
+                                ClipboardSync.ReadStatus.Sent -> "Clipboard sent to ${device.name}"
+                                ClipboardSync.ReadStatus.Empty -> "Clipboard is empty"
+                                ClipboardSync.ReadStatus.Sensitive -> "Private clipboard not sent"
+                                ClipboardSync.ReadStatus.TooLarge -> "Clipboard text is too long"
                             }
+                            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
                         },
                         onSendClipboardToAll = {
-                            val sent = ClipboardSync.readAndPush(
+                            val status = ClipboardSync.readAndPushStatus(
                                 this@MainActivity,
                                 core,
                                 explicit = true,
                             )
-                            Toast.makeText(
-                                this@MainActivity,
-                                if (sent) "Sending to all devices" else "Clipboard is empty",
-                                Toast.LENGTH_SHORT,
-                            ).show()
+                            val msg = when (status) {
+                                ClipboardSync.ReadStatus.Sent -> "Clipboard sent"
+                                ClipboardSync.ReadStatus.Empty -> "Clipboard is empty"
+                                ClipboardSync.ReadStatus.Sensitive -> "Private clipboard not sent"
+                                ClipboardSync.ReadStatus.TooLarge -> "Clipboard text is too long"
+                            }
+                            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
                         },
                         onDeviceFeaturesChange = { device, updated ->
                             scope.launch {
@@ -363,6 +373,10 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         seloCore.setForeground(true)
         lease = seloCore.acquire("MainActivity")
+        runCatching {
+            getSystemService(ClipboardManager::class.java)
+                ?.addPrimaryClipChangedListener(clipChangedListener)
+        }
         if (!pickingFilesForDevice) {
             lifecycleScope.launch {
                 try {
@@ -375,13 +389,21 @@ class MainActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        // The clipboard is only readable from here on, so this is when a new copy is shared.
+        // Wait one frame so Android 15/16 finishes granting focus before reading the clipboard.
         if (hasFocus && seloCore.features.value.clipboard && seloCore.cachedDevices().isNotEmpty()) {
-            ClipboardSync.readAndPush(this, seloCore, explicit = false)
+            window.decorView.post {
+                if (hasWindowFocus() && seloCore.features.value.clipboard && seloCore.cachedDevices().isNotEmpty()) {
+                    ClipboardSync.readAndPush(this, seloCore, explicit = false)
+                }
+            }
         }
     }
 
     override fun onStop() {
+        runCatching {
+            getSystemService(ClipboardManager::class.java)
+                ?.removePrimaryClipChangedListener(clipChangedListener)
+        }
         seloCore.setForeground(false)
         lease?.close()
         lease = null
