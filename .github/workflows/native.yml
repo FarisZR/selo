@@ -3,9 +3,27 @@ name: CI
 on:
   push:
     branches: [main]
-    paths-ignore: ["**.md", "docs/**"]
+    paths: &sources
+      - 'Cargo.*'
+      - '.cargo/**'
+      - 'rust-toolchain*'
+      - rustfmt.toml
+      - 'crates/**'
+      - 'linux/**'
+      - 'android/**'
+      - 'macos/**'
+      - 'windows/**'
+      - tests/cli.py
+      - 'tests/flatpak*'
+      - tests/plasma.sh
+      - '.github/actions/linux/**'
+      - .github/ci.py
+      - .github/test_ci.py
+      - .github/workflows/native.yml
+      - '!**/*.md'
+      - '!**/.gitignore'
   pull_request:
-    paths-ignore: ["**.md", "docs/**"]
+    paths: *sources
   workflow_dispatch:
 
 permissions:
@@ -18,6 +36,9 @@ concurrency:
 jobs:
   changes:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     outputs:
       checks: ${{ steps.select.outputs.checks }}
     steps:
@@ -27,19 +48,9 @@ jobs:
           sparse-checkout: .github
       - run: python3 -B .github/test_ci.py
       - id: select
-        shell: bash
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          # PRs check out the merge result. A push may span several commits.
-          if [[ -z "$BASE" || "$BASE" =~ ^0+$ ]]; then
-            python3 .github/ci.py --all </dev/null
-          else
-            if ! git rev-parse --verify -q "$BASE^{commit}" >/dev/null; then
-              git fetch --no-tags --depth=1 origin "$BASE"
-            fi
-            git diff --no-renames --name-only -z "$BASE" HEAD | python3 .github/ci.py
-          fi | tee -a "$GITHUB_OUTPUT"
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/ci.py
 
   linux:
     needs: changes
@@ -101,21 +112,11 @@ jobs:
           key: win-x64-dev-${{ hashFiles('Cargo.*', '.cargo/**', 'rust-toolchain*', 'crates/engine/**', 'windows/native/**') }}
       - uses: dtolnay/rust-toolchain@stable
         if: &rust fromJSON(needs.changes.outputs.checks).win_engine || fromJSON(needs.changes.outputs.checks).win_native || (fromJSON(needs.changes.outputs.checks).win_dll && steps.dll.outputs.cache-hit != 'true')
-        with:
-          components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
         if: *rust
         with: *test-cache
       - run: cargo test --locked -p selo-engine ${{ github.event_name != 'workflow_dispatch' && '--lib files::' || '' }}
         if: fromJSON(needs.changes.outputs.checks).win_engine
-      - name: Test the Windows native bridge
-        if: fromJSON(needs.changes.outputs.checks).win_native
-        run: |
-          cargo fmt --check -p selo-windows
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo clippy --locked -p selo-windows --all-targets -- -D warnings
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo test --locked -p selo-windows
       - uses: actions/setup-dotnet@v4
         if: fromJSON(needs.changes.outputs.checks).windows
         with:
@@ -129,9 +130,12 @@ jobs:
       - name: Build the test DLL
         if: fromJSON(needs.changes.outputs.checks).win_dll && steps.dll.outputs.cache-hit != 'true'
         run: |
-          cargo build --locked -p selo-windows
+          # Build the DLL and its test harness together so they share dependencies.
+          cargo build --locked -p selo-windows ${{ fromJSON(needs.changes.outputs.checks).win_native && '--all-targets' || '' }}
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Copy-Item target/debug/selo_windows.dll $env:RUNNER_TEMP
+      - run: cargo test --locked -p selo-windows
+        if: fromJSON(needs.changes.outputs.checks).win_native
       - name: Build the Windows client
         if: fromJSON(needs.changes.outputs.checks).win_app
         run: |

@@ -1,6 +1,9 @@
+import json
+import subprocess
 import unittest
+from unittest.mock import patch
 
-from ci import checks
+from ci import affected, checks
 
 
 class Selection(unittest.TestCase):
@@ -23,12 +26,36 @@ class Selection(unittest.TestCase):
             "windows/updates/UpdateFeed.cs": {"windows", "win_dll", "win_app", "win_updates"},
             "windows/app/MainWindow.xaml": {"windows", "win_dll", "win_app"},
             "windows/tests/Program.cs": {"windows", "win_dll", "win_bridge"},
-            "windows/native/src/lib.rs": {"windows", "win_dll", "win_native", "win_bridge", "win_app"},
+            "windows/native/src/lib.rs": {"windows", "win_dll", "win_native", "win_bridge", "win_app", "fmt", "lint"},
             "windows/Selo.iss": {"windows", "win_dll", "win_app", "win_package", "win_updates"},
         }
         for path, expected in cases.items():
             with self.subTest(path=path):
                 self.assertEqual({k for k, v in checks([path]).items() if v}, expected)
+
+    @patch.dict("os.environ", GITHUB_REPOSITORY="owner/repo")
+    @patch("ci.subprocess.check_output")
+    @patch("ci.changed_paths")
+    def test_follow_up_push(self, diff, api):
+        pr = {"number": 1, "base": {"sha": "main"}, "head": {"sha": "new"}}
+        event = {"action": "synchronize", "before": "old", "pull_request": pr}
+        original = {"windows/app/Phone.cs", "android/native.sh"}
+        delta = {"linux/app/main.js", "android/native.sh"}
+        diff.side_effect = lambda start, end: {
+            ("main", "HEAD"): original.copy(),
+            ("old", "new"): delta,
+        }[start, end]
+        api.return_value = json.dumps({"workflow_runs": []})
+        self.assertEqual(affected(event), original)
+        api.return_value = json.dumps({"workflow_runs": [{"pull_requests": [{"number": 2}]}]})
+        self.assertEqual(affected(event), original)
+        api.return_value = json.dumps({"workflow_runs": [{"pull_requests": [pr]}]})
+        # Windows already passed and the Linux change came from merging main.
+        self.assertEqual(affected(event), {"android/native.sh"})
+        delta.add(".github/ci.py")
+        self.assertEqual(affected(event), original)
+        api.side_effect = subprocess.CalledProcessError(1, "gh")
+        self.assertEqual(affected(event), original)
 
     def test_mixed_paths_and_full_run(self):
         result = checks(["windows/app/Engine.cs", "android/app/Main.kt", "windows/updates/UpdateFeed.cs"])
