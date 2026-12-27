@@ -45,18 +45,25 @@ daemon=$!
 trap 'kill "$daemon" 2>/dev/null || true' EXIT
 gdbus wait --session --timeout 15 "$app"
 # A desktop login must enable just that desktop without opening the app.
+# Make notification delivery fail so the app has to show the tip instead.
+dbus-test-tool echo --name=org.freedesktop.Notifications &
+notifications=$!
+trap 'kill "$notifications" "$daemon" 2>/dev/null || true' EXIT
+gdbus wait --session --timeout 5 org.freedesktop.Notifications
 dbus-test-tool echo --name=org.kde.plasmashell &
 shell=$!
-trap 'kill "$shell" "$daemon" 2>/dev/null || true' EXIT
+trap 'kill "$shell" "$notifications" "$daemon" 2>/dev/null || true' EXIT
 for i in {1..60}; do
-    if test -x "$XDG_DATA_HOME/kio/servicemenus/$app.desktop"; then break; fi
+    if test -e "$XDG_CONFIG_HOME/selo/kde-setup-notice"; then break; fi
     sleep .2
 done
+test -e "$XDG_CONFIG_HOME/selo/kde-setup-notice"
 test -f "$XDG_DATA_HOME/plasma/plasmoids/$app/contents/ui/main.qml"
 test -x "$XDG_DATA_HOME/kio/servicemenus/$app.desktop"
 test ! -e "$XDG_DATA_HOME/gnome-shell/extensions/selo@fariszr.github.io"
-kill "$shell"
+kill "$shell" "$notifications"
 trap 'kill "$daemon" 2>/dev/null || true' EXIT
+flatpak run --user --env=XDG_CURRENT_DESKTOP=KDE --command=gjs "$app" -m /dev/stdin KDE < tests/flatpak-setup.js
 flatpak run --user --command=gjs "$app" -m /dev/stdin < tests/flatpak.js
 "$SELO_TEST_BINARY" config | grep 'Selo integration test'
 test -f "$XDG_DATA_HOME/gnome-shell/extensions/selo@fariszr.github.io/extension.js"

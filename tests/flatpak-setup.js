@@ -12,18 +12,23 @@ const app = new Adw.Application({
 app.register(null);
 const win = new SeloWindow(app);
 win.present();
-win.openRequest('selo://receive/test');
+if (ARGV[0] !== 'KDE')
+    win.openRequest('selo://receive/test');
 
-async function waitForPage(name) {
+async function waitUntil(ready, description) {
     for (let i = 0; i < 150; i++) {
-        if (win._mainStack.visible_child_name === name)
+        if (ready())
             return;
         await new Promise(resolve => GLib.timeout_add(GLib.PRIORITY_DEFAULT, 100, () => {
             resolve();
             return GLib.SOURCE_REMOVE;
         }));
     }
-    throw new Error(`Expected ${name}, got ${win._mainStack.visible_child_name}`);
+    throw new Error(`Timed out waiting for ${description}`);
+}
+
+function waitForPage(name) {
+    return waitUntil(() => win._mainStack.visible_child_name === name, `the ${name} page`);
 }
 
 function findCopyButton(widget) {
@@ -68,7 +73,17 @@ async function checkSetup() {
         throw new Error('Cancelling kept the Dolphin selection');
 }
 
-if (ARGV[0]) {
+if (ARGV[0] === 'KDE') {
+    await waitForPage('empty');
+    const tip = win._desktopNotice;
+    await waitUntil(() => tip.revealed, 'the KDE setup tip');
+    if (!tip.visible || !tip.title.includes('Dolphin') || !tip.title.includes('log out and back in')
+        || tip.title.includes('nautilus') || win.visible_dialog)
+        throw new Error('Missing or incorrect KDE setup tip');
+    tip.emit('button-clicked');
+    if (tip.revealed || await win._client.ensureDesktop('KDE'))
+        throw new Error('The setup tip was not dismissed');
+} else if (ARGV[0]) {
     await waitForPage('offline');
     if (!win._enableServiceBtn.visible || win._enableServiceBtn.label !== ARGV[0] || win.visible_dialog)
         throw new Error(`Expected an option to ${ARGV[0]}`);

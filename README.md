@@ -233,14 +233,16 @@ can install them in either order. Other desktops use the same GTK window
 without automatic integration.
 
 The service links the bundled extensions into your user profile so they can
-run outside the sandbox. If the menus haven't appeared yet, log out and back
-in. You can turn either integration off in **Preferences → Desktop integration**.
+run outside the sandbox. Selo shows a one-time notification or in-app tip
+when it sets up your desktop. If the menus haven't appeared yet, log out and
+back in. You can turn either integration off in **Preferences → Desktop integration**.
 Selo remembers each choice across logins and updates. Turn the integrations
 off before uninstalling the Flatpak to remove the links.
 
 - **GNOME Quick Settings and Files** supports GNOME Shell 48–51. For the Files
-  menu, install `python3-nautilus` on Debian/Ubuntu, `nautilus-python` on
-  Fedora or `python-nautilus` on Arch. If needed, enable **Selo** in Extensions.
+  menu, install `python3-nautilus` on Debian/Ubuntu or `nautilus-python` on
+  Fedora and Arch, then restart Files. Preferences shows the package to
+  install if it's missing. If needed, enable **Selo** in Extensions.
 - **KDE Plasma and Dolphin** supports Plasma 6.4 or later. Open **Selo** in
   the system tray to send files or clipboard text to one device or all of
   them, track progress, cancel transfers or add a device. Look under hidden

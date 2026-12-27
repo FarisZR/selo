@@ -176,8 +176,12 @@ impl Control {
         result.map_err(|e| zbus::fdo::Error::Failed(e.to_string()))
     }
 
-    fn ensure_desktop(&mut self, session: &str) -> zbus::fdo::Result<()> {
+    fn ensure_desktop(&mut self, session: &str) -> zbus::fdo::Result<String> {
         desktop::ensure_desktop(session).map_err(|e| zbus::fdo::Error::Failed(e.to_string()))
+    }
+
+    fn missing_files_package(&self) -> &'static str {
+        desktop::missing_files_package()
     }
 
     fn gnome_installed(&self) -> bool {

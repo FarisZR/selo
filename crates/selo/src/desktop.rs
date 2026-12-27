@@ -14,7 +14,7 @@ use futures_util::StreamExt;
 use inotify::{Inotify, WatchMask};
 use zbus::{Connection, fdo::DBusProxy};
 
-use crate::{bus, system};
+use crate::{bus, notify::Notifier, system};
 
 const UUID: &str = "selo@fariszr.github.io";
 const GNOME_PENDING: &str = "gnome-enable-pending";
@@ -46,6 +46,27 @@ impl Desktop {
         })
     }
 
+    fn pending_notice(self) -> PathBuf {
+        system::config_dir().join(match self {
+            Self::Gnome => "gnome-setup-notice",
+            Self::Kde => "kde-setup-notice",
+        })
+    }
+
+    fn notice(self, package: &str) -> String {
+        match self {
+            Self::Gnome if !package.is_empty() => format!(
+                "Install {package} for the Files menu.\nIf Selo doesn’t appear, log out and back in."
+            ),
+            Self::Gnome => {
+                "If Selo is missing from Quick Settings or Files, log out and back in.".into()
+            }
+            Self::Kde => {
+                "If Selo is missing from the system tray or Dolphin, log out and back in.".into()
+            }
+        }
+    }
+
     fn detect(session: &str) -> Option<Self> {
         session
             .split(':')
@@ -55,6 +76,37 @@ impl Desktop {
                 _ => None,
             })
     }
+}
+
+// Check on the host. The GTK app sees the libraries in the Flatpak runtime.
+pub fn missing_files_package() -> &'static str {
+    if has_nautilus_python(Path::new("/usr")) {
+        return "";
+    }
+    files_package(&fs::read_to_string("/etc/os-release").unwrap_or_default())
+}
+
+fn has_nautilus_python(usr: &Path) -> bool {
+    let plugin = "nautilus/extensions-4/libnautilus-python.so";
+    let multiarch = format!("lib/{}-linux-gnu", env::consts::ARCH);
+    ["lib", "lib64", "local/lib", "local/lib64", &multiarch]
+        .iter()
+        .any(|dir| usr.join(dir).join(plugin).is_file())
+}
+
+fn files_package(release: &str) -> &'static str {
+    for line in release.lines() {
+        if let Some(("ID" | "ID_LIKE", value)) = line.split_once('=') {
+            for id in value.trim_matches(['"', '\'']).split_whitespace() {
+                match id {
+                    "debian" | "ubuntu" => return "python3-nautilus",
+                    "suse" | "opensuse" => return "python-nautilus-common-files",
+                    _ => {}
+                }
+            }
+        }
+    }
+    "nautilus-python"
 }
 
 fn deployment() -> Result<PathBuf> {
@@ -117,6 +169,7 @@ impl Desktop {
     pub fn set_installed(self, enabled: bool) -> Result<()> {
         self.apply(&deployment()?, enabled)?;
         system::set_marker(&self.disabled_marker(), !enabled)?;
+        system::set_marker(&self.pending_notice(), false)?;
         Ok(())
     }
 
@@ -148,25 +201,35 @@ fn enable_gnome(enabled: bool) -> std::io::Result<()> {
     system::set_marker(&pending, retry)
 }
 
-pub fn ensure_desktop(session: &str) -> Result<()> {
+pub fn ensure_desktop(session: &str) -> Result<String> {
     let Some(desktop) = Desktop::detect(session) else {
-        return Ok(());
+        return Ok(String::new());
     };
     if desktop.disabled_marker().try_exists()? {
-        return Ok(());
+        return Ok(String::new());
     }
     let source = deployment()?;
-    if !linked(desktop.files(), &source, &system::xdg_data_home()) {
+    let newly_linked = !linked(desktop.files(), &source, &system::xdg_data_home());
+    if newly_linked {
         desktop.apply(&source, true)?;
     } else if desktop == Desktop::Gnome && system::config_dir().join(GNOME_PENDING).exists() {
         enable_gnome(true)?;
     }
-    Ok(())
+    if !newly_linked && !desktop.pending_notice().exists() {
+        return Ok(String::new());
+    }
+    system::set_marker(&desktop.pending_notice(), false)?;
+    let package = if desktop == Desktop::Gnome {
+        missing_files_package()
+    } else {
+        ""
+    };
+    Ok(desktop.notice(package))
 }
 
 // User services can start before the graphical session, or survive a logout.
 // The shell's bus name tracks the actual session in both cases.
-pub async fn watch(bus: Connection) -> Result<()> {
+pub async fn watch(bus: Connection, notifier: &Notifier) -> Result<()> {
     let dbus = DBusProxy::new(&bus).await?;
     const GNOME: &str = "org.gnome.Shell";
     const PLASMA: &str = "org.kde.plasmashell";
@@ -195,7 +258,7 @@ pub async fn watch(bus: Connection) -> Result<()> {
                 result = wait_for_install(&roots) => result?,
             }
             // Serialize automatic setup with opt-outs in Preferences.
-            if let Err(e) = bus
+            let setup = bus
                 .call_method(
                     Some("io.github.fariszr.Selo.Control"),
                     bus::PATH,
@@ -204,8 +267,19 @@ pub async fn watch(bus: Connection) -> Result<()> {
                     &(session,),
                 )
                 .await
-            {
-                tracing::warn!("Could not set up desktop integration: {e}");
+                .and_then(|reply| reply.body().deserialize::<String>());
+            match setup {
+                Ok(notice) => {
+                    // The notification service may not be ready at login.
+                    // Leave the tip for the window in that case.
+                    if !notice.is_empty()
+                        && !notifier.desktop_setup(&notice).await
+                        && let Some(desktop) = Desktop::detect(session)
+                    {
+                        system::set_marker(&desktop.pending_notice(), true)?;
+                    }
+                }
+                Err(e) => tracing::warn!("Could not set up desktop integration: {e}"),
             }
         }
         if changes.next().await.is_none() {
@@ -258,6 +332,41 @@ mod tests {
         for session in ["", "XFCE", "X-Cinnamon", "GNOME-Flashback", "not-kde"] {
             assert_eq!(Desktop::detect(session), None);
         }
+    }
+
+    #[test]
+    fn suggests_the_host_package_only_for_files() {
+        assert_eq!(files_package("ID=ubuntu"), "python3-nautilus");
+        assert_eq!(
+            files_package("ID_LIKE=\"ubuntu debian\""),
+            "python3-nautilus"
+        );
+        assert_eq!(files_package("ID=arch"), "nautilus-python");
+        assert_eq!(files_package("ID=fedora"), "nautilus-python");
+        let package = "python3-nautilus";
+        assert!(Desktop::Gnome.notice(package).contains(package));
+        assert!(!Desktop::Gnome.notice("").contains("Install"));
+        assert!(!Desktop::Kde.notice(package).contains(package));
+        for desktop in [Desktop::Gnome, Desktop::Kde] {
+            assert!(desktop.notice("").contains("log out and back in"));
+        }
+    }
+
+    #[test]
+    fn finds_the_files_plugin_in_host_library_directories() {
+        let usr = env::temp_dir().join(format!("selo-files-{}", std::process::id()));
+        let multiarch = format!("lib/{}-linux-gnu", env::consts::ARCH);
+        for dir in ["lib", "lib64", "local/lib", &multiarch] {
+            let path = usr
+                .join(dir)
+                .join("nautilus/extensions-4/libnautilus-python.so");
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            assert!(!has_nautilus_python(&usr));
+            fs::write(&path, "").unwrap();
+            assert!(has_nautilus_python(&usr));
+            fs::remove_file(path).unwrap();
+        }
+        fs::remove_dir_all(usr).unwrap();
     }
 
     #[tokio::test]

@@ -173,8 +173,14 @@ export class SeloClient {
         return this._call(CONTROL_IFACE, 'SetEnabled', new GLib.Variant('(b)', [enabled]), null);
     }
 
-    ensureDesktop(session) {
-        return this._call(CONTROL_IFACE, 'EnsureDesktop', new GLib.Variant('(s)', [session]), null);
+    async ensureDesktop(session) {
+        const reply = await this._call(CONTROL_IFACE, 'EnsureDesktop', new GLib.Variant('(s)', [session]), null);
+        return reply.deepUnpack()[0];
+    }
+
+    async missingFilesPackage() {
+        const reply = await this._call(CONTROL_IFACE, 'MissingFilesPackage', null, new GLib.VariantType('(s)'));
+        return reply.deepUnpack()[0];
     }
 
     async integrationInstalled(desktop) {
