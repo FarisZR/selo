@@ -15,7 +15,11 @@ concurrency:
 
 jobs:
   app:
-    runs-on: xcode-27
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [macos-26, xcode-27]
+    runs-on: ${{ matrix.image }}
     steps:
       - uses: actions/checkout@v6
       - run: sw_vers && xcodebuild -version
@@ -30,23 +34,23 @@ jobs:
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: macOS screenshots
+          name: Screenshots-${{ matrix.image }}
           path: macos/build/screenshots/*.png
       - run: macos/test.sh
       - name: Launch Selo and verify engine startup
         run: |
-          macos/build/Selo.app/Contents/MacOS/Selo &
+          macos/build/Selo.app/Contents/MacOS/Selo > "$RUNNER_TEMP/selo.log" &
           pid=$!
           trap 'kill "$pid" || true' EXIT
           for attempt in {1..20}; do
-            test -s "$HOME/Library/Application Support/Selo/identity.key" && break
+            grep -q 'Selo engine ready' "$RUNNER_TEMP/selo.log" && break
             sleep 1
           done
-          test -s "$HOME/Library/Application Support/Selo/identity.key"
+          grep -q 'Selo engine ready' "$RUNNER_TEMP/selo.log"
           sleep 3
           kill -0 "$pid"
       - run: ditto -c -k --keepParent macos/build/Selo.app Selo.zip
       - uses: actions/upload-artifact@v6
         with:
-          name: Selo-macOS
+          name: Selo-${{ matrix.image }}
           path: Selo.zip

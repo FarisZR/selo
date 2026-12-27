@@ -108,9 +108,9 @@ struct Home: View {
         .sheet(item: $client.panel) { panel in
             if client.ready {
                 switch panel {
-                case .pair(let link): LinkPanel(client: client, pairing: true, link: link)
-                case .once(let link, let files, let text): LinkPanel(client: client, pairing: false, link: link, files: files, text: text)
-                case .send(let files, let text, let device):
+                case .pair(let link, _): LinkPanel(client: client, pairing: true, link: link)
+                case .once(let link, let files, let text, _): LinkPanel(client: client, pairing: false, link: link, files: files, text: text)
+                case .send(let files, let text, let device, _):
                     SendPanel(client: client, files: files, text: text, device: device)
                 case .sharing(let device): Sharing(client: client, device: device)
                 case .text(let text): TextPanel(client: client, text: text)

@@ -3,6 +3,9 @@ import SwiftUI
 
 struct Preferences: View {
     @ObservedObject var client: Client
+    @AppStorage("settingsPane") private var pane = 0
+    @State private var savingName = false
+    @State private var savingRelay = false
     @State private var name = ""
     @State private var relay = ""
     @State private var login = SMAppService.mainApp.status == .enabled
@@ -13,11 +16,11 @@ struct Preferences: View {
     private enum Field { case name, relay }
 
     var body: some View {
-        TabView {
+        TabView(selection: $pane) {
             Form {
                 Section {
                     TextField("Device name", text: $name)
-                        .focused($editing, equals: .name)
+                        .focused($editing, equals: .name).disabled(savingName)
                     Toggle("Open at login", isOn: Binding(get: { login }, set: setLogin))
                     if SMAppService.mainApp.status == .requiresApproval {
                         Button("Allow in System Settings…") { SMAppService.openSystemSettingsLoginItems() }
@@ -25,7 +28,7 @@ struct Preferences: View {
                 }
                 Section {
                     TextField("Relay server", text: $relay, prompt: Text("Default"))
-                        .focused($editing, equals: .relay)
+                        .focused($editing, equals: .relay).disabled(savingRelay)
                 } footer: {
                     Text("Enter an HTTPS address or leave blank to use public relays.")
                 }
@@ -38,7 +41,7 @@ struct Preferences: View {
             .onSubmit { editing = nil }
             .onChange(of: editing) { previous, _ in save(previous) }
             .onDisappear { save(editing) }
-            .tabItem { Label("General", systemImage: "gearshape") }
+            .tabItem { Label("General", systemImage: "gearshape") }.tag(0)
 
             Form {
                 Section {
@@ -62,7 +65,7 @@ struct Preferences: View {
                     Text("Automatic sharing skips Selo links and items marked private.")
                 }
             }
-            .tabItem { Label("Continuity", systemImage: "rectangle.connected.to.line.below") }
+            .tabItem { Label("Continuity", systemImage: "rectangle.connected.to.line.below") }.tag(1)
         }
         .formStyle(.grouped)
         .frame(width: 480, height: 350)
@@ -73,19 +76,23 @@ struct Preferences: View {
     private func save(_ field: Field?) {
         switch field {
         case .name:
+            guard !savingName else { return }
             let value = name.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !value.isEmpty, value != client.name else { name = client.name; return }
+            savingName = true
             client.run({ engine in
                 engine.setName(name: value)
                 return engine.name()
-            }, then: { client.name = $0; name = $0 })
+            }, then: { client.name = $0; name = $0; savingName = false })
         case .relay:
             let value = relay.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard value != client.relay else { return }
+            guard !savingRelay, value != client.relay else { return }
+            savingRelay = true
             client.run({ engine in
                 try engine.setRelayUrl(url: value)
                 return engine.relayUrl()
-            }, then: { client.relay = $0; relay = $0 }, failed: { relay = client.relay })
+            }, then: { client.relay = $0; relay = $0; savingRelay = false },
+                failed: { relay = client.relay; savingRelay = false })
         case nil: break
         }
     }

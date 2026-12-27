@@ -7,11 +7,33 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
     private weak var client: Client?
     private let center = UNUserNotificationCenter.current()
     private var calls: [String: Timer] = [:]
-    private var mutedDevice: AudioDeviceID?
+    private var output: AudioDeviceID?
+    private var muted = Set<AudioDeviceID>()
+    private var outputAddress = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+        mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+    private var muteAddress = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyMute,
+        mScope: kAudioDevicePropertyScopeOutput, mElement: kAudioObjectPropertyElementMain)
+    private lazy var outputChanged: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+        Task { @MainActor in self?.checkCalls() }
+    }
+    private lazy var muteChanged: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+        Task { @MainActor in
+            guard let self, let device = self.output, self.isMuted(device) == false else { return }
+            // The user took control. Do not mute this output again during the same call.
+            self.muted.remove(device)
+            self.rememberMute()
+        }
+    }
 
     func start(_ client: Client) {
         self.client = client
         center.delegate = self
+        AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &outputAddress, .main, outputChanged)
+        // A previous process cannot know whether the user has since changed mute.
+        if UserDefaults.standard.bool(forKey: "mutedDuringCall") {
+            client.flash("Selo quit during a call. Check your sound output.")
+            rememberMute()
+        }
         let actions = [
             UNNotificationAction(identifier: "dismiss", title: "Dismiss on device"),
             UNNotificationAction(identifier: "mute", title: "Mute app here")
@@ -30,7 +52,8 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
 
     func stop() {
         for key in Array(calls.keys) { end(key) }
-        restore()
+        AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &outputAddress, .main, outputChanged)
+        checkCalls()
     }
 
     private func post(_ id: String, _ title: String, _ body: String, info: [String: String] = [:]) {
@@ -136,35 +159,48 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
             let device = String(key.prefix { $0 != "/" })
             if client?.allows(device, \.calls) != true { end(key) }
         }
-        guard !calls.isEmpty, UserDefaults.standard.bool(forKey: "mute") else { restore(); return }
-        if mutedDevice == nil, let device = defaultOutput(), changeMute(device, to: 1) {
-            mutedDevice = device
+        let enabled = !calls.isEmpty && UserDefaults.standard.bool(forKey: "mute")
+        let next = enabled ? defaultOutput() : nil
+        if output != next {
+            if let output {
+                AudioObjectRemovePropertyListenerBlock(output, &muteAddress, .main, muteChanged)
+            }
+            output = next
+            if let next, isMuted(next) == false, setMuted(next, true) {
+                muted.insert(next)
+                AudioObjectAddPropertyListenerBlock(next, &muteAddress, .main, muteChanged)
+            }
         }
+        for device in muted where device != next {
+            if isMuted(device) == false || setMuted(device, false) {
+                muted.remove(device)
+            } else {
+                client?.flash("Couldn’t restore sound. Check your audio output.")
+            }
+        }
+        rememberMute()
     }
 
-    private func restore() {
-        if let device = mutedDevice { _ = changeMute(device, to: 0) }
-        mutedDevice = nil
+    private func rememberMute() {
+        UserDefaults.standard.set(!muted.isEmpty, forKey: "mutedDuringCall")
     }
 
     private func defaultOutput() -> AudioDeviceID? {
-        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice,
-            mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
         var id = AudioDeviceID(0)
         var size = UInt32(MemoryLayout.size(ofValue: id))
-        let result = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &id)
+        let result = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &outputAddress, 0, nil, &size, &id)
         return result == noErr ? id : nil
     }
 
-    // Only restore the specific output we muted, never a pre-existing mute.
-    private func changeMute(_ device: AudioDeviceID, to value: UInt32) -> Bool {
-        var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyMute,
-            mScope: kAudioDevicePropertyScopeOutput, mElement: kAudioObjectPropertyElementMain)
-        var current: UInt32 = 0
-        var size = UInt32(MemoryLayout.size(ofValue: current))
-        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &current) == noErr,
-              current != value else { return false }
-        current = value
-        return AudioObjectSetPropertyData(device, &address, 0, nil, size, &current) == noErr
+    private func isMuted(_ device: AudioDeviceID) -> Bool? {
+        var value: UInt32 = 0
+        var size = UInt32(MemoryLayout.size(ofValue: value))
+        let result = AudioObjectGetPropertyData(device, &muteAddress, 0, nil, &size, &value)
+        return result == noErr ? value != 0 : nil
+    }
+
+    private func setMuted(_ device: AudioDeviceID, _ mute: Bool) -> Bool {
+        var value: UInt32 = mute ? 1 : 0
+        return AudioObjectSetPropertyData(device, &muteAddress, 0, nil, UInt32(MemoryLayout<UInt32>.size), &value) == noErr
     }
 }
