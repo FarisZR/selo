@@ -65,9 +65,17 @@ simulator builds can run with private storage when groups are unavailable.
 
 ## Background and notification limits
 
-Open Selo on the receiving iPhone or iPad. There is no push provider server.
-Selo can wake Android peers, but their Web Push subscriptions cannot wake a
-suspended native iOS app. A send can continue with system-granted background
+Open Selo on the receiving iPhone or iPad. Selo keeps the screen on during
+transfers and while displaying a pairing code. To wait for incoming files,
+enable **Settings → Keep screen on while waiting** and leave Selo visible.
+Switching apps restores Auto-Lock.
+
+Selo reconnects when you return and tells paired Android devices they can
+retry queued sends. It checks for local clipboard changes before applying
+older text from a reconnect. Reading the clipboard automatically is opt-in.
+
+There is no push provider server. Android Web Push subscriptions cannot wake
+a suspended native iOS app. A send can continue with system-granted background
 time. The queue retries when iOS schedules processing or when Selo reopens.
 
 While running, Selo receives mirrored peer notifications, sends dismissals

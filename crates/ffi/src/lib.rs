@@ -95,6 +95,7 @@ pub struct ClipboardEvent {
     pub id: String,
     pub text: String,
     pub timestamp_ms: u64,
+    pub from_greeting: bool,
 }
 
 #[derive(uniffi::Record)]
@@ -720,6 +721,7 @@ impl From<engine::ClipboardEvent> for ClipboardEvent {
             id: e.item.id,
             text: e.item.text,
             timestamp_ms: e.item.timestamp_ms,
+            from_greeting: e.from_greeting,
         }
     }
 }

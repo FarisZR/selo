@@ -114,7 +114,7 @@ struct HomeView: View {
         GlassEffectContainer(spacing: 12) {
             HStack(spacing: 12) {
                 if !devices.isEmpty {
-                    Button { client.sendClipboard(to: devices) } label: {
+                    Button { client.sendClipboard() } label: {
                         Label("Clipboard", systemImage: "doc.on.clipboard").fontWeight(.medium)
                     }
                     .buttonStyle(.glass)
@@ -203,7 +203,7 @@ struct HomeView: View {
                 Button("Send files", systemImage: "folder") { client.pick(targets) }
                 Button("Send photos or videos", systemImage: "photo.on.rectangle") { client.sheet = .photos(targets) }
                 Button("Send text", systemImage: "text.bubble") { client.sheet = .text(targets) }
-                Button("Send clipboard", systemImage: "doc.on.clipboard") { client.sendClipboard(to: targets) }
+                Button("Send clipboard", systemImage: "doc.on.clipboard") { client.sendClipboard(to: one == nil ? nil : targets) }
                     .disabled(client.sendingClipboard)
                 if let one {
                     Divider()

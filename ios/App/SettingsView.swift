@@ -7,6 +7,7 @@ struct SettingsView: View {
     @State private var editing = false
     @State private var name = ""
     @AppStorage("automaticClipboard") private var automatic = false
+    @AppStorage("keepScreenOn") private var keepScreenOn = false
 
     var body: some View {
         NavigationStack {
@@ -35,6 +36,11 @@ struct SettingsView: View {
                     } footer: {
                         Text("Allow pasting to send copied text when you open Selo. This can include passwords.")
                     }
+                }
+                Section {
+                    Toggle("Keep screen on while waiting", isOn: $keepScreenOn)
+                } footer: {
+                    Text("Keep Selo open to receive files. The screen already stays on during transfers and pairing.")
                 }
                 if !client.state.devices.isEmpty {
                     Section("Sharing by device") {
@@ -155,7 +161,8 @@ struct GuideView: View {
                 Label("For quick access, add Send clipboard to Control Center using a Shortcut.", systemImage: "doc.on.clipboard")
             }
             Section("Receiving") {
-                Label("Open Selo to receive. iOS may pause transfers in the background. They resume when you return.", systemImage: "arrow.triangle.2.circlepath")
+                Label("Open Selo to receive. Turn on Keep screen on while waiting in Settings if you’re expecting files.", systemImage: "iphone")
+                Label("iOS may pause transfers in the background. They resume when you return.", systemImage: "arrow.triangle.2.circlepath")
                 Label("Find received files in the Selo folder in Files.", systemImage: "folder")
             }
         }

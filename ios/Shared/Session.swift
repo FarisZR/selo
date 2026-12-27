@@ -38,7 +38,6 @@ actor Session {
             engine = client
             history = log
             client.sync()
-            if exporting { client.probe() }
             return true
         } catch {
             close(fd)

@@ -195,6 +195,7 @@ impl Engine {
                     peer: self.id(),
                     peer_name: from_name.clone(),
                     item: item.clone(),
+                    from_greeting: false,
                 },
                 hash,
             });
@@ -513,6 +514,7 @@ impl Inner {
             peer,
             peer_name,
             item,
+            from_greeting,
         };
         {
             let mut last = self.continuity.clipboard.lock().unwrap();
@@ -666,6 +668,7 @@ pub fn dispatch_inline(
                 peer,
                 peer_name: from_name,
                 item,
+                from_greeting: false,
             })
         }
         WakePayload::Notification {

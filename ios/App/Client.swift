@@ -104,6 +104,12 @@ final class Client: ObservableObject {
         Task {
             guard await open(), foreground else { return }
             if monitor == nil {
+                // A brief trip to the background can leave the same engine running.
+                try? await session.run {
+                    $0.setPeerWatch(enabled: true, persistent: false)
+                    $0.announceReady()
+                }
+                guard foreground else { return }
                 let watcher = NWPathMonitor()
                 watcher.pathUpdateHandler = { [session] _ in
                     Task { try? await session.run { $0.networkChanged() } }
@@ -138,7 +144,10 @@ final class Client: ObservableObject {
         shutdown = Task {
             _ = await opening?.value
             guard !foreground else { return }
-            try? await session.run { $0.stopPairing() }
+            try? await session.run {
+                $0.setPeerWatch(enabled: false, persistent: false)
+                $0.stopPairing()
+            }
             for _ in 0..<40 {
                 guard !Task.isCancelled && !foreground else { return }
                 if !importing, !(await session.busy()) { break }
@@ -206,7 +215,7 @@ final class Client: ObservableObject {
         pendingShortcut = id
         guard foreground, ready else { return }
         pendingShortcut = nil
-        if id == "clipboard" { sendClipboard(to: state.devices) }
+        if id == "clipboard" { sendClipboard() }
         else if let target = state.devices.first(where: { $0.id == id }) { picker = [target] }
     }
 
@@ -234,11 +243,14 @@ final class Client: ObservableObject {
             guard foreground, state.features.clipboard,
                   state.devices.first(where: { $0.id == item.deviceId })?.share.clipboard == true else { return }
             let defaults = UserDefaults.standard
-            // The engine clamps live events from slow clocks to the same time.
-            guard item.timestampMs >= UInt64(defaults.double(forKey: "clipTime")),
-                  item.id != defaults.string(forKey: "clipID") else { return }
+            // A reconnect must not replace something copied in another app.
+            // A live send still works if the sender's clock runs slow.
+            guard item.id != defaults.string(forKey: "clipID") else { return }
+            if item.fromGreeting {
+                guard lastChange == UIPasteboard.general.changeCount,
+                      item.timestampMs > UInt64(defaults.double(forKey: "clipTime")) else { return }
+            }
             defaults.set(item.id, forKey: "clipID")
-            defaults.set(Double(item.timestampMs), forKey: "clipTime")
             copy(item.text)
             message("Copied from \(item.deviceName)")
         case .notification(let event):
@@ -391,37 +403,42 @@ final class Client: ObservableObject {
 
     func copy(_ text: String) {
         UIPasteboard.general.string = text
+        noteCopy()
+    }
+
+    private func noteCopy() {
         lastChange = UIPasteboard.general.changeCount
+        UserDefaults.standard.set(Date.now.timeIntervalSince1970 * 1000, forKey: "clipTime")
     }
 
     func shareOnFocus() {
         let board = UIPasteboard.general
-        guard foreground, ready, state.features.clipboard, !state.devices.isEmpty,
-              UserDefaults.standard.bool(forKey: "automaticClipboard"),
-              lastChange != board.changeCount, board.hasStrings else { return }
-        lastChange = board.changeCount
-        guard !board.contains(pasteboardTypes: ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"]),
-              let text = board.string, !text.hasPrefix("selo://pair/"), text.utf8.count <= 262144 else { return }
-        UserDefaults.standard.set(Date.now.timeIntervalSince1970 * 1000, forKey: "clipTime")
+        guard foreground, ready, lastChange != board.changeCount else { return }
+        noteCopy()
+        guard state.features.clipboard, state.devices.contains(where: { $0.share.clipboard }),
+              UserDefaults.standard.bool(forKey: "automaticClipboard"), board.hasStrings,
+              !board.contains(pasteboardTypes: ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"]),
+              let text = board.string, !text.contains("selo://pair/"), !text.contains("selo://receive/"),
+              text.utf8.count <= 262144 else { return }
         perform { try $0.setClipboard(text: text, devices: nil, explicit: false) }
     }
 
-    func sendClipboard(to targets: [Device]) {
-        guard !targets.isEmpty else { error = "Pair a device first."; return }
+    func sendClipboard(to targets: [Device]? = nil) {
+        let expected = targets?.count ?? state.devices.count
+        guard expected > 0 else { error = "Pair a device first."; return }
         guard let text = UIPasteboard.general.string, !text.isEmpty else { error = "Copy some text first."; return }
         guard text.utf8.count <= 262144 else { error = "Clipboard text is too long."; return }
-        lastChange = UIPasteboard.general.changeCount
-        UserDefaults.standard.set(Date.now.timeIntervalSince1970 * 1000, forKey: "clipTime")
+        noteCopy()
         sendingClipboard = true
         message("Sending clipboard…")
         Task {
             defer { sendingClipboard = false }
             do {
                 let count = try await session.run {
-                    try $0.pushClipboardNow(text: text, devices: targets.map(\.id), explicit: true)
+                    try $0.pushClipboardNow(text: text, devices: targets?.map(\.id), explicit: true)
                 }
                 if count == 0 { error = "Couldn’t deliver the clipboard." }
-                else if Int(count) < targets.count { message("Sent to \(count) of \(targets.count) devices") }
+                else if Int(count) < expected { message("Sent to \(count) of \(expected) devices") }
                 else { message("Clipboard sent") }
             } catch { report(error) }
         }

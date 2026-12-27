@@ -8,6 +8,13 @@ struct SeloApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) var delegate
     @Environment(\.scenePhase) private var phase
     @StateObject private var client = Client.shared
+    @AppStorage("keepScreenOn") private var keepScreenOn = false
+
+    private var preventAutoLock: Bool {
+        guard phase == .active, client.ready, !client.preview else { return false }
+        return client.code != nil || client.state.transfers.contains { $0.phase == .active }
+            || (keepScreenOn && !client.state.devices.isEmpty)
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -23,6 +30,9 @@ struct SeloApp: App {
         .onChange(of: phase, initial: true) {
             if phase == .active { client.activate() }
             if phase == .background { client.deactivate() }
+        }
+        .onChange(of: preventAutoLock, initial: true) {
+            UIApplication.shared.isIdleTimerDisabled = preventAutoLock
         }
     }
 }
