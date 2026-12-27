@@ -65,8 +65,7 @@ nautilus_python_package() {
     case " $distro $like " in
         *" fedora "*|*" rhel "*|*" centos "*) printf '%s' "nautilus-python" ;;
         *" debian "*|*" ubuntu "*) printf '%s' "python3-nautilus" ;;
-        *" arch "*) printf '%s' "python-nautilus" ;;
-        *" suse "*) printf '%s' "nautilus-extension-python" ;;
+        *" suse "*|*" opensuse "*) printf '%s' "python-nautilus-common-files" ;;
         *) printf '%s' "nautilus-python" ;;
     esac
 }

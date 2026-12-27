@@ -94,6 +94,14 @@ async fn forward(
     let notifier = Arc::new(Notifier::new(&bus, service.clone(), engine, muter).await?);
     tokio::spawn({
         let notifier = notifier.clone();
+        async move {
+            if let Err(e) = crate::desktop::watch(bus, &notifier).await {
+                warn!("Desktop integration is unavailable: {e}");
+            }
+        }
+    });
+    tokio::spawn({
+        let notifier = notifier.clone();
         async move { notifier.run().await }
     });
     let emitter = service.signal_emitter();

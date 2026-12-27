@@ -26,6 +26,9 @@ modules:
       - mkdir -p /app/share/gnome-shell/extensions
       - cp -r gnome-extension /app/share/gnome-shell/extensions/selo@fariszr.github.io
       - install -Dm644 -t /app/share/nautilus-python/extensions nautilus/selo-nautilus.py
+      - mkdir -p /app/share/plasma/plasmoids
+      - cp -r plasma /app/share/plasma/plasmoids/io.github.fariszr.Selo
+      - install -Dm755 -t /app/share/kio/servicemenus dolphin/io.github.fariszr.Selo.desktop
     sources:
       - type: dir
         path: app
@@ -39,3 +42,9 @@ modules:
       - type: dir
         path: nautilus
         dest: nautilus
+      - type: dir
+        path: plasma
+        dest: plasma
+      - type: dir
+        path: dolphin
+        dest: dolphin

@@ -310,6 +310,14 @@ class SeloWindow extends Adw.ApplicationWindow {
 
         toolbar.add_top_bar(header);
 
+        this._selection = new Adw.Banner({button_label: 'Cancel', use_markup: false});
+        this._selection.connect('button-clicked', () => this.selectFiles([]));
+        toolbar.add_top_bar(this._selection);
+
+        this._desktopNotice = new Adw.Banner({button_label: 'Dismiss', use_markup: false});
+        this._desktopNotice.connect('button-clicked', () => this._desktopNotice.revealed = false);
+        toolbar.add_top_bar(this._desktopNotice);
+
         this._mainStack = new Gtk.Stack({
             transition_type: Gtk.StackTransitionType.CROSSFADE,
         });
@@ -656,6 +664,20 @@ class SeloWindow extends Adw.ApplicationWindow {
             this._renderMainState();
             return;
         }
+        // Also cover custom Flatpak installations and sessions where the
+        // service started before the desktop was available.
+        if (GLib.getenv('FLATPAK_ID') === 'io.github.fariszr.Selo') {
+            const session = GLib.getenv('XDG_CURRENT_DESKTOP') || GLib.getenv('XDG_SESSION_DESKTOP')
+                || GLib.getenv('DESKTOP_SESSION');
+            if (session) {
+                this._client.ensureDesktop(session).then(notice => {
+                    if (notice && this._client) {
+                        this._desktopNotice.title = notice;
+                        this._desktopNotice.revealed = true;
+                    }
+                }).catch(err => console.warn(cleanBusError(err)));
+            }
+        }
         if (this._pendingRequest !== null) {
             const link = this._pendingRequest;
             this._pendingRequest = null;
@@ -787,6 +809,7 @@ class SeloWindow extends Adw.ApplicationWindow {
         this.lookup_action('pair').enabled = this._daemonAvailable;
         this.lookup_action('preferences').enabled = this._daemonAvailable;
         this._onceButton.sensitive = this._daemonAvailable;
+        this._desktopNotice.visible = this._daemonAvailable && !this._selection.revealed;
         if (!this._daemonAvailable) {
             this._updateOfflineStatus();
             return false;
@@ -1160,7 +1183,23 @@ class SeloWindow extends Adw.ApplicationWindow {
         dialog.present(this);
     }
 
+    // Dolphin passes host paths. Only the daemon needs to open them.
+    selectFiles(paths) {
+        this._selectedFiles = paths;
+        this._selection.revealed = paths.length > 0;
+        this._desktopNotice.visible = this._daemonAvailable && !this._selection.revealed;
+        if (paths.length)
+            this._selection.title = paths.length === 1
+                ? `Choose a device for ${GLib.path_get_basename(paths[0])}`
+                : `Choose a device for ${paths.length} items`;
+    }
+
     _chooseAndSend(devices, onSelected = null) {
+        if (!onSelected && this._selectedFiles?.length) {
+            const paths = this._selectedFiles;
+            this.selectFiles([]);
+            return this._sendFiles(devices, paths);
+        }
         const dialog = new Gtk.FileDialog({
             title: onSelected ? 'Send without pairing' : `Send to ${devicesLabel(devices)}`,
             accept_label: 'Send',
@@ -1584,8 +1623,17 @@ class SeloWindow extends Adw.ApplicationWindow {
         group.add(serviceRow);
 
         page.add(group);
-        if (GLib.getenv('FLATPAK_ID') === 'io.github.fariszr.Selo')
-            page.add(this._buildGnomeGroup(dialog));
+        if (GLib.getenv('FLATPAK_ID') === 'io.github.fariszr.Selo') {
+            const integrations = new Adw.PreferencesGroup({
+                title: 'Desktop integration',
+                description: 'Selo enables the extensions for your desktop automatically. They run outside the app. You may need to log out and back in.',
+            });
+            integrations.add(this._integrationRow(dialog, 'Gnome', 'GNOME Quick Settings and Files',
+                'Show Selo in Quick Settings and the Files menu'));
+            integrations.add(this._integrationRow(dialog, 'Kde', 'KDE Plasma and Dolphin',
+                'Show Selo in the system tray and Dolphin menu on Plasma 6.4 or later'));
+            page.add(integrations);
+        }
         page.add(this._buildContinuityGroup());
         dialog.connect('closed', () => {
             this._continuityRows.clear();
@@ -1595,26 +1643,30 @@ class SeloWindow extends Adw.ApplicationWindow {
         dialog.present(this);
     }
 
-    _buildGnomeGroup(dialog) {
-        const group = new Adw.PreferencesGroup({
-            title: 'GNOME',
-            description: 'These extensions run outside the app. Install nautilus-python for the Files menu. Log out and back in to apply changes.',
-        });
-        const row = new Adw.SwitchRow({
-            title: 'Quick Settings and Files menu',
-            sensitive: false,
-        });
-        group.add(row);
-        this._client.gnomeInstalled().then(installed => {
+    _integrationRow(dialog, desktop, title, subtitle) {
+        const row = new Adw.SwitchRow({title, subtitle, sensitive: false, use_markup: false});
+        const updateSubtitle = () => {
+            row.subtitle = subtitle;
+            if (desktop === 'Gnome' && row.active) {
+                this._client.missingFilesPackage().then(pkg => {
+                    if (pkg && row.active)
+                        row.subtitle = `To send from Files, install ${pkg} and restart Files.`;
+                }).catch(() => {});
+            }
+        };
+        this._client.integrationInstalled(desktop).then(installed => {
             row.active = installed;
+            updateSubtitle();
             row.sensitive = true;
             row.connect('notify::active', async () => {
                 if (!row.sensitive)
                     return;
                 row.sensitive = false;
                 try {
-                    await this._client.setGnomeInstalled(row.active);
-                    dialog.add_toast(new Adw.Toast({title: 'Log out and back in to apply changes'}));
+                    await this._client.setIntegrationInstalled(desktop, row.active);
+                    updateSubtitle();
+                    this._desktopNotice.revealed = false;
+                    dialog.add_toast(new Adw.Toast({title: 'If nothing changes, log out and back in'}));
                 } catch (err) {
                     row.active = !row.active;
                     dialog.add_toast(new Adw.Toast({title: cleanBusError(err)}));
@@ -1625,7 +1677,7 @@ class SeloWindow extends Adw.ApplicationWindow {
         }).catch(() => {
             row.subtitle = 'Install or update the Selo service on this computer';
         });
-        return group;
+        return row;
     }
 
     _buildContinuityGroup() {
