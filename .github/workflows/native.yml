@@ -195,6 +195,12 @@ jobs:
         if: steps.jni.outputs.cache-hit != 'true'
         with:
           targets: aarch64-linux-android
+      # The debug APK is compiled and linted here. Only transfer tests need optimized dependencies.
+      - name: Skip Rust dependency optimization for the debug APK
+        if: steps.jni.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p .cargo
+          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
       - uses: Swatinem/rust-cache@v2
         if: steps.jni.outputs.cache-hit != 'true'
         with:
