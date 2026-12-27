@@ -29,13 +29,6 @@ jobs:
           cache-on-failure: true
       - run: macos/build.sh
       - run: echo 'SELO_NATIVE_BUILT=1' >> "$GITHUB_ENV"
-      - run: macos/screenshots.sh
-        timeout-minutes: 3
-      - uses: actions/upload-artifact@v6
-        if: always()
-        with:
-          name: Screenshots-${{ matrix.image }}
-          path: macos/build/screenshots/*.png
       - run: macos/test.sh
       - name: Launch Selo and verify engine startup
         run: |
@@ -54,3 +47,10 @@ jobs:
         with:
           name: Selo-${{ matrix.image }}
           path: Selo.zip
+      - run: macos/screenshots.sh
+        timeout-minutes: 3
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: Screenshots-${{ matrix.image }}
+          path: macos/build/screenshots/*.png

@@ -5,6 +5,8 @@ import SwiftUI
 enum Gallery {
     static func capture(_ client: Client, openSettings: OpenSettingsAction) async {
         guard !client.ready else { return }
+        print("Gallery launched")
+        fflush(stdout)
         client.name = "Studio Mac"
         client.ready = true
         await settle()
@@ -12,11 +14,10 @@ enum Gallery {
             fatalError("No Selo window")
         }
         window.setContentSize(NSSize(width: 920, height: 660))
-        NSApp.activate()
         window.center()
         window.makeKeyAndOrderFront(nil)
         await settle()
-        save(window, "welcome")
+        await save(window, "welcome")
 
         let sharing = Features(clipboard: true, notifications: true, calls: true)
         client.devices = [
@@ -33,16 +34,16 @@ enum Gallery {
             transfer("Trail map.pdf", device: client.devices[0], size: 9_400_000)
         ]
         await settle()
-        save(window, "transfers")
+        await save(window, "transfers")
         NSApp.appearance = NSAppearance(named: .darkAqua)
         await settle()
-        save(window, "dark")
+        await save(window, "dark")
         NSApp.appearance = NSAppearance(named: .aqua)
         for (name, panel) in [("pairing", Panel.pair()), ("once", .once()), ("send", .send([], "Meet at the north entrance at 4"))] {
             client.panel = panel
             await settle()
             guard let sheet = window.attachedSheet else { fatalError("No \(name) sheet") }
-            save(sheet, name)
+            await save(sheet, name)
             client.panel = nil
             await settle()
         }
@@ -51,7 +52,7 @@ enum Gallery {
         guard let settings = NSApp.windows.first(where: { $0.isVisible && $0 !== window && $0.frame.width >= 470 }) else {
             fatalError("No settings window")
         }
-        save(settings, "settings")
+        await save(settings, "settings")
         exit(0)
     }
 
@@ -67,19 +68,21 @@ enum Gallery {
         try? await Task.sleep(for: .seconds(1))
     }
 
-    private static func save(_ window: NSWindow, _ name: String) {
-        let url = URL(fileURLWithPath: CommandLine.arguments[1]).appending(path: "\(name).png")
-        let capture = Process()
-        capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-        capture.arguments = ["-x", "-o", "-l\(window.windowNumber)", url.path]
-        try! capture.run()
-        capture.waitUntilExit()
-        if capture.terminationStatus != 0 {
-            let view = window.contentView!.superview!
-            let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
-            view.cacheDisplay(in: view.bounds, to: rep)
-            try! rep.representation(using: .png, properties: [:])!.write(to: url)
+    private static func save(_ window: NSWindow, _ name: String) async {
+        let folder = URL(fileURLWithPath: "macos/build/screenshots", isDirectory: true)
+        let url = folder.appending(path: "\(name).png")
+        print("Capturing \(name)")
+        fflush(stdout)
+        // Let the runner take the screenshot while the window keeps drawing.
+        try! "\(window.windowNumber) \(name)".write(to: folder.appending(path: "request"), atomically: true, encoding: .utf8)
+        for _ in 0..<50 {
+            if FileManager.default.fileExists(atPath: url.path) { return }
+            try? await Task.sleep(for: .milliseconds(100))
         }
-        print("Captured \(name)")
+        // Off-screen drawing also works without screen recording permission.
+        let view = window.contentView!.superview!
+        let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+        view.cacheDisplay(in: view.bounds, to: rep)
+        try! rep.representation(using: .png, properties: [:])!.write(to: url)
     }
 }
