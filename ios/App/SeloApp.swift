@@ -12,7 +12,8 @@ struct SeloApp: App {
 
     private var preventAutoLock: Bool {
         guard phase == .active, client.ready, !client.preview else { return false }
-        return client.code != nil || client.state.transfers.contains { $0.phase == .active }
+        return (client.sheet?.id == "pairing" && client.code != nil) || client.receiving != nil
+            || client.state.transfers.contains { $0.phase == .active }
             || (keepScreenOn && !client.state.devices.isEmpty)
     }
 
@@ -22,6 +23,9 @@ struct SeloApp: App {
                 .onOpenURL { url in
                     // External links grant ongoing access. Always show the decision in Selo.
                     if url.absoluteString.hasPrefix("selo://pair/") { client.invitation = url.absoluteString }
+                    if url.absoluteString.hasPrefix("selo://receive/"), client.sheet == nil {
+                        client.sheet = .oneTime(url.absoluteString)
+                    }
                 }
                 .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
                     if phase == .active { client.shareOnFocus() }

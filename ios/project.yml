@@ -43,7 +43,7 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        NSCameraUsageDescription: Scan a code to pair your other device.
+        NSCameraUsageDescription: Scan a code to pair a device or send a one-time transfer.
         NSLocalNetworkUsageDescription: Find and connect to your devices on the same Wi-Fi.
         NSBonjourServices: [_irohv1._udp]
         UIFileSharingEnabled: true

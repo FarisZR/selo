@@ -89,13 +89,14 @@ is back.
 
 ## One-time transfers
 
-Open **One-time transfer**. To receive, tap **Receive** on Android or
+Open **One-time transfer** (the QR button on iOS).
+To receive, tap **Receive** on Android or iOS, or
 **Show code** on Linux. Keep the code open while the sender scans it or
 uses the one-time link.
 
-On Android, tap **Send** and choose files or write text. Tap **Scan to send**
+On Android or iOS, tap **Send** and choose files or write text. Tap **Scan to send**
 and scan the recipient’s code to start the transfer. If you have a link,
-tap **Paste link**, then **Send**. You can swipe between **Send** and
+tap **Paste link**, then **Send**. You can switch between **Send** and
 **Receive** without losing your draft. Rotating keeps the same code.
 Switching back to **Send** closes it.
 
@@ -161,7 +162,7 @@ clients can prevent direct connections.
 
 Selo uses public iroh relays by default. To choose a different home relay for
 this device, enter the HTTPS address of an iroh relay under **Settings → Relay
-server** on Android or **Preferences → Relay server** in the Linux app. Clear the
+server** on Android or iOS, or **Preferences → Relay server** in the Linux app. Clear the
 field to restore public relays. Configure each device separately. Address discovery
 is unchanged and a peer can still advertise its own relay.
 

@@ -9,9 +9,6 @@ struct PairView: View {
     @State private var scanning = false
     @State private var entering = false
     @State private var link = ""
-    @State private var image: UIImage?
-    @State private var cameraError = false
-    @State private var copied = false
 
     var body: some View {
         NavigationStack {
@@ -19,28 +16,11 @@ struct PairView: View {
                 VStack(spacing: 22) {
                     Text("Scan this code with Selo on your other device. Keep this screen open until it connects.")
                         .foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    Group {
-                        if let image {
-                            Image(uiImage: image).interpolation(.none).resizable().scaledToFit()
-                                .accessibilityLabel("Pairing code for \(client.state.name)")
-                        } else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
-                    }
-                    .padding(24)
-                    .aspectRatio(1, contentMode: .fit)
-                    .frame(maxWidth: 290)
-                    .background(.white, in: .rect(cornerRadius: 30))
-                    .shadow(color: .black.opacity(0.08), radius: 18, y: 8)
-                    Button(copied ? "Link copied" : "Copy link", systemImage: copied ? "checkmark" : "link") {
-                        if let code = client.code {
-                            UIPasteboard.general.setItems([["public.utf8-plain-text": code]],
-                                                          options: [.expirationDate: Date().addingTimeInterval(300)])
-                            copied = true
-                        }
-                    }.disabled(client.code == nil)
+                    LinkCode(code: client.code, label: "Pairing code for \(client.state.name)", lifetime: 300)
                     if client.pairing { ProgressView("Pairing") }
                     else {
                         VStack(spacing: 12) {
-                            Button { scan() } label: {
+                            Button { scanning = true } label: {
                                 Label("Scan code", systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity)
                             }.buttonStyle(.glassProminent)
                             Button { entering = true } label: {
@@ -67,38 +47,45 @@ struct PairView: View {
                 Button("Pair") { client.pair(link) }.disabled(link.isEmpty)
                 Button("Cancel", role: .cancel) {}
             }
-            .alert("Camera unavailable", isPresented: $cameraError) {
-                Button("Paste link") { entering = true }
-                Button("Cancel", role: .cancel) {}
-            } message: { Text("Allow camera access in Settings or paste a link instead.") }
-            .fullScreenCover(isPresented: $scanning) {
-                NavigationStack {
-                    Scanner { value in
-                        scanning = false
-                        if let value { client.pair(value) } else { cameraError = true }
-                    }
-                    .ignoresSafeArea()
-                    .navigationTitle("Scan code")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar { Button("Cancel") { scanning = false } }
-                }
-            }
+            .scanLink($scanning, prefix: "selo://pair/", paste: { entering = true }, accept: client.pair)
         }
         .interactiveDismissDisabled(client.pairing)
         .onAppear { if client.code == nil { client.newCode() } }
         .onDisappear { if !scanning { client.endPairing() } }
-        .onChange(of: client.code, initial: true) {
-            copied = false
-            image = client.code.flatMap(Self.qrCode)
-        }
     }
+}
 
-    private func scan() {
-        Task {
-            guard DataScannerViewController.isSupported,
-                  await AVCaptureDevice.requestAccess(for: .video),
-                  DataScannerViewController.isAvailable else { cameraError = true; return }
-            scanning = true
+struct LinkCode: View {
+    let code: String?
+    let label: String
+    let lifetime: TimeInterval
+    @State private var image: UIImage?
+    @State private var copied = false
+
+    var body: some View {
+        VStack(spacing: 22) {
+            Group {
+                if let image {
+                    Image(uiImage: image).interpolation(.none).resizable().scaledToFit()
+                        .accessibilityLabel(label)
+                } else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
+            }
+            .padding(24)
+            .aspectRatio(1, contentMode: .fit)
+            .frame(maxWidth: 290)
+            .background(.white, in: .rect(cornerRadius: 30))
+            .shadow(color: .black.opacity(0.08), radius: 18, y: 8)
+            Button(copied ? "Link copied" : "Copy link", systemImage: copied ? "checkmark" : "link") {
+                if let code {
+                    UIPasteboard.general.setItems([["public.utf8-plain-text": code]],
+                                                  options: [.expirationDate: Date().addingTimeInterval(lifetime)])
+                    copied = true
+                }
+            }.disabled(code == nil)
+        }
+        .onChange(of: code, initial: true) {
+            copied = false
+            image = code.flatMap(Self.qrCode)
         }
     }
 
@@ -112,9 +99,57 @@ struct PairView: View {
     }
 }
 
+extension View {
+    func scanLink(_ scanning: Binding<Bool>, prefix: String, paste: @escaping () -> Void,
+                  accept: @escaping (String) -> Void) -> some View {
+        modifier(LinkScanner(scanning: scanning, prefix: prefix, paste: paste, accept: accept))
+    }
+}
+
+private struct LinkScanner: ViewModifier {
+    @Binding var scanning: Bool
+    let prefix: String
+    let paste: () -> Void
+    let accept: (String) -> Void
+    @State private var cameraError = false
+    @State private var presenting = false
+
+    func body(content: Content) -> some View {
+        content
+            .task(id: scanning) {
+                guard scanning else { return }
+                guard DataScannerViewController.isSupported,
+                      await AVCaptureDevice.requestAccess(for: .video),
+                      DataScannerViewController.isAvailable else {
+                    scanning = false
+                    cameraError = true
+                    return
+                }
+                if !Task.isCancelled { presenting = true }
+            }
+            .alert("Camera unavailable", isPresented: $cameraError) {
+                Button("Paste link") { paste() }
+                Button("Cancel", role: .cancel) {}
+            } message: { Text("Allow camera access in Settings or paste a link instead.") }
+            .fullScreenCover(isPresented: $presenting, onDismiss: { scanning = false }) {
+                NavigationStack {
+                    Scanner(prefix: prefix) { value in
+                        presenting = false
+                        if let value { accept(value) } else { cameraError = true }
+                    }
+                    .ignoresSafeArea()
+                    .navigationTitle("Scan code")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { Button("Cancel") { presenting = false } }
+                }
+            }
+    }
+}
+
 private struct Scanner: UIViewControllerRepresentable {
+    let prefix: String
     let result: (String?) -> Void
-    func makeCoordinator() -> Coordinator { Coordinator(result: result) }
+    func makeCoordinator() -> Coordinator { Coordinator(prefix: prefix, result: result) }
 
     func makeUIViewController(context: Context) -> DataScannerViewController {
         let scanner = DataScannerViewController(recognizedDataTypes: [.barcode(symbologies: [.qr])],
@@ -131,12 +166,16 @@ private struct Scanner: UIViewControllerRepresentable {
     }
 
     final class Coordinator: NSObject, DataScannerViewControllerDelegate {
+        let prefix: String
         var result: ((String?) -> Void)?
-        init(result: @escaping (String?) -> Void) { self.result = result }
+        init(prefix: String, result: @escaping (String?) -> Void) {
+            self.prefix = prefix
+            self.result = result
+        }
         func dataScanner(_ scanner: DataScannerViewController, didAdd addedItems: [RecognizedItem],
                          allItems: [RecognizedItem]) {
             for case .barcode(let barcode) in addedItems {
-                if let link = barcode.payloadStringValue, link.hasPrefix("selo://pair/") {
+                if let link = barcode.payloadStringValue, link.hasPrefix(prefix) {
                     result?(link)
                     result = nil
                     return

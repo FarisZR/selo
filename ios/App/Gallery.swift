@@ -29,6 +29,7 @@ enum Gallery {
                      direct: false, saved: [], error: nil),
         ]
         switch screen {
+        case "OneTime": client.sheet = .oneTime(nil)
         case "Pair":
             client.code = "selo://pair/" + String(repeating: "SampleNotAnInvitation", count: 7)
             client.sheet = .pairing

@@ -55,6 +55,10 @@ simulator builds can run with private storage when groups are unavailable.
 - Choose **Add device** on either device. Keep the code visible and scan
   it on the other device, or copy and paste the pairing link. Opening a
   `selo://pair/…` link from outside Selo asks before granting trust.
+- To send without pairing, tap the QR button for **One-time transfer**.
+  Choose files or enter text, then scan the recipient’s code or paste the
+  link. On the other device, choose **Receive** and leave the screen open.
+  A code accepts one transfer and expires after ten minutes.
 - Tap a device or **All devices** to pick files. The menu also sends photos,
   videos, text and clipboard contents. From other apps choose **Share → Selo**.
   If no device is paired yet, save the items and select a recipient in Selo
@@ -66,8 +70,10 @@ simulator builds can run with private storage when groups are unavailable.
   clipboard** action to Shortcuts for use in Control Center. Automatic reads
   on open are opt-in because iOS may ask for paste access and copied secrets
   cannot always be distinguished from ordinary text.
-- Under **Settings**, rename the device, review notification access and choose
-  what to share globally or with each paired device.
+- Under **Settings**, rename the device, set a relay server, review notification
+  access and choose what to share. Select a device and open **Notification
+  apps** to filter incoming alerts by app. Selo remembers names and choices
+  for paired devices, without storing alert contents.
 
 ## Background and notification limits
 
@@ -96,4 +102,5 @@ Run `ios/test.sh` on Linux with Swift 6 and Rust installed. It builds the
 host archive, generates Swift bindings, starts two real engines and checks
 pairing, preferences, exclusive access to a shared identity, delivering an
 import after the first session stops, preserving same-name downloads, clearing
-history, sending text, clipboard confirmation and unpairing.
+history, sending text, clipboard confirmation, notification filters, unpairing
+and one-time file and text transfers.

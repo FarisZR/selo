@@ -22,7 +22,7 @@ xcrun simctl install "$id" "$app"
 bundle=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$app/Info.plist")
 mkdir -p Screenshots
 xcrun simctl status_bar "$id" override --time 9:41 --batteryState charged --batteryLevel 100
-for screen in Welcome Devices Pair Settings Sharing Guide Dark; do
+for screen in Welcome Devices Pair OneTime Settings Sharing Guide Dark; do
   if [[ $screen == Dark ]]; then xcrun simctl ui "$id" appearance dark; fi
   SIMCTL_CHILD_SELO_SCREEN=$screen xcrun simctl launch --terminate-running-process "$id" "$bundle"
   sleep 3

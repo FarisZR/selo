@@ -31,6 +31,10 @@ struct HomeView: View {
             }
             .navigationTitle("Selo")
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("One-time transfer", systemImage: "qrcode") { client.sheet = .oneTime(nil) }
+                        .disabled(!client.ready)
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Settings", systemImage: "gearshape") { client.sheet = .settings }
                         .disabled(!client.ready)
@@ -52,6 +56,7 @@ struct HomeView: View {
             Group {
                 switch sheet {
                 case .pairing: PairView(client: client)
+                case .oneTime(let link): OneTimeView(client: client, link: link)
                 case .photos(let targets): PhotoPicker { client.sendPhotos($0, to: targets) }.ignoresSafeArea()
                 case .settings: SettingsView(client: client)
                 case .setup: GuideView(client: client)
@@ -99,6 +104,7 @@ struct HomeView: View {
             Text("Pair once to send files, links and copied text between your devices.")
         } actions: {
             addButton.controlSize(.large)
+            Button("One-time transfer") { client.sheet = .oneTime(nil) }
         }
     }
 

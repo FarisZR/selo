@@ -2,6 +2,7 @@ import Foundation
 
 struct Snapshot {
     var name = ""
+    var relay = ""
     var devices: [Device] = []
     var transfers: [Transfer] = []
     var features = Features(clipboard: true, notifications: true, calls: true)
@@ -51,13 +52,13 @@ actor Session {
     }
 
     func snapshot() throws -> Snapshot {
-        guard let engine, let root = history?.root else { return Snapshot() }
+        guard let engine, let root = history?.root else { throw CancellationError() }
         let devices = engine.devices()
         let cache = root.appendingPathComponent("Devices.json")
         let data = try JSONEncoder().encode(devices.map(Destination.init))
         if (try? Data(contentsOf: cache)) != data { try data.write(to: cache, options: .atomic) }
         let unaddressed = try Outbox.pending(in: root).contains { $0.1.devices.isEmpty }
-        return Snapshot(name: engine.name(), devices: devices, transfers: try transfers(),
+        return Snapshot(name: engine.name(), relay: engine.relayUrl(), devices: devices, transfers: try transfers(),
                         features: engine.features(), pendingShare: unaddressed)
     }
 
@@ -69,6 +70,39 @@ actor Session {
     func clear() throws {
         try history?.clear()
         engine?.clearFinished()
+    }
+
+    func sendOnce(link: String, files: [URL], text: String?) throws -> String {
+        guard let engine else { throw Problem("Open Selo and try again.") }
+        var opened: [OpenFile] = []
+        #if os(iOS)
+        let scoped = files.filter { $0.startAccessingSecurityScopedResource() }
+        defer { for url in scoped { url.stopAccessingSecurityScopedResource() } }
+        #endif
+        do {
+            for url in files {
+                var fd: Int32 = -1
+                #if os(iOS)
+                var failure: NSError?
+                NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges, error: &failure) {
+                    fd = Darwin.open($0.path, O_RDONLY | O_NOFOLLOW)
+                }
+                if let failure { throw failure }
+                #else
+                fd = open(url.path, O_RDONLY | O_NOFOLLOW)
+                #endif
+                guard fd >= 0 else { throw Problem("Couldn’t open \(url.lastPathComponent).") }
+                opened.append(OpenFile(fd: fd, name: url.lastPathComponent))
+            }
+        } catch {
+            for file in opened { close(file.fd) }
+            throw error
+        }
+        // Rust takes every descriptor, even on error. Keep a durable copy
+        // of any unfinished send before releasing the document provider.
+        let id = try engine.sendOnce(code: link, files: opened, text: text)
+        if !opened.isEmpty { engine.park() }
+        return id
     }
 
     func sendImport(_ box: Outbox, devices: [String]) throws -> [String] {

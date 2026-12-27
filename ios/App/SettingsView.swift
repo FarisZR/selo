@@ -6,6 +6,8 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var editing = false
     @State private var name = ""
+    @State private var editingRelay = false
+    @State private var relay = ""
     @AppStorage("automaticClipboard") private var automatic = false
     @AppStorage("keepScreenOn") private var keepScreenOn = false
 
@@ -39,6 +41,14 @@ struct SettingsView: View {
                 }
                 Section {
                     Toggle("Keep screen on while waiting", isOn: $keepScreenOn)
+                    Button {
+                        relay = client.state.relay
+                        editingRelay = true
+                    } label: {
+                        LabeledContent("Relay server", value: client.state.relay.isEmpty ? "Public relays" : client.state.relay)
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(.primary)
                 } footer: {
                     Text("Keep Selo open to receive files. The screen already stays on during transfers and pairing.")
                 }
@@ -66,6 +76,17 @@ struct SettingsView: View {
             }
             .navigationTitle("Settings")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .alert("Relay server", isPresented: $editingRelay) {
+                TextField("https://relay.example.org", text: $relay)
+                    .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                Button("Save") {
+                    let url = relay.trimmingCharacters(in: .whitespacesAndNewlines)
+                    client.perform { try $0.setRelayUrl(url: url) }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Selo connects directly when possible. Enter an iroh relay address or leave it blank to use public relays.")
+            }
             .alert("Device name", isPresented: $editing) {
                 TextField("Name", text: $name)
                 Button("Save") {
@@ -117,8 +138,49 @@ struct SharingView: View {
             } footer: {
                 Text("Choose what to share automatically with \(device.name). You can still send files and text any time.")
             }
+            NavigationLink("Notification apps") { NotificationAppsView(client: client, device: device) }
         }
         .navigationTitle(device.name).navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct NotificationAppsView: View {
+    @ObservedObject var client: Client
+    let device: Device
+    @State private var query = ""
+
+    var body: some View {
+        let filter = client.incomingApps[device.id] ?? IncomingApps()
+        let apps = filter.names.filter { id, name in
+            query.isEmpty || name.localizedCaseInsensitiveContains(query) || id.localizedCaseInsensitiveContains(query)
+        }.sorted { $0.value.localizedStandardCompare($1.value) == .orderedAscending }
+        List {
+            Section {
+                Button("Allow all") { set(nil, true) }
+                Button("Block all") { set(nil, false) }
+            } footer: {
+                Text(filter.allowNew ? "New apps are allowed." : "New apps are blocked.")
+            }
+            Section("From \(device.name)") {
+                if apps.isEmpty {
+                    Text(query.isEmpty ? "Apps appear here when they send a notification." : "No matching apps.")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(apps, id: \.key) { id, name in
+                    Toggle(isOn: Binding(get: { filter.allows(id) }, set: { set(id, $0) })) {
+                        Text(name)
+                        if name != id { Text(id).font(.caption).foregroundStyle(.secondary) }
+                    }
+                }
+            }
+        }
+        .searchable(text: $query, prompt: "Search apps")
+        .navigationTitle("Notification apps")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func set(_ id: String?, _ allowed: Bool) {
+        client.incomingApps[device.id, default: IncomingApps()].set(id, allowed: allowed)
     }
 }
 

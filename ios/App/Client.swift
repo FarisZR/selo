@@ -3,11 +3,12 @@ import Network
 import BackgroundTasks
 
 enum Sheet: Identifiable {
-    case pairing, settings, setup, photos([Device])
+    case pairing, oneTime(String?), settings, setup, photos([Device])
     case text([Device]), sharing(Device), detail(Transfer)
     var id: String {
         switch self {
         case .pairing: "pairing"
+        case .oneTime: "oneTime"
         case .photos: "photos"
         case .settings: "settings"
         case .setup: "setup"
@@ -30,10 +31,19 @@ final class Client: ObservableObject {
     @Published var notice: String?
     @Published var invitation: String?
     @Published var code: String?
+    @Published var receiving: ReceiveCode?
     @Published var pairing = false
     @Published var sendingClipboard = false
     @Published var importing = false
     @Published var remove: Device?
+    @Published var incomingApps = (try? JSONDecoder().decode([String: IncomingApps].self,
+        from: UserDefaults.standard.object(forKey: "incomingApps") as? Data ?? Data())) ?? [:] {
+        didSet {
+            if let data = try? JSONEncoder().encode(incomingApps) {
+                UserDefaults.standard.set(data, forKey: "incomingApps")
+            }
+        }
+    }
     var preview = false
 
     private var foreground = false
@@ -61,6 +71,7 @@ final class Client: ObservableObject {
     }
 
     func report(_ failure: Error) {
+        if failure is CancellationError { return }
         if case let SeloError.Message(text) = failure { error = text }
         else { error = failure.localizedDescription }
     }
@@ -199,6 +210,8 @@ final class Client: ObservableObject {
         let snapshot = try await session.snapshot()
         try Task.checkCancellation()
         state = snapshot
+        let paired = Set(snapshot.devices.map(\.id))
+        for id in incomingApps.keys where !paired.contains(id) { incomingApps.removeValue(forKey: id) }
         UIApplication.shared.shortcutItems = snapshot.devices.prefix(4).map {
             UIApplicationShortcutItem(type: $0.id, localizedTitle: "Send to \($0.name)",
                                       localizedSubtitle: nil, icon: .init(systemImageName: Destination($0).symbol))
@@ -254,7 +267,12 @@ final class Client: ObservableObject {
             copy(item.text)
             message("Copied from \(item.deviceName)")
         case .notification(let event):
-            if state.devices.first(where: { $0.id == event.deviceId })?.share.notifications == true {
+            let id = event.deviceId, item = event.notification
+            guard let device = state.devices.first(where: { $0.id == id }) else { return }
+            if incomingApps[id]?.names[item.appId] != item.app {
+                incomingApps[id, default: IncomingApps()].remember(item)
+            }
+            if device.share.notifications && incomingApps[id]?.allows(item.appId) != false {
                 Alerts.mirror(event)
             }
         case .dismissed(let device, let id): Alerts.remove("\(device):\(id)")
@@ -292,6 +310,7 @@ final class Client: ObservableObject {
     }
 
     private func didPair(_ device: Device) {
+        if code != nil { endPairing() }
         sheet = nil
         message("Paired with \(device.name)")
         Task {

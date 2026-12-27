@@ -44,6 +44,17 @@ struct EngineSmoke {
         let state = try await app.snapshot()
         precondition(state.features == sharing && state.devices.first?.share == sharing)
 
+        var apps = IncomingApps()
+        apps.set(nil, allowed: false)
+        apps.remember(RemoteNotification(id: "1", dismissId: nil, appId: "org.chat", app: "Chat",
+                                         title: "Private", text: "Private", timestampMs: 0))
+        precondition(!apps.allows("org.chat") && apps.names["org.chat"] == "Chat")
+        apps.set("org.chat", allowed: true)
+        let saved = try JSONEncoder().encode(apps)
+        precondition(!String(decoding: saved, as: UTF8.self).contains("Private"))
+        let loaded = try JSONDecoder().decode(IncomingApps.self, from: saved)
+        precondition(loaded.allows("org.chat") && !loaded.allows("org.new"))
+
         let box = try Outbox(root: home)
         let abandoned = try Outbox(root: home).folder
         Outbox.removeAbandoned(in: home)
@@ -96,7 +107,20 @@ struct EngineSmoke {
         try await share.run { try $0.unpair(device: peer.id) }
         let final = try await share.snapshot()
         precondition(final.devices.isEmpty)
+        let ticket = try b.startReceiving()
+        try "guest".write(to: source, atomically: true, encoding: .utf8)
+        _ = try await share.sendOnce(link: ticket.link, files: [source], text: nil)
+        try fm.removeItem(at: source)
+        precondition(received.wait(timeout: .now() + 20) == .success)
+        let guest = try String(contentsOf: root.appendingPathComponent("b/downloads/example.txt"), encoding: .utf8)
+        precondition(guest == "guest" && b.devices().isEmpty)
+        let code = try b.startReceiving()
+        _ = try await share.sendOnce(link: code.link, files: [], text: "Just once")
+        precondition(received.wait(timeout: .now() + 20) == .success)
+        precondition(b.transfers().contains { $0.id == code.id && $0.text == "Just once" })
+        let unpaired = try await share.snapshot()
+        precondition(unpaired.devices.isEmpty && unpaired.relay.isEmpty)
         _ = await share.stop()
-        print("Pairing, preferences, session handoff, file import, text, clipboard and removal passed")
+        print("Pairing, preferences, session handoff, file import, text, clipboard, removal and one-time transfers passed")
     }
 }
