@@ -3081,6 +3081,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "selo-windows"
+version = "0.7.0"
+dependencies = [
+ "anyhow",
+ "qrcode",
+ "selo-engine",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "semver"
 version = "1.0.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"

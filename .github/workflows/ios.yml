@@ -37,7 +37,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: ${{ runner.os == 'macOS' && 'ios/Generated' || 'ios/build/Host' }}
-          key: ios-native-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.key }}-${{ hashFiles('Cargo.*', 'crates/engine/src/**', 'crates/engine/Cargo.toml', 'crates/ffi/**', 'ios/native.sh', '.github/workflows/ios.yml') }}
+          key: ios-native-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.key }}-${{ hashFiles('Cargo.*', '.cargo/**', 'rust-toolchain*', 'crates/engine/src/**', 'crates/engine/Cargo.toml', 'crates/ffi/**', 'ios/native.sh', '.github/workflows/ios.yml') }}
       - if: steps.native.outputs.cache-hit != 'true'
         name: Build unoptimized test library
         env:
@@ -57,12 +57,12 @@ jobs:
         run: |
           command -v xcodegen || brew install xcodegen
           ios/simulator.sh build
-      - if: runner.os == 'macOS' && github.event_name == 'workflow_dispatch'
+      - if: runner.os == 'macOS' && github.event_name == 'workflow_dispatch' && !inputs.runners
         name: Capture screens and check engine startup
         timeout-minutes: 12
         run: ios/simulator.sh capture
       - uses: actions/upload-artifact@v4
-        if: runner.os == 'macOS' && github.event_name == 'workflow_dispatch'
+        if: runner.os == 'macOS' && github.event_name == 'workflow_dispatch' && !inputs.runners
         with:
           name: ios-simulator
           path: ios/Screenshots/

@@ -204,12 +204,40 @@ pub fn sanitize(path: &str) -> Result<String> {
             // Also covers "." and "..".
             continue;
         }
+        #[cfg(windows)]
+        if windows_device(clean) {
+            parts.push(format!("_{}", shorten(clean, 199)));
+            continue;
+        }
         parts.push(shorten(clean, 200));
     }
     if parts.is_empty() {
         bail!("a file has no usable name");
     }
     Ok(parts.join("/"))
+}
+
+// Even with an extension, Windows treats these names as devices in any folder.
+#[cfg(any(windows, test))]
+fn windows_device(name: &str) -> bool {
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_ascii_uppercase();
+    matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || stem
+        .strip_prefix("COM")
+        .or_else(|| stem.strip_prefix("LPT"))
+        .is_some_and(|n| {
+            matches!(
+                n,
+                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+            )
+        })
 }
 
 fn shorten(name: &str, max: usize) -> String {
@@ -341,6 +369,18 @@ pub fn free_space(dir: &Path) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_device_names_include_extensions_and_directory_components() {
+        for name in ["aux.txt", "Nul .jpg", "PRN", "Com9.log", "lpt².tar.gz"] {
+            assert!(windows_device(name));
+        }
+        for name in ["console", "COM10.txt", "auxiliary", "report.nul"] {
+            assert!(!windows_device(name));
+        }
+        #[cfg(windows)]
+        assert_eq!(sanitize("con/file/aux.txt").unwrap(), "_con/file/_aux.txt");
+    }
 
     #[test]
     fn hostile_paths_stay_inside() {

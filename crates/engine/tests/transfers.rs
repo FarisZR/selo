@@ -234,11 +234,15 @@ fn walk_size(dir: &Path) -> u64 {
         .unwrap()
         .flatten()
         .map(|e| {
-            let meta = e.metadata().unwrap();
-            if meta.is_dir() {
+            if e.file_type().unwrap().is_dir() {
                 walk_size(&e.path())
             } else {
-                meta.len()
+                // On NTFS the directory listing can still report the initial zero length.
+                std::fs::File::open(e.path())
+                    .unwrap()
+                    .metadata()
+                    .unwrap()
+                    .len()
             }
         })
         .sum()

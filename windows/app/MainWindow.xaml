@@ -1,0 +1,217 @@
+<Window x:Class="Selo.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Selo" Width="900" Height="680" MinWidth="740" MinHeight="520" FontSize="14"
+        WindowStartupLocation="CenterScreen" Closing="ClosingWindow"
+        AllowDrop="True" PreviewDragOver="DragFiles" PreviewDrop="DropFiles">
+    <DockPanel>
+        <DockPanel Width="202" DockPanel.Dock="Left" Margin="12,16,6,14">
+            <StackPanel DockPanel.Dock="Top" Margin="10,4,4,24">
+                <TextBlock x:Name="Machine" FontWeight="SemiBold" FontSize="17" TextTrimming="CharacterEllipsis" Text="Selo"/>
+                <TextBlock Text="This PC" Style="{StaticResource Hint}"/>
+            </StackPanel>
+            <StackPanel DockPanel.Dock="Bottom">
+                <Button Content="Open downloads" Click="OpenDownloads" HorizontalAlignment="Stretch"/>
+                <Button Content="Quit Selo" Click="Quit" HorizontalAlignment="Stretch" Margin="0,6,0,0"/>
+            </StackPanel>
+            <ListBox x:Name="Navigation" BorderThickness="0" Background="Transparent" SelectionChanged="Navigate">
+                <ListBoxItem><StackPanel Orientation="Horizontal" Margin="4,6">
+                    <TextBlock Text="&#xE772;" Style="{StaticResource Glyph}"/><TextBlock Text="Devices"/>
+                </StackPanel></ListBoxItem>
+                <ListBoxItem><StackPanel Orientation="Horizontal" Margin="4,6">
+                    <TextBlock Text="&#xED14;" Style="{StaticResource Glyph}"/><TextBlock Text="One-time transfer"/>
+                </StackPanel></ListBoxItem>
+                <ListBoxItem><StackPanel Orientation="Horizontal" Margin="4,6">
+                    <TextBlock Text="&#xE896;" Style="{StaticResource Glyph}"/><TextBlock Text="Transfers"/>
+                </StackPanel></ListBoxItem>
+                <ListBoxItem><StackPanel Orientation="Horizontal" Margin="4,6">
+                    <TextBlock Text="&#xE8EA;" Style="{StaticResource Glyph}"/><TextBlock x:Name="PhoneTitle" Text="Phone"/>
+                </StackPanel></ListBoxItem>
+                <ListBoxItem><StackPanel Orientation="Horizontal" Margin="4,6">
+                    <TextBlock Text="&#xE713;" Style="{StaticResource Glyph}"/><TextBlock Text="Settings"/>
+                </StackPanel></ListBoxItem>
+            </ListBox>
+        </DockPanel>
+        <DockPanel Margin="24,20,16,12">
+            <DockPanel DockPanel.Dock="Top" Margin="0,0,12,16">
+                <Button DockPanel.Dock="Right" x:Name="PairButton" Click="StartPairing" Content="Pair a device" Style="{DynamicResource AccentButtonStyle}"/>
+                <TextBlock x:Name="Heading" FontSize="28" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+            </DockPanel>
+            <Border DockPanel.Dock="Top" x:Name="Banner" Style="{StaticResource Row}" Visibility="Collapsed">
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Content="Close" Margin="12,0,0,0" Click="HideBanner"/>
+                    <TextBlock x:Name="Message" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+                </DockPanel>
+            </Border>
+            <ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel x:Name="Pages" Margin="0,0,12,16" IsEnabled="False">
+                    <StackPanel x:Name="OneTime" Visibility="Collapsed">
+                        <Border Style="{StaticResource Row}">
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Content="Show code" Click="StartReceiving" Margin="14,0,0,0"/>
+                                <StackPanel>
+                                    <TextBlock FontWeight="SemiBold" Text="Receive once"/>
+                                    <TextBlock Style="{StaticResource Hint}" Text="Let someone send files or text without pairing."/>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+                        <TextBlock Text="Send once" Style="{StaticResource Section}"/>
+                        <TextBlock Text="Paste the one-time link from the receiving device." Style="{StaticResource Hint}"/>
+                        <TextBox x:Name="Destination" AutomationProperties.Name="One-time link" Margin="0,0,0,12"/>
+                    </StackPanel>
+                    <StackPanel x:Name="Compose">
+                        <Border Style="{StaticResource Row}" Padding="18">
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Content="Choose files" Click="PickFiles"/>
+                                    <Button Content="Choose folder" Click="PickFolder" Margin="8,0"/>
+                                    <Button Content="Clear" Click="ResetDraft"/>
+                                </StackPanel>
+                                <TextBlock x:Name="Selection" Style="{StaticResource Hint}" MaxHeight="92"
+                                           Text="Drop files here or enter text below."/>
+                                <TextBox x:Name="Draft" MinHeight="68" MaxHeight="160" AcceptsReturn="True" TextWrapping="Wrap"
+                                         VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Text or link to send"/>
+                            </StackPanel>
+                        </Border>
+                        <Button x:Name="SendOnce" Click="SendOneTime" Content="Send once" HorizontalAlignment="Right"
+                                Margin="0,6,0,0" Style="{DynamicResource AccentButtonStyle}"/>
+                    </StackPanel>
+                    <StackPanel x:Name="Devices">
+                        <DockPanel Margin="0,12,0,10">
+                            <Button DockPanel.Dock="Right" Content="Refresh" Click="Refresh"/>
+                            <Button DockPanel.Dock="Right" Content="Send to all" Click="SendAll" x:Name="AllButton" Margin="0,0,8,0"/>
+                            <TextBlock Text="Paired devices" Style="{StaticResource Section}" VerticalAlignment="Center" Margin="0"/>
+                        </DockPanel>
+                        <TextBlock x:Name="NoDevices" Style="{StaticResource Hint}"
+                            Text="Pair your phone or computer to send files and share your clipboard. Only pair devices you trust."/>
+                        <ItemsControl x:Name="DeviceList">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Style="{StaticResource Row}" Padding="10">
+                                        <DockPanel>
+                                            <Button DockPanel.Dock="Right" Content="Sharing" Click="ShowSharing" Margin="6,0,0,0"/>
+                                            <Button DockPanel.Dock="Right" Content="Clipboard" Click="SendClipboard" ToolTip="Send clipboard text now"/>
+                                            <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Margin="0,0,8,0"
+                                                    Background="Transparent" BorderThickness="0" Click="SendToDevice"
+                                                    AutomationProperties.Name="{Binding Name, StringFormat=Send to {0}}">
+                                                <DockPanel>
+                                                    <TextBlock Text="{Binding Icon}" Style="{StaticResource Glyph}" FontSize="24"/>
+                                                    <TextBlock DockPanel.Dock="Right" Text="&#xE724;" Style="{StaticResource Glyph}" Margin="4,0"/>
+                                                    <StackPanel>
+                                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                                        <TextBlock Text="{Binding Status}" Opacity="0.7" FontSize="12"/>
+                                                    </StackPanel>
+                                                </DockPanel>
+                                            </Button>
+                                        </DockPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBlock Style="{StaticResource Hint}" x:Name="SendHint" Text="Select a device to send immediately. Offline transfers wait until the device reconnects."/>
+                    </StackPanel>
+                    <StackPanel x:Name="History" Visibility="Collapsed">
+                        <DockPanel Margin="0,0,0,12">
+                            <Button DockPanel.Dock="Right" Content="Clear finished" Click="ClearHistory"/>
+                            <TextBlock x:Name="Downloads" Style="{StaticResource Hint}" Margin="0,0,14,0"/>
+                        </DockPanel>
+                        <TextBlock x:Name="NoHistory" Text="No transfers yet." Style="{StaticResource Hint}"/>
+                        <ItemsControl x:Name="TransferList">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Style="{StaticResource Row}">
+                                        <DockPanel>
+                                            <StackPanel DockPanel.Dock="Right" VerticalAlignment="Center" Margin="8,0,0,0">
+                                                <Button Content="Copy" Click="CopyText" Visibility="{Binding CanCopy, Converter={StaticResource Visible}}"/>
+                                                <Button Content="Show in folder" Click="Reveal" Visibility="{Binding CanReveal, Converter={StaticResource Visible}}"/>
+                                                <Button Content="Cancel" Click="Cancel" x:Name="CancelButton"/>
+                                            </StackPanel>
+                                            <StackPanel>
+                                                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                                <TextBlock Text="{Binding Status}" TextWrapping="Wrap"/>
+                                                <ProgressBar x:Name="Progress" Height="5" Margin="0,8,0,4" Value="{Binding Percent, Mode=OneWay}" Visibility="Collapsed"/>
+                                                <TextBlock Text="{Binding Detail}" TextWrapping="Wrap" FontSize="12" Opacity="0.78"/>
+                                            </StackPanel>
+                                        </DockPanel>
+                                    </Border>
+                                    <DataTemplate.Triggers>
+                                        <DataTrigger Binding="{Binding Finished}" Value="True">
+                                            <Setter TargetName="CancelButton" Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Phase}" Value="active">
+                                            <Setter TargetName="Progress" Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </DataTemplate.Triggers>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                    <StackPanel x:Name="Phone" Visibility="Collapsed">
+                        <TextBlock Style="{StaticResource Hint}" Text="Enable notification access and call alerts in Selo on your phone. Dismissing a notification here also dismisses it on your phone."/>
+                        <StackPanel x:Name="CallList"/>
+                        <TextBlock Text="Notifications" Style="{StaticResource Section}"/>
+                        <TextBlock x:Name="NoNotifications" Text="No notifications yet." Style="{StaticResource Hint}"/>
+                        <ItemsControl x:Name="NotificationList">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Style="{StaticResource Row}">
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding Source}" Opacity="0.75"/>
+                                            <TextBlock Text="{Binding Item.Title}" TextWrapping="Wrap" FontWeight="SemiBold"/>
+                                            <TextBlock Text="{Binding Item.Text}" TextWrapping="Wrap"/>
+                                            <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                                                <Button Content="Dismiss" Click="Dismiss"/>
+                                                <Button Content="Mute app here" Click="MuteApp" Margin="8,0,0,0"/>
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                    <StackPanel x:Name="Settings" Visibility="Collapsed">
+                        <TextBlock Text="Device name" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                        <DockPanel>
+                            <Button Content="Save name" DockPanel.Dock="Right" Margin="8,0,0,0" Click="Rename"/>
+                            <TextBox x:Name="DeviceName" MaxLength="80" AutomationProperties.Name="Device name"/>
+                        </DockPanel>
+                        <TextBlock Text="Sharing" Style="{StaticResource Section}"/>
+                        <CheckBox x:Name="AutoClipboard" Content="Sync copied text automatically" Click="SaveFeatures"/>
+                        <CheckBox x:Name="Mirror" Content="Show phone notifications" Click="SaveFeatures"/>
+                        <CheckBox x:Name="Alerts" Content="Show phone calls" Click="SaveFeatures"/>
+                        <CheckBox x:Name="Mute" Content="Mute this PC and pause media during calls" Click="SaveMute"/>
+                        <TextBlock Text="Windows" Style="{StaticResource Section}"/>
+                        <CheckBox x:Name="Startup" Content="Start in the system tray when I sign in" Click="SaveStartup"/>
+                        <CheckBox x:Name="Explorer" Content="Show Selo in File Explorer’s Send to menu" Click="SaveExplorer"/>
+                        <TextBlock Style="{StaticResource Hint}" Text="Closing the window keeps Selo in the system tray to receive files. Choose Quit Selo to stop it."/>
+                        <TextBlock Text="Relay" Style="{StaticResource Section}"/>
+                        <TextBlock Style="{StaticResource Hint}" Text="Leave blank for public relays or enter your own HTTPS address."/>
+                        <DockPanel>
+                            <Button Content="Save relay" DockPanel.Dock="Right" Margin="8,0,0,0" Click="SaveRelay"/>
+                            <TextBox x:Name="Relay" AutomationProperties.Name="Relay address"/>
+                        </DockPanel>
+                        <TextBlock Text="Updates" Style="{StaticResource Section}"/>
+                        <CheckBox x:Name="AutoUpdate" Content="Download and install updates automatically" Click="SaveUpdates"/>
+                        <TextBlock x:Name="UpdateStatus" Style="{StaticResource Hint}" AutomationProperties.LiveSetting="Polite"/>
+                        <Button x:Name="UpdateButton" Content="Check for updates" Click="UpdateClicked"/>
+                    </StackPanel>
+                    <StackPanel x:Name="Sharing" Visibility="Collapsed">
+                        <Button Content="Back to devices" Click="Back"/>
+                        <TextBlock Text="Share with this device" Style="{StaticResource Section}"/>
+                        <CheckBox x:Name="PeerClipboard" Content="Clipboard" Click="SavePeer"/>
+                        <CheckBox x:Name="PeerNotifications" Content="Notifications" Click="SavePeer"/>
+                        <CheckBox x:Name="PeerCalls" Content="Calls" Click="SavePeer"/>
+                        <TextBlock Text="Receive notifications from" Style="{StaticResource Section}"/>
+                        <TextBlock x:Name="AppHint" Style="{StaticResource Hint}"/>
+                        <StackPanel Orientation="Horizontal">
+                            <Button Content="Allow all" Click="AllowAll"/>
+                            <Button Content="Block all" Click="BlockAll" Margin="8,0"/>
+                            <Button Content="Refresh" Click="RefreshApps"/>
+                        </StackPanel>
+                        <StackPanel x:Name="Apps" Margin="0,10"/>
+                        <Button Content="Remove device" Click="Unpair" Margin="0,16,0,0"/>
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+        </DockPanel>
+    </DockPanel>
+</Window>

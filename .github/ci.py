@@ -5,45 +5,68 @@ import subprocess
 from pathlib import Path
 
 
-def checks(paths):
-    jobs = set()
-    for path in paths:
-        if path.endswith((".md", "/.gitignore")):
-            continue
-        cargo = path in ("Cargo.toml", "Cargo.lock")
-        if cargo or path.startswith("crates/") or path == "rustfmt.toml":
-            jobs.add("rust")
-        if cargo or path.startswith("crates/engine/"):
-            jobs.add("engine")
-        if cargo or path.startswith(("android/", "crates/ffi/")):
-            jobs.add("android")
-        if path.startswith(("linux/", ".github/actions/linux/", "tests/flatpak", "tests/plasma",
-                            "crates/selo/", "crates/commands/")):
-            jobs.add("linux")
-        if path.startswith(("ios/App/", "ios/Share/", "ios/Shared/")) or path in (
-            "ios/native.sh", "ios/simulator.sh", "ios/project.yml", "ios/Selo.entitlements"
-        ):
-            jobs.add("ios")
-        if path.startswith("ios/Tests/") or path in (
-            "ios/test.sh", "ios/native.sh", "ios/Shared/Events.swift", "ios/Shared/History.swift",
-            "ios/Shared/Outbox.swift", "ios/Shared/Session.swift"
-        ):
-            jobs.add("swift")
-    selected = {}
-    if "rust" in jobs:
-        selected["rust"] = ["ubuntu-latest"]
-        if "engine" in jobs:
-            selected["rust"] += ["macos-latest", "windows-latest"]
-    if "ios" in jobs or "swift" in jobs:
-        selected["ios"] = [runner for job, runner in (("swift", "ubuntu-latest"), ("ios", "macos-26"))
-                           if job in jobs]
-    for platform in ("android", "linux"):
-        if platform in jobs:
-            selected[platform] = True
-    return selected
+def checks(paths, full=False):
+    paths = [p for p in paths if not p.endswith((".md", "/.gitignore")) and not p.startswith("docs/")]
+
+    def changed(*prefixes):
+        return full or any(p.startswith(prefixes) for p in paths)
+
+    engine = changed("crates/engine/", "Cargo.toml", "Cargo.lock", ".cargo/", "rust-toolchain")
+    cli = changed("crates/commands/", "crates/selo/", "tests/cli.py")
+    ffi = changed("crates/ffi/")
+    desktop = changed("linux/", "tests/flatpak", "tests/plasma.sh", ".github/actions/linux/")
+    native = changed("windows/native/")
+
+    ios = []
+    if changed("ios/Tests/", "ios/test.sh", "ios/native.sh", "ios/Shared/Events.swift",
+               "ios/Shared/Session.swift", "ios/Shared/History.swift", "ios/Shared/Outbox.swift"):
+        ios.append("ubuntu-latest")
+    if changed("ios/App/", "ios/Share/", "ios/Shared/", "ios/project.yml", "ios/Selo.entitlements",
+               "ios/native.sh", "ios/simulator.sh"):
+        ios.append("macos-26")
+
+    lint = []
+    if engine:
+        lint.append("selo-engine")
+    if engine or cli:
+        lint.extend(["selo", "selo-commands"])
+    if engine or ffi:
+        lint.append("selo-ffi")
+    if native:
+        lint.append("selo-windows")
+
+    package = changed("windows/build.ps1", "windows/Selo.iss", "windows/tests/Smoke.ps1")
+    bridge = native or changed("windows/app/Engine.cs") or any(
+        p.startswith("windows/tests/") and p != "windows/tests/Smoke.ps1" for p in paths
+    )
+    app = native or package or changed("windows/app/", "windows/updates/")
+    updates = package or changed("windows/sign/", "windows/updates/", "windows/app/Updates.cs")
+
+    return {
+        "engine": engine,
+        "cli": cli,
+        "lint": " ".join(f"-p {crate}" for crate in lint),
+        "desktop": desktop,
+        "fmt": changed("rustfmt.toml", "crates/") or engine or native,
+        "mac": changed("macos/"),
+        "ios": ios or None,
+        "android": ffi or changed("android/"),
+        "windows": app or bridge or updates,
+        # The engine's Windows-specific reads and path handling live here.
+        "win_engine": changed("crates/engine/src/files.rs"),
+        "win_dll": (app or bridge) and not full,
+        "win_native": native,
+        "win_bridge": bridge,
+        "win_app": app,
+        "win_updates": updates,
+        "win_package": package,
+    }
 
 
 def changed_paths(start, end):
+    # A push can span more commits than the shallow checkout contains.
+    if subprocess.call(["git", "cat-file", "-e", start]):
+        subprocess.run(["git", "fetch", "--no-tags", "--depth=1", "origin", start], check=True)
     files = subprocess.check_output(["git", "diff", "--name-only", "--no-renames", "-z", start, end])
     return set(os.fsdecode(files).split("\0")) - {""}
 
@@ -54,23 +77,24 @@ def affected(event):
     if not pr:
         if before == "0" * 40:
             before = subprocess.check_output(["git", "mktree"], input=b"").decode().strip()
-        elif subprocess.call(["git", "cat-file", "-e", before]):
-            # One push can contain more commits than the shallow checkout.
-            subprocess.run(["git", "fetch", "--no-tags", "--depth=1", "origin", before], check=True)
         return changed_paths(before, "HEAD")
 
-    # The checkout is GitHub's test merge. Diff against its first parent
-    # to exclude files inherited from main, even after a merge or rebase.
+    # Compare the test merge with its first parent to exclude changes from main.
     paths = changed_paths(pr["base"]["sha"], "HEAD")
     if event["action"] == "synchronize" and before:
-        endpoint = (f'repos/{os.environ["GITHUB_REPOSITORY"]}/actions/workflows/native.yml/runs'
-                    f'?event=pull_request&head_sha={before}&status=success')
+        endpoint = f'repos/{os.environ["GITHUB_REPOSITORY"]}/actions/runs?head_sha={before}&status=success'
         try:
             runs = json.loads(subprocess.check_output(["gh", "api", endpoint]))["workflow_runs"]
-            if any(item["number"] == pr["number"]
-                   for run in runs for item in run["pull_requests"]):
-                subprocess.run(["git", "fetch", "--no-tags", "--depth=1", "origin", before], check=True)
-                paths &= changed_paths(before, pr["head"]["sha"])
+            passed = {(run["event"], run["path"]) for run in runs
+                      if any(item["number"] == pr["number"] for item in run["pull_requests"])}
+            ci = ("pull_request", ".github/workflows/native.yml") in passed
+            # The manual walkthrough also builds the app and runs the Swift tests.
+            if ci or ("workflow_dispatch", ".github/workflows/ios.yml") in passed:
+                delta = changed_paths(before, pr["head"]["sha"])
+                if ci and not delta.intersection({".github/ci.py", ".github/workflows/native.yml"}):
+                    paths &= delta
+                else:
+                    paths -= {p for p in paths - delta if p.startswith("ios/")}
         except subprocess.CalledProcessError:
             print("Previous run unavailable. Checking the full pull request.")
     return paths
@@ -78,8 +102,8 @@ def affected(event):
 
 if __name__ == "__main__":
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
-    jobs = checks(affected(event))
-    print(", ".join(jobs) or "No build needed")
+    full = os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch"
+    selected = checks([] if full else affected(event), full=full)
+    print(", ".join(name for name, run in selected.items() if run) or "No build needed")
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-        for name, value in jobs.items():
-            print(f"{name}={json.dumps(value)}", file=output)
+        print("checks=" + json.dumps(selected), file=output)
