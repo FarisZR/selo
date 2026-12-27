@@ -425,6 +425,45 @@ impl Engine {
         self.send_many(peers, files::collect(paths)?)
     }
 
+    /// Retain files imported into the app's own storage. Each recipient owns
+    /// a link, so cancelling one transfer never removes another's source.
+    pub fn send_staged_many(&self, peers: &[EndpointId], paths: &[PathBuf]) -> Result<Vec<String>> {
+        self.inner.check_paired(peers)?;
+        if paths.is_empty() || peers.is_empty() {
+            bail!("Choose files and a device");
+        }
+        let mut prepared = Vec::new();
+        let mut dirs = Vec::new();
+        let prepare = || -> Result<_> {
+            for &peer in peers {
+                let id = new_id();
+                let dir = self.spool_dir().join(&id);
+                std::fs::create_dir_all(&dir)?;
+                dirs.push(dir.clone());
+                let mut sources = Vec::new();
+                for (i, path) in paths.iter().enumerate() {
+                    if !path.symlink_metadata()?.is_file() {
+                        bail!("Choose a regular file");
+                    }
+                    let name = path.file_name().context("Missing file name")?;
+                    let link = dir.join(i.to_string());
+                    std::fs::hard_link(path, &link)?;
+                    sources.push(Source::open(&link, name.to_string_lossy().into_owned())?);
+                }
+                prepared.push((peer, id, sources));
+            }
+            Ok(prepared)
+        };
+        let jobs = prepare().inspect_err(|_| {
+            for dir in dirs {
+                let _ = std::fs::remove_dir_all(dir);
+            }
+        })?;
+        jobs.into_iter()
+            .map(|(peer, id, sources)| self.inner.enqueue(peer, id, sources, None))
+            .collect()
+    }
+
     pub fn send_text_many(&self, peers: &[EndpointId], text: String) -> Result<Vec<String>> {
         self.inner.check_paired(peers)?;
         peers
@@ -1530,7 +1569,14 @@ impl Inner {
         let sources: Result<Vec<_>> = queued
             .files
             .iter()
-            .map(|f| Source::open(&f.path, f.name.clone()))
+            .map(|f| {
+                let path = if f.path.starts_with("spool") {
+                    self.config.data_dir.join(&f.path)
+                } else {
+                    f.path.clone()
+                };
+                Source::open(&path, f.name.clone())
+            })
             .collect();
         match sources {
             Ok(sources) => {
@@ -1572,6 +1618,17 @@ impl Inner {
             .unwrap()
             .iter()
             .filter_map(|job| job.queued())
+            .map(|mut job| {
+                // iOS can relocate the container between launches.
+                for file in &mut job.files {
+                    if let Ok(path) = file.path.strip_prefix(&self.config.data_dir)
+                        && path.starts_with("spool")
+                    {
+                        file.path = path.to_owned();
+                    }
+                }
+                job
+            })
             .collect();
         let mut store = self.store.lock().unwrap();
         store.state.queue = queue;

@@ -13,12 +13,12 @@ case ${1:-simulator} in
   *) echo "Usage: ios/native.sh [simulator|device] [debug|release]" >&2; exit 2 ;;
 esac
 profile=${2:-debug}
-flags=()
+flags=(--locked)
 if [[ $profile = release ]]; then flags+=(--release); fi
 export IPHONEOS_DEPLOYMENT_TARGET=26.0
 out=ios/Generated
 mkdir -p "$out/$sdk"
-cargo rustc --locked -p selo-ffi --lib --crate-type staticlib --target "$target" "${flags[@]}"
+cargo rustc -p selo-ffi --lib --crate-type staticlib --target "$target" "${flags[@]}"
 archive="${CARGO_TARGET_DIR:-target}/$target/$profile/libselo_ffi.a"
 cp "$archive" "$out/$sdk/"
 cargo run --locked -p selo-ffi --features bindgen --bin uniffi-bindgen -- \

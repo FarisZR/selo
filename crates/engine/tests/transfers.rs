@@ -386,3 +386,33 @@ async fn renaming_reaches_peers() {
     .await
     .unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn staged_files_survive_import_cleanup_and_container_relocation() {
+    let (mut a, b) = paired().await;
+    let ben = b.engine.id();
+    b.engine.shutdown().await;
+    let path = a.file("photo.jpg", b"imported");
+    let ids = a
+        .engine
+        .send_staged_many(&[ben, ben], std::slice::from_ref(&path))
+        .unwrap();
+    std::fs::remove_file(path).unwrap();
+    a.engine.cancel(&ids[0]);
+    a.until("cancelled", |t| t.phase == Phase::Cancelled).await;
+    a.engine.shutdown().await;
+    let moved = tempfile::tempdir().unwrap();
+    std::fs::rename(a.home.path().join("data"), moved.path().join("data")).unwrap();
+    a.engine = start("Ana", moved.path()).await;
+    let b = start("Ben", b.home.path()).await;
+    a.engine
+        .pair(&b.start_pairing().await.unwrap())
+        .await
+        .unwrap();
+    a.until("sent", |t| t.id == ids[1] && t.phase == Phase::Done)
+        .await;
+    assert_eq!(
+        std::fs::read(b.download_dir().join("photo.jpg")).unwrap(),
+        b"imported"
+    );
+}

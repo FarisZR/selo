@@ -379,6 +379,18 @@ impl Selo {
         Ok(self.engine.send_many(&ids, sources)?)
     }
 
+    /// Files already imported into app storage by a document picker or share extension.
+    pub fn send_staged_many(
+        &self,
+        devices: Vec<String>,
+        paths: Vec<String>,
+    ) -> Result<Vec<String>> {
+        let ids = parse_ids(&devices)?;
+        let paths = paths.into_iter().map(PathBuf::from).collect::<Vec<_>>();
+        let _guard = self.runtime.enter();
+        Ok(self.engine.send_staged_many(&ids, &paths)?)
+    }
+
     pub fn send_text_many(&self, devices: Vec<String>, text: String) -> Result<Vec<String>> {
         let ids = parse_ids(&devices)?;
         let _guard = self.runtime.enter();
