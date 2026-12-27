@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#fcfcfe">
     <meta name="page-type" content="software">
     <meta name="site-kind" content="software">
-    <meta name="description" content="Receive files in your browser with a one-time QR code. Selo connects Android and Linux devices with end-to-end encrypted file transfers.">
+    <meta name="description" content="Send files between Android, iPhone, macOS and Linux with Selo, or receive them in your browser. Transfers are end-to-end encrypted, even across different networks.">
     <meta name="referrer" content="no-referrer">
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; base-uri 'none'; object-src 'none'; form-action 'none'">
     <title>Selo · Receive files</title>
@@ -41,7 +41,7 @@
                 <div class="ticket" id="invite">
                     <div class="intro">
                         <h1>Receive files</h1>
-                        <p>Open <strong>One-time transfer</strong> in Selo on your phone. Tap <strong>Scan code</strong> and choose the files to send here.</p>
+                        <p>Open <strong>One-time transfer</strong> in Selo. Scan this code on Android or paste the link on macOS or Linux.</p>
                         <button id="copy" class="button" disabled>
                             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>
                             <span aria-live="polite">Copy one-time link</span>
@@ -81,16 +81,17 @@
 
         <article class="wrap" id="about">
             <div>
-                <h2>What is Selo?</h2>
-                <p class="lead">Selo is an open-source app that connects your Android phone and Linux computer. You can send files and text between them without an account.</p>
+                <h2>Selo, wherever you are</h2>
+                <p class="lead">Selo is an open-source app for Android, iPhone, macOS and Linux. Send files and text over Wi-Fi or mobile data without an account.</p>
                 <section>
-                    <h3>One-time transfers</h3>
-                    <p>Use a code to send files to a friend or a borrowed laptop. It expires after 10 minutes and works for one transfer. Anyone with the code can send, so keep it private.</p>
+                    <h3>Between your own devices</h3>
+                    <p>Pair once and send a photo from the train to your laptop at home. If the laptop is asleep, Selo keeps the photo queued on your phone until the two reconnect.</p>
                 </section>
                 <section>
-                    <h3>Paired devices</h3>
-                    <p>Pair your own devices once in the apps and files arrive automatically. You can also share your clipboard, see incoming calls and choose which phone notifications appear on your desktop.</p>
+                    <h3>On a borrowed computer</h3>
+                    <p>Open this page to receive files without installing Selo or pairing devices. The code works for one transfer and expires after 10 minutes. Anyone with the code can send, so keep it private.</p>
                 </section>
+                <a class="link" href="#get">Find Selo for your device</a>
             </div>
             <div class="devices">
                 <img class="desktop" src="./gnome-extension.png" width="1200" height="720" loading="lazy" alt="Selo in GNOME Quick Settings, receiving vacation photos from a Pixel 9">
@@ -107,8 +108,8 @@
                     <p>In Selo, open <strong>One-time transfer</strong> and tap <strong>Scan code</strong>. Point your camera at the code on this page, then tap <strong>Choose files to send</strong>.</p>
                 </div>
                 <div>
-                    <h3>From a computer</h3>
-                    <p>Copy the one-time link above and share it privately with the sender. In Selo on Linux, open <strong>One-time transfer</strong>, paste the link and choose your files.</p>
+                    <h3>From macOS or Linux</h3>
+                    <p>Copy the one-time link above and share it privately with the sender. In Selo, open <strong>One-time transfer</strong>. On a Mac, select <strong>Send</strong>. Paste the link and choose your files.</p>
                 </div>
             </div>
             <p>Keep this tab open. When the files arrive, download the ones you want to keep.</p>
@@ -143,7 +144,7 @@
                         </div>
                         <div class="direct">
                             <h3>How peer-to-peer works</h3>
-                            <p>The Android and Linux apps look for a direct connection. On the same local network they can transfer files without internet. Across networks, a relay helps them find a path. If a firewall blocks the direct path, the relay forwards the encrypted data.</p>
+                            <p>Selo looks for a direct connection between your devices. On the same local network the apps can transfer files without internet. Across networks, a relay helps them find a path. If a firewall blocks the direct path, the relay forwards the encrypted data.</p>
                         </div>
                     </div>
                 </section>
@@ -174,20 +175,76 @@
                     <p>Choose <strong>Add device</strong> in both apps. On your phone, tap <strong>Scan code</strong> and scan the pairing code in the desktop app. This adds the new device to your whole Selo network, so only pair devices you trust.</p>
                 </details>
                 <details>
+                    <summary>What else can I share after pairing?</summary>
+                    <p>Send clipboard text between devices or choose which Android notifications and calls appear on your desktop. On iPhone, use the share sheet to send to a paired device and open Selo to receive files.</p>
+                </details>
+                <details>
                     <summary>Can I use my own relay?</summary>
-                    <p>The web receiver uses public iroh relays. In the apps you can set a home relay for each device under <strong>Relay server</strong> in Android settings or GNOME preferences. The other device can still use its own relay.</p>
+                    <p>The web receiver uses public iroh relays. To choose a home relay for a device, look for <strong>Relay server</strong> in Selo’s settings on Android or macOS, or in Preferences on Linux. The other device can still use its own relay.</p>
                 </details>
             </div>
         </section>
 
-        <section id="get">
-            <div class="wrap">
-                <h2>Get Selo</h2>
-                <p class="lead">Use Selo 0.6.0 or later to send files to this page.</p>
-                <div class="platforms">
-                    <a class="button" href="https://github.com/FarisZR/selo/releases/latest" target="_blank" rel="noopener">Android APK <svg aria-hidden="true"><use href="#out"/></svg></a>
-                    <a class="button" href="https://github.com/FarisZR/selo#install-on-linux" target="_blank" rel="noopener">Linux &amp; GNOME <svg aria-hidden="true"><use href="#out"/></svg></a>
-                    <a class="link" href="https://github.com/FarisZR/selo#headless-servers-cli--service-only" target="_blank" rel="noopener">Command line <svg aria-hidden="true"><use href="#out"/></svg></a>
+        <section id="get" class="wrap">
+            <h2>Get Selo for your devices</h2>
+            <div class="platforms">
+                <details>
+                    <summary class="platform">
+                        <strong>Android</strong>
+                        <span>Install the APK on Android 11 or later. A Google Play release is planned.</span>
+                        <span>APK guide</span>
+                    </summary>
+                    <ol class="guide">
+                        <li>On your phone, save the signed APK from Selo’s latest GitHub release.</li>
+                        <li>Open the APK in Downloads and tap <strong>Install</strong>.</li>
+                    </ol>
+                </details>
+                <details>
+                    <summary class="platform">
+                        <strong>iPhone</strong>
+                        <span>Share with paired devices on iOS 26 or later. The IPA isn’t available yet.</span>
+                        <span>Sideloading guide</span>
+                    </summary>
+                    <div class="guide">
+                        <p>This guide is a preview. We haven’t tested Selo with AltStore Classic yet.</p>
+                        <ol>
+                            <li>Set up AltStore Classic on your iPhone using the guide for <a class="link" href="https://faq.altstore.io/altstore-classic/how-to-install-altstore-macos" target="_blank" rel="noopener">Mac</a> or <a class="link" href="https://faq.altstore.io/altstore-classic/how-to-install-altstore-windows" target="_blank" rel="noopener">Windows</a>.</li>
+                            <li>When Selo’s IPA is available, save it in Files on your iPhone. Keep AltServer running on your computer and connect your phone by USB or over the same Wi-Fi.</li>
+                            <li>In AltStore, open <strong>My Apps</strong>, tap <strong>+</strong> and choose the IPA. Keep the Share extension if asked.</li>
+                        </ol>
+                        <p>With a free Apple account, <a class="link" href="https://faq.altstore.io/altstore-classic/your-altstore" target="_blank" rel="noopener">refresh the app</a> at least once a week.</p>
+                    </div>
+                </details>
+                <div class="platform">
+                    <strong>macOS</strong>
+                    <span>On macOS 14 or later, open the DMG and drag Selo into Applications.</span>
+                    <span>DMG planned</span>
+                </div>
+                <details>
+                    <summary class="platform">
+                        <strong>Linux</strong>
+                        <span>Use Homebrew for the service and Flatpak for GNOME or KDE Plasma.</span>
+                        <span>Install steps</span>
+                    </summary>
+                    <div class="guide">
+                        <p>Install the background service with Homebrew 6 or later.</p>
+                        <div class="commands">
+                            <code>brew tap fariszr/tap</code>
+                            <code>brew trust --cask fariszr/tap/selo-cli</code>
+                            <code>brew install --cask selo-cli</code>
+                        </div>
+                        <p>Then install and open the desktop app with Flatpak.</p>
+                        <div class="commands">
+                            <code>flatpak install --user https://flatpak.fariszr.com/selo.flatpakref</code>
+                            <code>flatpak run io.github.fariszr.Selo</code>
+                        </div>
+                        <p>GNOME users can send from Quick Settings. The KDE Plasma tray icon and Dolphin menu are coming in a future release.</p>
+                    </div>
+                </details>
+                <div class="platform">
+                    <strong>Windows</strong>
+                    <span>We plan to offer a direct EXE download. For now, <a class="link" href="#receive">receive files in your browser</a>.</span>
+                    <span>Coming soon</span>
                 </div>
             </div>
         </section>

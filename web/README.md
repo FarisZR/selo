@@ -1,8 +1,9 @@
 # Selo Web
 
 Selo's landing page includes an experimental, receive-only client for a
-laptop. Use **One-time transfer** in Selo v0.6.0 or later on Android or
-Linux to send files (`selo-once/1`).
+laptop. Send files with **One-time transfer** (`selo-once/1`) on Android
+or Linux (v0.6.0 or later), or with the macOS app. The iPhone preview
+supports paired transfers only.
 
 **Every browser transfer uses an iroh relay**, even on the same Wi-Fi.
 Both devices need internet access. If the relay is down, the transfer waits.
@@ -31,9 +32,9 @@ build together.
 ## Receive files
 
 1. Open the site in one tab with browser storage enabled.
-2. On the phone, open **One-time transfer** in Selo, tap **Scan code**
-   and scan the laptop screen. For a computer, copy the link and paste
-   it into Selo on the sending device.
+2. Open **One-time transfer** in Selo on the sending device. On Android,
+   tap **Scan code** and scan the laptop screen. On macOS or Linux, paste
+   the link from this page into Selo. On a Mac, choose **Send** first.
 3. Choose the files to send. Keep the tab open, then download the files
    individually. Select **Clear files and receive again** to remove the
    browser copy, especially on a shared computer.

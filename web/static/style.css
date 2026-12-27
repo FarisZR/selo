@@ -228,11 +228,12 @@ progress::-moz-progress-bar { background: var(--blue); }
 #downloads small { color: var(--text); }
 #downloads a { grid-area: 1 / 2 / 3; min-height: 44px; padding: 0 16px; font-size: .95rem; }
 
-/* The two apps */
+/* Selo on desktop and mobile */
 .wrap { margin-inline: auto; width: min(1152px, 100% - 2 * var(--gutter)); }
 .lead { font-size: clamp(1.2rem, 1.6vw, 1.42rem); line-height: 1.45; margin-top: 20px; }
 #about, #questions { display: grid; align-items: center; gap: 7%; grid-template-columns: 41% 1fr; padding-block: var(--space); }
 #about section { margin-top: 32px; }
+#about .link { margin-top: 16px; }
 .devices { position: relative; padding-bottom: 9%; }
 .desktop { width: 100%; border-radius: 2%; box-shadow: 0 16px 40px #142d5628; }
 .phone {
@@ -249,7 +250,7 @@ progress::-moz-progress-bar { background: var(--blue); }
 
 /* The connection diagram is also usable without JavaScript. */
 .network { background: #f0f5ff; padding-block: var(--space); }
-#privacy, #routes, #get { text-align: center; }
+#privacy, #routes { text-align: center; }
 #privacy { scroll-margin-top: var(--space); }
 #privacy h2 span { white-space: nowrap; }
 #privacy p { max-width: 57ch; margin-inline: auto; }
@@ -321,7 +322,7 @@ fieldset {
 .explanation > div { animation: enter .32s ease-out; }
 #questions { align-items: start; }
 #questions h2 { font-size: clamp(2.1rem, 3.4vw, 3rem); }
-details { border-bottom: 1px solid var(--edge); }
+#questions details { border-bottom: 1px solid var(--edge); }
 summary {
     display: flex;
     justify-content: space-between;
@@ -335,12 +336,43 @@ summary {
 }
 summary::-webkit-details-marker { display: none; }
 summary:hover { color: var(--blue); }
-summary::after { content: "+"; font-weight: 390; font-size: 1.65rem; line-height: 1; }
-details[open] summary::after { content: "−"; }
-details p { padding: 0 24px 24px 0; }
-details a.link { display: inline; font-weight: inherit; text-decoration: underline; }
+#questions summary::after, summary.platform span:last-child::after { content: "+"; font-weight: 390; font-size: 1.65rem; line-height: 1; }
+#questions details[open] summary::after, details[open] .platform span:last-child::after { content: "−"; }
+#questions details p { padding: 0 24px 24px 0; }
+details a.link, .platform a { display: inline; font-weight: inherit; text-decoration: underline; text-underline-offset: .18em; }
+
+/* Installation guides */
 #get { padding-block: var(--space); border-top: 1px solid var(--edge); }
-.platforms { margin-top: 32px; display: flex; gap: 20px; align-items: center; justify-content: center; }
+.platforms { margin-top: 40px; }
+.platforms > * + * { border-top: 1px solid var(--edge); }
+.platform {
+    display: grid;
+    grid-template-columns: 18% 1fr auto;
+    align-items: center;
+    gap: 4%;
+    padding-block: 20px;
+    font: inherit;
+    text-wrap: pretty;
+}
+.platform strong { font-size: 1.5rem; font-weight: 590; letter-spacing: -.025em; }
+.platform span, .guide { font-size: 1.125rem; color: var(--text); }
+.platform span:last-child { font-size: 1rem; font-weight: 540; }
+summary.platform span:last-child { display: flex; align-items: center; gap: 10px; color: var(--blue); }
+summary.platform:hover strong { color: var(--blue); }
+.guide { margin: 12px 0 28px 22%; max-width: 66ch; }
+.platforms ol { padding-left: 1.3em; }
+.platforms li + li { margin-top: .55em; }
+.commands {
+    margin-block: 14px;
+    padding: 14px 18px;
+    font-size: .92rem;
+    line-height: 1.65;
+    color: var(--ink);
+    background: #f0f5ff;
+    border-radius: 8px;
+    overflow-wrap: anywhere;
+}
+.commands code { display: block; padding-left: 2ch; text-indent: -2ch; }
 footer { gap: 30px; padding-block: 25px; border-top: 1px solid var(--edge); }
 footer .brand { margin-right: auto; font-size: 1.5rem; }
 
@@ -394,8 +426,13 @@ footer .brand { margin-right: auto; font-size: 1.5rem; }
     .line { margin-inline: 2px; }
     .line svg { width: 28px; height: 28px; padding: 4px; }
     summary { font-size: 1.1rem; }
-    .platforms { flex-direction: column; gap: 12px; }
-    .platforms .button { width: min(100%, 290px); }
+    .platforms { margin-top: 20px; }
+    .platform { grid-template-columns: 1fr auto; gap: 4px 10px; padding-block: 14px 22px; }
+    .platform strong { font-size: 1.25rem; }
+    .guide { margin-left: 0; font-size: 1.03rem; }
+    .commands { padding: 12px; font-size: .85rem; }
+    .platform span { grid-column: 1 / -1; font-size: 1.03rem; }
+    .platform span:last-child { grid-area: 1 / 2; font-size: .94rem; }
     footer { font-size: .91rem; flex-wrap: wrap; gap: 8px 16px; }
     footer .brand { flex-basis: 100%; justify-content: start; }
     footer a:last-child { margin-left: auto; }
