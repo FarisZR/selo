@@ -46,7 +46,10 @@ def device(root, name):
                 time.sleep(0.1)
             # Read after writing in the same process, before cached D-Bus signals arrive.
             assert f"Device: {name}" in cli("config", "--name", name)
-            assert "Calls: off" in cli("config", "--calls", "off")
+            cli("config", "--notifications", "off")
+            changed = cli("config", "--calls", "off")
+            assert "Calls: off" in changed and "Notifications: off" in changed
+            cli("config", "--notifications", "on")
             assert "Calls: on" in cli("config", "--calls", "on")
             yield cli, env
 

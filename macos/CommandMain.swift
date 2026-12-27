@@ -24,6 +24,7 @@ enum CommandMain {
             }
             return (remote, events)
         }
+        if ProcessInfo.processInfo.environment["SELO_NO_LAUNCH"] == "1" { return try probe() }
         if let remote = try? probe() { return remote }
         // Only the containing app can register the launch agent on first use.
         let executable = (Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])).resolvingSymlinksInPath()

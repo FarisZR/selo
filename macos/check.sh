@@ -46,8 +46,8 @@ if [[ ${1:-} = --launch ]]; then
     kill "$pid"
     wait "$pid" || true
     trap - EXIT
-    "$cli" devices --json
-    if kill -0 "$pid" 2>/dev/null; then exit 1; fi
+    # Fail if this command needs to relaunch the GUI to reach the agent.
+    SELO_NO_LAUNCH=1 "$cli" devices --json
 fi
 
 macos/screenshots.sh

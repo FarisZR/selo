@@ -165,10 +165,15 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
             if let output {
                 AudioObjectRemovePropertyListenerBlock(output, &muteAddress, .main, muteChanged)
             }
-            output = next
-            if let next, isMuted(next) == false, setMuted(next, true) {
-                muted.insert(next)
-                AudioObjectAddPropertyListenerBlock(next, &muteAddress, .main, muteChanged)
+            output = nil
+            if let next, let alreadyMuted = isMuted(next) {
+                if alreadyMuted {
+                    output = next
+                } else if setMuted(next, true) {
+                    output = next
+                    muted.insert(next)
+                    AudioObjectAddPropertyListenerBlock(next, &muteAddress, .main, muteChanged)
+                }
             }
         }
         for device in muted where device != next {

@@ -14,7 +14,7 @@ private final class Session: NSObject, AgentProtocol {
 final class Agent: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
     private let clients = NSHashTable<NSXPCConnection>.weakObjects()
     private let queue = DispatchQueue(label: "Selo.events")
-    private let pairing = Pairing()
+    private let invitations = Invitations()
     private var engine: Selo!
 
     static func main() {
@@ -46,7 +46,7 @@ final class Agent: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
 
     func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
         guard connection.effectiveUserIdentifier == geteuid() else { return false }
-        let session = AgentSession(engine, version: buildVersion, pairing: pairing) { [weak self] in self?.publish($0) }
+        let session = AgentSession(engine, version: buildVersion, invitations: invitations) { [weak self] in self?.publish($0) }
         connection.exportedInterface = NSXPCInterface(with: AgentProtocol.self)
         connection.exportedObject = Session(session)
         connection.remoteObjectInterface = NSXPCInterface(with: ObserverProtocol.self)

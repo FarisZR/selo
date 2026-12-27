@@ -62,9 +62,9 @@ enum EngineSmoke {
         precondition(help.contains("send-once") && help.contains("--json"))
         let empty = try cli("devices", "--json")
         precondition(empty == "[]")
-        let pairing = Pairing()
-        let first = AgentSession(mac, version: "1.0.0", pairing: pairing) { _ in }
-        let second = AgentSession(mac, pairing: pairing) { _ in }
+        let invitations = Invitations()
+        let first = AgentSession(mac, version: "1.0.0", invitations: invitations) { _ in }
+        let second = AgentSession(mac, invitations: invitations) { _ in }
         let window = Remote { try first.reply($0) }
         let terminal = Remote { try second.reply($0) }
         let version = try window.call(.version, as: String.self)
@@ -77,14 +77,24 @@ enum EngineSmoke {
             try terminal.perform(.startPairing)
             throw Failure("Replaced another session's pairing code")
         } catch is Problem {}
+        let oneTime = try window.call(.receive, as: ReceiveCode.self)
+        try terminal.perform(.stopReceiving(oneTime.id))
+        do {
+            try terminal.perform(.receive)
+            throw Failure("Replaced another session's one-time code")
+        } catch is Problem {}
         first.close()
+        _ = try terminal.call(.receive, as: ReceiveCode.self)
         try terminal.perform(.startPairing)
         second.close()
         _ = try cli("pair", phone.startPairing())
         let peer = mac.devices()[0]
         let devices = try cli("devices", "--json")
         precondition(devices.contains(peer.id) && devices.contains("Phone"))
+        _ = try cli("config", "--notifications", "off")
         let config = try cli("config", "--calls", "off")
+        precondition(!mac.features().notifications && mac.features().clipboard)
+        _ = try cli("config", "--notifications", "on")
         precondition(config.contains("Calls: off") && !mac.features().calls)
         _ = try cli("config", "--calls", "on")
         do {

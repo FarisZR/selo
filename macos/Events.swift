@@ -31,6 +31,8 @@ final class Events: Listener {
 }
 
 extension Transfer {
+    var inProgress: Bool { phase == .active || phase == .connecting }
+
     var finished: Bool {
         phase == .done || phase == .cancelled || phase == .failed
     }

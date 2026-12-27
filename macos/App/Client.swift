@@ -50,6 +50,7 @@ final class Client: ObservableObject {
     var showWindow: () -> Void = {}
     private let worker = DispatchQueue(label: "Selo.engine", qos: .userInitiated)
     private var engine: Remote?
+    private var connectionID = UUID()
     private var stopping = false
     private var statusTask: Task<Void, Never>?
     private var clipboardTimer: Timer?
@@ -79,18 +80,29 @@ final class Client: ObservableObject {
     }
 
     private func connect() {
-        worker.async {
+        let id = UUID()
+        connectionID = id
+        // Hold events behind the initial snapshot only. Pairing can block the request worker.
+        let events = DispatchQueue(label: "Selo.incoming", qos: .userInitiated)
+        events.async {
             let connection = AgentConnection(events: { [weak self] event in
-                self?.worker.async { DispatchQueue.main.async { self?.handle(event) } }
+                events.async { [weak self] in
+                    DispatchQueue.main.async {
+                        guard let self, self.connectionID == id, self.ready else { return }
+                        self.handle(event)
+                    }
+                }
             }, disconnected: { [weak self] in
-                DispatchQueue.main.async {
-                    guard let self, self.ready, !self.stopping else { return }
-                    self.ready = false
-                    self.engine = nil
-                    self.clipboardTimer?.invalidate()
-                    self.clipboardTimer = nil
-                    self.alerts.stop()
-                    self.start()
+                events.async { [weak self] in
+                    DispatchQueue.main.async {
+                        guard let self, self.connectionID == id, self.ready, !self.stopping else { return }
+                        self.ready = false
+                        self.engine = nil
+                        self.clipboardTimer?.invalidate()
+                        self.clipboardTimer = nil
+                        self.alerts.stop()
+                        self.start()
+                    }
                 }
             })
             do {
@@ -100,7 +112,7 @@ final class Client: ObservableObject {
                 }
                 let snapshot = try engine.call(.snapshot, as: Snapshot.self)
                 DispatchQueue.main.async {
-                    guard !self.stopping else { return }
+                    guard self.connectionID == id, !self.stopping else { return }
                     self.engine = engine
                     self.name = snapshot.name
                     self.relay = snapshot.relay
@@ -112,6 +124,9 @@ final class Client: ObservableObject {
                     fflush(stdout)
                     self.updateClipboard()
                     self.alerts.start(self)
+                    #if SPARKLE
+                    self.updates.resumeIfIdle()
+                    #endif
                 }
             } catch {
                 DispatchQueue.main.async { self.startupFailure = message(error) }
@@ -131,7 +146,7 @@ final class Client: ObservableObject {
 
     func run<T>(_ work: @escaping (Remote) throws -> T, then finish: @escaping (T) -> Void = { _ in },
                 failed: @escaping () -> Void = {}) {
-        guard let engine else { return }
+        guard let engine else { failed(); return }
         worker.async {
             do {
                 let value = try work(engine)
@@ -195,10 +210,12 @@ final class Client: ObservableObject {
                     transfers.remove(at: i)
                 }
             }
-            #if SPARKLE
-            updates.resumeIfIdle()
-            #endif
-            if item.finished || item.phase == .waiting { alerts.transfer(item) }
+            if item.finished || item.phase == .waiting {
+                alerts.transfer(item)
+                #if SPARKLE
+                updates.resumeIfIdle()
+                #endif
+            }
         case .clipboard(let event):
             if allows(event.deviceId, \.clipboard), canSync(event.text) { copy(event.text) }
         case .notification(let event):
@@ -218,14 +235,12 @@ final class Client: ObservableObject {
     }
 
     func save(_ value: Features, device: String?) {
-        if let device {
-            run { try $0.perform(.features(value, device)) }
-        } else {
+        if device == nil {
             features = value
             updateClipboard()
             alerts.checkCalls()
-            run { try $0.perform(.features(value, nil)) }
         }
+        run { try $0.perform(.features(value.clipboard, value.notifications, value.calls, device)) }
     }
 
     func chooseFiles(for ids: [String] = []) {

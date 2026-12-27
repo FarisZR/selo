@@ -44,6 +44,14 @@ pub struct CliFeatures {
     pub calls: bool,
 }
 
+#[derive(Default, PartialEq)]
+#[cfg_attr(feature = "swift", derive(uniffi::Record))]
+pub struct CliChanges {
+    pub clipboard: Option<bool>,
+    pub notifications: Option<bool>,
+    pub calls: Option<bool>,
+}
+
 #[cfg_attr(feature = "swift", derive(uniffi::Record))]
 pub struct CliSettings {
     pub name: String,
@@ -107,7 +115,7 @@ pub trait CliClient {
         device: Option<String>,
         name: Option<String>,
         relay: Option<String>,
-        features: Option<CliFeatures>,
+        features: Option<CliChanges>,
         mute: Option<bool>,
     ) -> Result<(), CliError>;
     fn apps(&self, id: String) -> Result<CliApps, CliError>;

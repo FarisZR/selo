@@ -5,8 +5,8 @@ use crate::{
 use anyhow::{Result, bail};
 use futures_util::StreamExt;
 use selo_commands::{
-    Args, CliApp, CliApps, CliClient, CliDevice, CliError, CliEvent, CliFeatures, CliSettings,
-    CliTransfer, Command, Invitation, Parser,
+    Args, CliApp, CliApps, CliChanges, CliClient, CliDevice, CliError, CliEvent, CliFeatures,
+    CliSettings, CliTransfer, Command, Invitation, Parser,
 };
 use std::collections::HashMap;
 use std::{cell::RefCell, process::ExitCode, time::Duration};
@@ -336,7 +336,7 @@ impl CliClient for Linux<'_> {
         device: Option<String>,
         name: Option<String>,
         relay: Option<String>,
-        features: Option<CliFeatures>,
+        features: Option<CliChanges>,
         mute: Option<bool>,
     ) -> Result<(), CliError> {
         let p = &self.proxy;
@@ -348,11 +348,24 @@ impl CliClient for Linux<'_> {
         }
         if let Some(f) = features {
             if let Some(id) = device {
-                self.call(p.set_device_features(&id, f.clipboard, f.notifications, f.calls))?;
+                // The per-device D-Bus method still takes all three switches.
+                let (clipboard, notifications, calls) = self.call(p.get_device_features(&id))?;
+                self.call(p.set_device_features(
+                    &id,
+                    f.clipboard.unwrap_or(clipboard),
+                    f.notifications.unwrap_or(notifications),
+                    f.calls.unwrap_or(calls),
+                ))?;
             } else {
-                self.call(p.set_clipboard_sync(f.clipboard))?;
-                self.call(p.set_notification_sync(f.notifications))?;
-                self.call(p.set_call_alerts(f.calls))?;
+                if let Some(value) = f.clipboard {
+                    self.call(p.set_clipboard_sync(value))?;
+                }
+                if let Some(value) = f.notifications {
+                    self.call(p.set_notification_sync(value))?;
+                }
+                if let Some(value) = f.calls {
+                    self.call(p.set_call_alerts(value))?;
+                }
             }
         }
         if let Some(mute) = mute {

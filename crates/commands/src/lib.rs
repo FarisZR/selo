@@ -186,24 +186,17 @@ pub fn run(args: Args, client: &dyn CliClient) -> Result<String> {
                 Some(label) => Some(pick(&client.devices()?, Some(&label))?.id.clone()),
                 None => None,
             };
-            let mut settings = client.settings(device.clone())?;
-            let old = settings.features;
-            let features = CliFeatures {
-                clipboard: clipboard.map(enabled).unwrap_or(old.clipboard),
-                notifications: notifications.map(enabled).unwrap_or(old.notifications),
-                calls: calls.map(enabled).unwrap_or(old.calls),
+            let changes = CliChanges {
+                clipboard: clipboard.map(enabled),
+                notifications: notifications.map(enabled),
+                calls: calls.map(enabled),
             };
+            let changes = (changes != CliChanges::default()).then_some(changes);
             let relay = relay.map(|s| if s == "default" { String::new() } else { s });
-            if name.is_some() || relay.is_some() || features != old || mute.is_some() {
-                client.configure(
-                    device.clone(),
-                    name,
-                    relay,
-                    (features != old).then_some(features),
-                    mute,
-                )?;
-                settings = client.settings(device.clone())?;
+            if name.is_some() || relay.is_some() || changes.is_some() || mute.is_some() {
+                client.configure(device.clone(), name, relay, changes, mute)?;
             }
+            let settings = client.settings(device.clone())?;
             let mut out = if device.is_some() {
                 format!("Sharing with {}:", settings.name)
             } else {

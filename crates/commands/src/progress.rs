@@ -1,5 +1,5 @@
 use crate::{CliClient, CliEvent};
-use anyhow::{Result, bail, ensure};
+use anyhow::{Result, bail};
 use std::{
     collections::HashSet,
     io::{IsTerminal, Write},
@@ -81,7 +81,17 @@ pub fn follow(
             _ => {}
         }
     }
-    ensure!(errors.is_empty(), "{}", errors.join("\n"));
+    report(successes, errors, json)
+}
+
+fn report(mut successes: Vec<String>, errors: Vec<String>, json: bool) -> Result<String> {
+    if !errors.is_empty() {
+        if json {
+            bail!("{}", errors.join("\n"));
+        }
+        successes.extend(errors);
+        bail!("{}", successes.join("\n"));
+    }
     Ok(successes.join("\n"))
 }
 
@@ -98,4 +108,19 @@ fn size(bytes: u64) -> String {
     } else {
         format!("{value:.1} {unit}")
     }
+}
+
+#[test]
+fn partial_delivery_reports_both_recipients_and_fails() {
+    let send = |json| {
+        report(
+            vec!["Sent to Laptop".into()],
+            vec!["Phone: full".into()],
+            json,
+        )
+        .unwrap_err()
+        .to_string()
+    };
+    assert_eq!(send(false), "Sent to Laptop\nPhone: full");
+    assert_eq!(send(true), "Phone: full");
 }

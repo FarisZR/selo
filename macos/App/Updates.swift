@@ -19,22 +19,27 @@ final class Updates: NSObject, ObservableObject, SPUUpdaterDelegate {
 
     func check() { controller.checkForUpdates(nil) }
 
-    private var busy: Bool {
-        client?.transfers.contains { $0.phase == .active || $0.phase == .connecting } == true
-    }
-
     func updater(_ updater: SPUUpdater, shouldPostponeRelaunchForUpdate item: SUAppcastItem,
                  untilInvokingBlock installHandler: @escaping () -> Void) -> Bool {
-        guard busy else { return false }
         deferred = installHandler
-        client?.flash("Selo will update when transfers finish.")
+        resumeIfIdle()
         return true
     }
 
     func resumeIfIdle() {
-        guard let install = deferred, !busy else { return }
-        deferred = nil
-        install()
+        guard deferred != nil, let client, client.ready else { return }
+        if client.transfers.contains(where: { $0.inProgress }) {
+            client.flash("Selo will update when transfers finish.")
+            return
+        }
+        // A CLI transfer can already be running before its event reaches this window.
+        client.run({ try $0.call(.transfers, as: [Transfer].self) }, then: { [weak self] transfers in
+            guard let self, let install = self.deferred, client.ready,
+                  !transfers.contains(where: { $0.inProgress }),
+                  !client.transfers.contains(where: { $0.inProgress }) else { return }
+            self.deferred = nil
+            install()
+        })
     }
 }
 

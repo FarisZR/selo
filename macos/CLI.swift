@@ -108,13 +108,12 @@ final class CLI: CliClient, @unchecked Sendable {
                            features: features, muteOnCall: nil)
     }
 
-    func configure(device: String?, name: String?, relay: String?, features: CliFeatures?, mute: Bool?) throws {
+    func configure(device: String?, name: String?, relay: String?, features: CliChanges?, mute: Bool?) throws {
         try request { service in
             if let relay { try service.perform(.relay(relay)) }
             if let name { try service.perform(.name(name)) }
             if let f = features {
-                let value = Features(clipboard: f.clipboard, notifications: f.notifications, calls: f.calls)
-                try service.perform(.features(value, device))
+                try service.perform(.features(f.clipboard, f.notifications, f.calls, device))
             }
         }
     }

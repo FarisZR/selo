@@ -23,7 +23,7 @@ enum Request: Codable {
     case version, snapshot, devices, transfers, clear, wake
     case send([String], [String], String, String?)
     case cancel(String)
-    case name(String), relay(String), features(Features, String?)
+    case name(String), relay(String), features(Bool?, Bool?, Bool?, String?)
     case clipboard(String, [String]?), latestClipboard
     case pair(String), unpair(String), startPairing, stopPairing
     case receive, stopReceiving(String)
@@ -44,11 +44,31 @@ struct Remote: Sendable {
     }
 }
 
-// The engine accepts one pairing secret at a time. Closing a CLI session
-// must never invalidate the code in another window.
-final class Pairing: @unchecked Sendable {
+// Each kind of code has one slot in the engine, shared by the window and CLI.
+final class Invitations: @unchecked Sendable {
     private let lock = NSLock()
     private var owner: UUID?
+    private var receiving: (session: UUID, id: String, expires: ContinuousClock.Instant)?
+
+    func receive(_ engine: Selo, for session: UUID) throws -> ReceiveCode {
+        try lock.withLock {
+            if let current = receiving, current.session != session, current.expires > .now,
+               !engine.transfers().contains(where: { $0.id == current.id }) {
+                throw Problem("Close the other one-time code first.")
+            }
+            let code = try engine.startReceiving()
+            receiving = (session, code.id, .now + .seconds(600))
+            return code
+        }
+    }
+
+    func stopReceiving(_ engine: Selo, for session: UUID, id: String? = nil) {
+        lock.withLock {
+            guard let current = receiving, current.session == session, id == nil || current.id == id else { return }
+            engine.stopReceiving(id: current.id)
+            receiving = nil
+        }
+    }
 
     func start(_ engine: Selo, for session: UUID) throws -> ReceiveCode {
         try lock.withLock {
@@ -69,26 +89,23 @@ final class Pairing: @unchecked Sendable {
 }
 
 final class AgentSession: @unchecked Sendable {
+    private static let featureLock = NSLock()
     private let engine: Selo
     private let emit: @Sendable (Event) -> Void
-    private var receiving: String?
-    private let pairing: Pairing
+    private let invitations: Invitations
     private let id = UUID()
     private let version: String
-    private let lock = NSLock()
 
-    init(_ engine: Selo, version: String = "", pairing: Pairing = Pairing(), emit: @escaping @Sendable (Event) -> Void) {
+    init(_ engine: Selo, version: String = "", invitations: Invitations = Invitations(), emit: @escaping @Sendable (Event) -> Void) {
         self.engine = engine
         self.version = version
-        self.pairing = pairing
+        self.invitations = invitations
         self.emit = emit
     }
 
     func close() {
-        lock.withLock {
-            pairing.stop(engine, for: id)
-            if let receiving { engine.stopReceiving(id: receiving); self.receiving = nil }
-        }
+        invitations.stop(engine, for: id)
+        invitations.stopReceiving(engine, for: id)
     }
 
     func reply(_ data: Data) throws -> Data {
@@ -125,9 +142,21 @@ final class AgentSession: @unchecked Sendable {
             try engine.setRelayUrl(url: url)
             emit(.settings(engine.name(), engine.relayUrl(), engine.features()))
             return try encoder.encode(engine.relayUrl())
-        case .features(let value, let device):
-            if let device { try engine.setDeviceFeatures(device: device, features: value) }
-            else { engine.setFeatures(features: value); emit(.settings(engine.name(), engine.relayUrl(), value)) }
+        case .features(let clipboard, let notifications, let calls, let device):
+            try Self.featureLock.withLock {
+                var value = engine.features()
+                if let device {
+                    guard let peer = engine.devices().first(where: { $0.id == device }) else {
+                        throw Problem("Device no longer paired.")
+                    }
+                    value = peer.share
+                }
+                if let clipboard { value.clipboard = clipboard }
+                if let notifications { value.notifications = notifications }
+                if let calls { value.calls = calls }
+                if let device { try engine.setDeviceFeatures(device: device, features: value) }
+                else { engine.setFeatures(features: value); emit(.settings(engine.name(), engine.relayUrl(), value)) }
+            }
         case .clipboard(let text, let ids):
             guard canSync(text) else { throw Problem("Choose text under 256 KB without Selo invitations.") }
             if let ids {
@@ -137,19 +166,10 @@ final class AgentSession: @unchecked Sendable {
         case .latestClipboard: return try encoder.encode(engine.latestClipboard()?.text)
         case .pair(let link): return try encoder.encode(engine.pair(link: link))
         case .unpair(let device): try engine.unpair(device: device)
-        case .startPairing: return try encoder.encode(pairing.start(engine, for: id))
-        case .stopPairing: pairing.stop(engine, for: id)
-        case .receive:
-            return try lock.withLock {
-                let code = try engine.startReceiving()
-                receiving = code.id
-                return try encoder.encode(code)
-            }
-        case .stopReceiving(let id):
-            lock.withLock {
-                engine.stopReceiving(id: id)
-                if receiving == id { receiving = nil }
-            }
+        case .startPairing: return try encoder.encode(invitations.start(engine, for: id))
+        case .stopPairing: invitations.stop(engine, for: id)
+        case .receive: return try encoder.encode(invitations.receive(engine, for: id))
+        case .stopReceiving(let code): invitations.stopReceiving(engine, for: id, id: code)
         case .apps(let id): return try encoder.encode(engine.notificationApps(device: id))
         case .filter(let device, let app, let enabled):
             try engine.setNotificationApp(device: device, app: app, enabled: enabled)

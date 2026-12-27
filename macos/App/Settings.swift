@@ -5,6 +5,7 @@ struct Preferences: View {
     @ObservedObject var client: Client
     @AppStorage("settingsPane") private var pane = 0
     @State private var savingName = false
+    @State private var retryName = false
     @State private var savingRelay = false
     @State private var installation: String?
     @State private var name = ""
@@ -84,9 +85,12 @@ struct Preferences: View {
         .formStyle(.grouped)
         .frame(width: 480, height: 350)
         .disabled(!client.ready)
-        .onChange(of: client.name) { if editing != .name { name = client.name } }
+        .onChange(of: client.name) { if editing != .name && !savingName && !retryName { name = client.name } }
         .onChange(of: client.relay) { if editing != .relay { relay = client.relay } }
-        .onChange(of: client.ready, initial: true) { name = client.name; relay = client.relay }
+        .onChange(of: client.ready, initial: true) {
+            if !savingName && !retryName { name = client.name }
+            relay = client.relay
+        }
     }
 
     private func installCLI() {
@@ -107,12 +111,14 @@ struct Preferences: View {
         switch field {
         case .name:
             guard !savingName else { return }
+            retryName = false
             let value = name.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !value.isEmpty, value != client.name else { name = client.name; return }
             savingName = true
             client.run({ engine in
                 try engine.call(.name(value), as: String.self)
-            }, then: { client.name = $0; name = $0; savingName = false })
+            }, then: { client.name = $0; name = $0; savingName = false },
+                failed: { savingName = false; retryName = true })
         case .relay:
             let value = relay.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !savingRelay, value != client.relay else { return }
