@@ -99,14 +99,31 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ github.event_name == 'pull_request' && 'aarch64-linux-android' || 'aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android' }}
-      - uses: Swatinem/rust-cache@v2
+      - if: github.event_name == 'push'
+        uses: Swatinem/rust-cache@v2
+      - if: github.event_name == 'pull_request'
+        id: toolchain
+        run: |
+          ndk=${ANDROID_NDK_HOME:-$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)}
+          echo "version=$(rustc -V | cut -d' ' -f2)-$(basename "$ndk")" >> "$GITHUB_OUTPUT"
+      - if: github.event_name == 'pull_request'
+        name: Reuse ARM64 library and Kotlin bindings
+        id: native
+        uses: actions/cache@v5
+        with:
+          path: android/app/build/generated/native/debug
+          key: android-arm64-debug-${{ steps.toolchain.outputs.version }}-${{ hashFiles('Cargo.*', 'crates/engine/src/**', 'crates/engine/Cargo.toml', 'crates/ffi/**', 'android/native.sh', 'android/app/build.gradle.kts') }}
       - uses: gradle/actions/setup-gradle@v4
       - if: github.event_name == 'pull_request'
         name: Check one debug ABI
         run: |
-          mkdir -p ../.cargo
-          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> ../.cargo/config.toml
-          ./gradlew -Pselo.abis=arm64-v8a assembleDebug lintDebug
+          if [[ "${{ steps.native.outputs.cache-hit }}" == true ]]; then
+            set -- -x buildNativeDebug
+          else
+            mkdir -p ../.cargo
+            printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> ../.cargo/config.toml
+          fi
+          ./gradlew -Pselo.abis=arm64-v8a assembleDebug lintDebug "$@"
         working-directory: android
       - if: github.event_name == 'push'
         run: ./gradlew assembleRelease lintRelease
