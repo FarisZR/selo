@@ -661,6 +661,9 @@ export default class SeloExtension extends Extension {
         this._lastRemoteClip = null;
         if (isEcho || !this._clipboardSync || text.length > MAX_CLIPBOARD)
             return;
+        // A copied invitation grants access only to its intended recipient.
+        if (text.startsWith('selo://receive/') || text.startsWith('selo://pair/'))
+            return;
         this._pushClipboard(text, false);
     }
 

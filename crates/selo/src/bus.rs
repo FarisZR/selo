@@ -74,6 +74,8 @@ pub async fn session_connection() -> Result<Connection> {
 pub type Dict = HashMap<String, OwnedVariant>;
 /// Id, name, kind, connected.
 pub type DeviceRow = (String, String, String, bool);
+/// App id, display name, allowed on this computer.
+pub type NotificationAppRow = (String, String, bool);
 
 /// The engine silently skips longer texts, which is right for something that
 /// was merely copied but not for something the user asked to send.
@@ -129,6 +131,17 @@ fn check_clipboard(text: &str) -> fdo::Result<()> {
         ));
     }
     Ok(())
+}
+
+fn qr_modules(link: &str) -> fdo::Result<(u32, Vec<u8>)> {
+    let code = qrcode::QrCode::with_error_correction_level(link, qrcode::EcLevel::L)
+        .map_err(|e| fdo::Error::Failed(e.to_string()))?;
+    let modules = code
+        .to_colors()
+        .iter()
+        .map(|c| u8::from(*c == qrcode::Color::Dark))
+        .collect();
+    Ok((code.width() as u32, modules))
 }
 
 #[interface(name = "io.github.fariszr.Selo1")]
@@ -227,15 +240,56 @@ impl Service {
     /// byte per module, 1 for dark.
     async fn start_pairing(&self) -> fdo::Result<(String, u32, Vec<u8>)> {
         let link = self.engine.start_pairing().await.map_err(failed)?;
-        let code = qrcode::QrCode::with_error_correction_level(&link, qrcode::EcLevel::L)
-            .map_err(|e| fdo::Error::Failed(e.to_string()))?;
-        let modules = code
-            .to_colors()
-            .iter()
-            .map(|c| u8::from(*c == qrcode::Color::Dark))
-            .collect();
-        Ok((link, code.width() as u32, modules))
+        let (width, modules) = qr_modules(&link)?;
+        Ok((link, width, modules))
     }
+
+    async fn start_receiving(&self) -> fdo::Result<(String, String, u32, Vec<u8>)> {
+        let (link, id) = self.engine.start_receiving().await.map_err(failed)?;
+        let (width, modules) = qr_modules(&link)?;
+        Ok((link, id, width, modules))
+    }
+
+    fn stop_receiving(&self, id: &str) {
+        self.engine.stop_receiving(id);
+    }
+
+    async fn send_once(
+        &self,
+        link: String,
+        files: Vec<String>,
+        text: String,
+    ) -> fdo::Result<String> {
+        if files.is_empty() {
+            return self
+                .engine
+                .send_once(&link, Vec::new(), Some(text))
+                .map_err(failed);
+        }
+        if !text.is_empty() {
+            return Err(fdo::Error::InvalidArgs(
+                "Choose either files or text".into(),
+            ));
+        }
+        let paths = local_paths(&files)?;
+        let engine = self.engine.clone();
+        blocking(move || engine.send_paths_once(&link, &paths)).await
+    }
+
+    fn get_relay(&self) -> String {
+        self.engine.relay_url()
+    }
+
+    async fn set_relay(&self, url: &str) -> fdo::Result<()> {
+        self.engine.set_relay_url(url).await.map_err(failed)
+    }
+
+    fn get_relay_warning(&self) -> String {
+        self.engine.relay_warning().unwrap_or_default()
+    }
+
+    #[zbus(signal)]
+    pub async fn relay_warning(emitter: &SignalEmitter<'_>, message: &str) -> zbus::Result<()>;
 
     fn stop_pairing(&self) {
         self.engine.stop_pairing();
@@ -249,6 +303,38 @@ impl Service {
     async fn unpair(&self, device_id: &str) -> fdo::Result<()> {
         self.engine.unpair(device(device_id)?).await;
         Ok(())
+    }
+
+    fn get_notification_apps(
+        &self,
+        device_id: &str,
+    ) -> fdo::Result<(bool, Vec<NotificationAppRow>)> {
+        let filter = self
+            .engine
+            .notification_apps(device(device_id)?)
+            .map_err(failed)?;
+        let rows = filter
+            .apps
+            .into_iter()
+            .map(|(id, (name, allowed))| (id, name, allowed))
+            .collect();
+        Ok((!filter.block_new, rows))
+    }
+
+    /// An empty app id sets the default and resets all overrides.
+    fn set_notification_app(
+        &self,
+        device_id: &str,
+        app_id: &str,
+        enabled: bool,
+    ) -> fdo::Result<()> {
+        self.engine
+            .set_notification_app(
+                device(device_id)?,
+                (!app_id.is_empty()).then_some(app_id),
+                enabled,
+            )
+            .map_err(failed)
     }
 
     fn get_device_features(&self, device_id: &str) -> fdo::Result<(bool, bool, bool)> {

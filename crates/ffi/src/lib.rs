@@ -96,6 +96,7 @@ pub struct ClipboardEvent {
 #[derive(uniffi::Record)]
 pub struct RemoteNotification {
     pub id: String,
+    pub app_id: String,
     pub app: String,
     pub title: String,
     pub text: String,
@@ -132,35 +133,10 @@ pub struct CallEvent {
     pub call: CallAlert,
 }
 
-/// News that arrived whole inside a push.
-#[derive(uniffi::Enum)]
-pub enum WakeInlineEvent {
-    Clipboard {
-        from_id: String,
-        from_name: String,
-        id: String,
-        text: String,
-        timestamp_ms: u64,
-    },
-    Notification {
-        from_id: String,
-        from_name: String,
-        notification: RemoteNotification,
-    },
-    NotificationDismiss {
-        from_id: String,
-        id: String,
-    },
-    Call {
-        from_id: String,
-        from_name: String,
-        call: CallAlert,
-    },
-}
-
 #[uniffi::export(with_foreign)]
 pub trait Listener: Send + Sync {
     fn on_devices_changed(&self);
+    fn on_relay_warning(&self, message: String);
     fn on_paired(&self, device: Device);
     /// Devices were removed; register for push again with the new key.
     fn on_wake_key_changed(&self);
@@ -171,6 +147,31 @@ pub trait Listener: Send + Sync {
     fn on_notification_dismissed(&self, device_id: String, id: String);
     fn on_call(&self, event: CallEvent);
     fn on_features_changed(&self, features: Features);
+}
+
+fn dispatch(listener: &dyn Listener, event: Event) {
+    match event {
+        Event::RelayWarning(message) => listener.on_relay_warning(message),
+        Event::PeersChanged => listener.on_devices_changed(),
+        Event::Paired(peer) => listener.on_paired(peer.into()),
+        Event::WakeKeyChanged => listener.on_wake_key_changed(),
+        Event::Transfer(t) => listener.on_transfer((*t).clone().into()),
+        Event::Clipboard(e) => listener.on_clipboard(e.into()),
+        Event::Notification(e) => listener.on_notification(NotificationEvent {
+            device_id: e.peer.to_string(),
+            device_name: e.peer_name,
+            notification: e.notification.into(),
+        }),
+        Event::NotificationDismissed { peer, id } => {
+            listener.on_notification_dismissed(peer.to_string(), id);
+        }
+        Event::Call(e) => listener.on_call(CallEvent {
+            device_id: e.peer.to_string(),
+            device_name: e.peer_name,
+            call: e.call.into(),
+        }),
+        Event::FeaturesChanged(f) => listener.on_features_changed(f.into()),
+    }
 }
 
 #[derive(uniffi::Object)]
@@ -224,25 +225,7 @@ impl Selo {
         runtime.spawn(async move {
             loop {
                 match events.recv().await {
-                    Ok(Event::PeersChanged) => listener.on_devices_changed(),
-                    Ok(Event::Paired(peer)) => listener.on_paired(peer.into()),
-                    Ok(Event::WakeKeyChanged) => listener.on_wake_key_changed(),
-                    Ok(Event::Transfer(t)) => listener.on_transfer((*t).clone().into()),
-                    Ok(Event::Clipboard(e)) => listener.on_clipboard(e.into()),
-                    Ok(Event::Notification(e)) => listener.on_notification(NotificationEvent {
-                        device_id: e.peer.to_string(),
-                        device_name: e.peer_name,
-                        notification: e.notification.into(),
-                    }),
-                    Ok(Event::NotificationDismissed { peer, id }) => {
-                        listener.on_notification_dismissed(peer.to_string(), id);
-                    }
-                    Ok(Event::Call(e)) => listener.on_call(CallEvent {
-                        device_id: e.peer.to_string(),
-                        device_name: e.peer_name,
-                        call: e.call.into(),
-                    }),
-                    Ok(Event::FeaturesChanged(f)) => listener.on_features_changed(f.into()),
+                    Ok(event) => dispatch(listener.as_ref(), event),
                     Err(RecvError::Lagged(_)) => {}
                     Err(RecvError::Closed) => break,
                 }
@@ -257,6 +240,14 @@ impl Selo {
 
     pub fn name(&self) -> String {
         self.engine.name()
+    }
+
+    pub fn relay_url(&self) -> String {
+        self.engine.relay_url()
+    }
+
+    pub fn set_relay_url(&self, url: String) -> Result<()> {
+        Ok(self.runtime.block_on(self.engine.set_relay_url(&url))?)
     }
 
     pub fn set_name(&self, name: String) {
@@ -274,23 +265,12 @@ impl Selo {
     }
 
     pub fn set_features(&self, features: Features) {
-        self.engine.set_features(engine::Features {
-            clipboard: features.clipboard,
-            notifications: features.notifications,
-            calls: features.calls,
-        });
+        self.engine.set_features(features.into());
     }
 
     pub fn set_device_features(&self, device: String, features: Features) -> Result<()> {
-        let id = parse_id(&device)?;
-        self.engine.set_peer_features(
-            id,
-            engine::Features {
-                clipboard: features.clipboard,
-                notifications: features.notifications,
-                calls: features.calls,
-            },
-        )?;
+        self.engine
+            .set_peer_features(parse_id(&device)?, features.into())?;
         Ok(())
     }
 
@@ -308,6 +288,27 @@ impl Selo {
 
     pub fn clear_finished(&self) {
         self.engine.clear_finished();
+    }
+
+    pub fn start_receiving(&self) -> Result<ReceiveCode> {
+        let (link, id) = self.runtime.block_on(self.engine.start_receiving())?;
+        Ok(ReceiveCode { link, id })
+    }
+
+    pub fn stop_receiving(&self, id: String) {
+        self.engine.stop_receiving(&id);
+    }
+
+    #[cfg(unix)]
+    pub fn send_once(
+        &self,
+        code: String,
+        files: Vec<OpenFile>,
+        text: Option<String>,
+    ) -> Result<String> {
+        let sources = self.open_sources(files)?;
+        let _guard = self.runtime.enter();
+        Ok(self.engine.send_once(&code, sources, text)?)
     }
 
     pub fn start_pairing(&self) -> Result<String> {
@@ -347,34 +348,8 @@ impl Selo {
         devices: Vec<String>,
         files: Vec<OpenFile>,
     ) -> Result<Vec<String>> {
-        use std::os::fd::{FromRawFd, OwnedFd};
-        // Take ownership of every descriptor before anything can fail.
-        // SAFETY: the caller hands over detached descriptors.
-        let files: Vec<_> = files
-            .into_iter()
-            .map(|f| {
-                (
-                    std::fs::File::from(unsafe { OwnedFd::from_raw_fd(f.fd) }),
-                    f.name,
-                )
-            })
-            .collect();
+        let sources = self.open_sources(files)?;
         let ids = parse_ids(&devices)?;
-        let sources = files
-            .into_iter()
-            .map(|(mut file, name)| {
-                if file.metadata()?.is_file() {
-                    return Source::from_file(file, name, None);
-                }
-                let dir = self.engine.spool_dir().join("streams");
-                let path = engine::spool(&mut file, &dir, &name)?;
-                let copy = std::fs::File::open(&path)?;
-                // The open handle keeps the data; parking copies it again
-                // only if the transfer outlives the process.
-                std::fs::remove_file(&path)?;
-                Source::from_file(copy, name, None)
-            })
-            .collect::<anyhow::Result<Vec<_>>>()?;
         let _guard = self.runtime.enter();
         Ok(self.engine.send_many(&ids, sources)?)
     }
@@ -417,9 +392,16 @@ impl Selo {
         self.engine.latest_clipboard().map(Into::into)
     }
 
-    pub fn push_notification(&self, notification: RemoteNotification) {
+    pub fn push_notification(
+        &self,
+        notification: RemoteNotification,
+        devices: Vec<String>,
+    ) -> Result<()> {
+        let ids = parse_ids(&devices)?;
         let _guard = self.runtime.enter();
-        self.engine.push_notification(notification.into());
+        self.engine
+            .push_notification_to(notification.into(), Some(&ids));
+        Ok(())
     }
 
     /// Tells `device` that its notification was dismissed here.
@@ -485,42 +467,66 @@ impl Selo {
     }
 }
 
+#[derive(uniffi::Record)]
+pub struct ReceiveCode {
+    pub link: String,
+    pub id: String,
+}
+
+#[cfg(unix)]
+impl Selo {
+    fn open_sources(&self, files: Vec<OpenFile>) -> Result<Vec<Source>> {
+        use std::os::fd::{FromRawFd, OwnedFd};
+        // Take ownership of every descriptor before anything can fail.
+        // SAFETY: the caller hands over detached descriptors.
+        let files: Vec<_> = files
+            .into_iter()
+            .map(|f| {
+                (
+                    std::fs::File::from(unsafe { OwnedFd::from_raw_fd(f.fd) }),
+                    f.name,
+                )
+            })
+            .collect();
+        let sources = files
+            .into_iter()
+            .map(|(mut file, name)| {
+                if file.metadata()?.is_file() {
+                    return Source::from_file(file, name, None);
+                }
+                let dir = self.engine.spool_dir().join("streams");
+                let path = engine::spool(&mut file, &dir, &name)?;
+                let copy = std::fs::File::open(&path)?;
+                // The open handle keeps the data; parking copies it again
+                // only if the transfer outlives the process.
+                std::fs::remove_file(&path)?;
+                Source::from_file(copy, name, None)
+            })
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        Ok(sources)
+    }
+}
+
 /// Whether a wake-up only says "I am back" rather than "I have something".
 #[uniffi::export]
 pub fn wake_is_ready_notice(body: Vec<u8>) -> bool {
     engine::wake_is_ready_notice(&body)
 }
 
-/// What a push brought along, without starting an engine. `None` if it is
-/// only a wake-up.
+/// A push can arrive before there is a running engine.
 #[uniffi::export]
-pub fn decode_wake_payload(body: Vec<u8>) -> Option<WakeInlineEvent> {
-    let from_id = engine::wake_sender(&body)?.to_string();
-    Some(match engine::decode_wake_payload(&body)? {
-        engine::WakePayload::Clipboard { from_name, item } => WakeInlineEvent::Clipboard {
-            from_id,
-            from_name,
-            id: item.id,
-            text: item.text,
-            timestamp_ms: item.timestamp_ms,
-        },
-        engine::WakePayload::Notification {
-            from_name,
-            notification,
-        } => WakeInlineEvent::Notification {
-            from_id,
-            from_name,
-            notification: notification.into(),
-        },
-        engine::WakePayload::NotificationDismiss { id } => {
-            WakeInlineEvent::NotificationDismiss { from_id, id }
-        }
-        engine::WakePayload::Call { from_name, call } => WakeInlineEvent::Call {
-            from_id,
-            from_name,
-            call: call.into(),
-        },
-    })
+pub fn dispatch_inline(
+    body: Vec<u8>,
+    paired: Vec<String>,
+    features: Features,
+    listener: Arc<dyn Listener>,
+) -> bool {
+    engine::dispatch_inline(
+        &body,
+        features.into(),
+        |peer| paired.contains(&peer.to_string()),
+        |event| dispatch(listener.as_ref(), event),
+    )
 }
 
 fn parse_ids(ids: &[String]) -> Result<Vec<EndpointId>> {
@@ -580,6 +586,16 @@ impl From<engine::Transfer> for Transfer {
     }
 }
 
+impl From<Features> for engine::Features {
+    fn from(f: Features) -> Self {
+        Self {
+            clipboard: f.clipboard,
+            notifications: f.notifications,
+            calls: f.calls,
+        }
+    }
+}
+
 impl From<engine::Features> for Features {
     fn from(f: engine::Features) -> Self {
         Self {
@@ -606,6 +622,7 @@ impl From<engine::RemoteNotification> for RemoteNotification {
     fn from(n: engine::RemoteNotification) -> Self {
         Self {
             id: n.id,
+            app_id: n.app_id,
             app: n.app,
             title: n.title,
             text: n.text,
@@ -618,6 +635,7 @@ impl From<RemoteNotification> for engine::RemoteNotification {
     fn from(n: RemoteNotification) -> Self {
         Self {
             id: n.id,
+            app_id: n.app_id,
             app: n.app,
             title: n.title,
             text: n.text,

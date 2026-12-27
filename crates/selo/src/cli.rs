@@ -11,7 +11,7 @@ use futures_util::StreamExt;
 use zbus::{DBusError, proxy};
 
 use crate::{
-    bus::{self, DeviceRow, Dict},
+    bus::{self, DeviceRow, Dict, NotificationAppRow},
     daemon, service,
 };
 
@@ -30,10 +30,28 @@ trait Selo {
     fn push_clipboard_to(&self, devices: &[&str], text: &str) -> zbus::Result<()>;
     fn get_clipboard(&self) -> zbus::Result<(String, String, u64)>;
     fn cancel(&self, transfer: &str) -> zbus::Result<()>;
+    fn start_receiving(&self) -> zbus::Result<(String, String, u32, Vec<u8>)>;
+    fn stop_receiving(&self, id: &str) -> zbus::Result<()>;
+    fn send_once(&self, link: &str, files: &[String], text: &str) -> zbus::Result<String>;
+    fn get_relay(&self) -> zbus::Result<String>;
+    fn set_relay(&self, url: &str) -> zbus::Result<()>;
+    fn get_relay_warning(&self) -> zbus::Result<String>;
+    #[zbus(signal)]
+    fn relay_warning(&self, message: String) -> zbus::Result<()>;
     fn start_pairing(&self) -> zbus::Result<(String, u32, Vec<u8>)>;
     fn stop_pairing(&self) -> zbus::Result<()>;
     fn pair(&self, link: &str) -> zbus::Result<String>;
     fn unpair(&self, device: &str) -> zbus::Result<()>;
+    fn get_notification_apps(
+        &self,
+        device_id: &str,
+    ) -> zbus::Result<(bool, Vec<NotificationAppRow>)>;
+    fn set_notification_app(
+        &self,
+        device_id: &str,
+        app_id: &str,
+        enabled: bool,
+    ) -> zbus::Result<()>;
     fn get_device_features(&self, device_id: &str) -> zbus::Result<(bool, bool, bool)>;
     fn set_device_features(
         &self,
@@ -111,6 +129,9 @@ enum Command {
         /// Configure what this computer shares with a specific device
         #[arg(short, long)]
         device: Option<String>,
+        /// Use an HTTPS iroh relay address or "default" for the public relays
+        #[arg(long, conflicts_with = "device")]
+        relay: Option<String>,
         /// Name shown to your other devices
         #[arg(long)]
         name: Option<String>,
@@ -126,6 +147,31 @@ enum Command {
         /// Mute this computer while a paired phone rings
         #[arg(long)]
         mute_on_call: Option<Switch>,
+    },
+    /// List or change the apps whose notifications appear on this computer
+    Notifications {
+        /// Device sending the notifications
+        #[arg(short, long)]
+        device: Option<String>,
+        /// App identifier from the list
+        #[arg(long, requires = "state", conflicts_with = "all")]
+        app: Option<String>,
+        /// Change all apps, including new ones
+        #[arg(long, requires = "state")]
+        all: bool,
+        /// Allow or block notifications
+        state: Option<Switch>,
+    },
+    /// Show a QR code and link to receive one transfer without pairing
+    Receive,
+    /// Send files or text to a one-time transfer link
+    SendOnce {
+        link: String,
+        #[arg(conflicts_with = "text")]
+        files: Vec<PathBuf>,
+        /// Send text, or pipe it on standard input if no files are given
+        #[arg(long)]
+        text: Option<String>,
     },
     /// List paired devices
     Devices,
@@ -205,6 +251,19 @@ async fn run(command: Command) -> Result<()> {
         }
     }
     let selo = SeloProxy::new(&bus).await?;
+    if let Ok(warning) = selo.get_relay_warning().await
+        && !warning.is_empty()
+    {
+        eprintln!("{warning}");
+    }
+    let mut warnings = selo.receive_relay_warning().await?;
+    tokio::spawn(async move {
+        while let Some(signal) = warnings.next().await {
+            if let Ok(args) = signal.args() {
+                eprintln!("{}", args.message);
+            }
+        }
+    });
     match command {
         Command::Daemon | Command::Service { .. } => unreachable!(),
         Command::Send {
@@ -271,6 +330,7 @@ async fn run(command: Command) -> Result<()> {
             Ok(())
         }
         Command::Config {
+            relay,
             device,
             name,
             clipboard,
@@ -304,6 +364,10 @@ async fn run(command: Command) -> Result<()> {
                 println!("Calls: {}", state(call));
                 return Ok(());
             }
+            if let Some(url) = relay {
+                selo.set_relay(if url == "default" { "" } else { &url })
+                    .await?;
+            }
             if let Some(name) = name {
                 selo.set_device_name(&name).await?;
             }
@@ -321,11 +385,74 @@ async fn run(command: Command) -> Result<()> {
             }
             println!("Device: {}", selo.device_name().await?);
             println!("Download folder: {}", selo.download_folder().await?);
+            let relay = selo.get_relay().await?;
+            println!(
+                "Relay: {}",
+                if relay.is_empty() { "default" } else { &relay }
+            );
             println!("Clipboard: {}", state(selo.clipboard_sync().await?));
             println!("Notifications: {}", state(selo.notification_sync().await?));
             println!("Calls: {}", state(selo.call_alerts().await?));
             println!("Mute on calls: {}", state(selo.mute_on_call().await?));
             Ok(())
+        }
+        Command::Notifications {
+            device,
+            app,
+            all,
+            state,
+        } => {
+            let (id, label) = pick(&selo, device).await?;
+            if let Some(state) = state {
+                let app_id = if all {
+                    ""
+                } else {
+                    app.as_deref()
+                        .filter(|s| !s.trim().is_empty())
+                        .ok_or_else(|| anyhow::anyhow!("Choose --app <ID> or --all"))?
+                };
+                selo.set_notification_app(&id, app_id, state == Switch::On)
+                    .await?;
+            }
+            let (default, apps) = selo.get_notification_apps(&id).await?;
+            let status = |allowed| if allowed { "on" } else { "off" };
+            println!("Notifications from {label}");
+            println!("New apps: {}", status(default));
+            for (id, name, allowed) in apps {
+                println!("{}  {id}  {name}", status(allowed));
+            }
+            Ok(())
+        }
+        Command::Receive => {
+            let changes = selo.receive_transfer_changed().await?;
+            let (link, id, width, modules) = selo.start_receiving().await?;
+            print_code(width as usize, &modules);
+            println!("One transfer only. Share privately. Expires in 10 minutes.\n{link}");
+            let result = tokio::select! {
+                result = follow(changes, &id, "Guest", true) => result,
+                _ = tokio::signal::ctrl_c() => Ok(()),
+            };
+            selo.stop_receiving(&id).await?;
+            result
+        }
+        Command::SendOnce { link, files, text } => {
+            let paths = files
+                .iter()
+                .map(|p| {
+                    std::path::absolute(p)?
+                        .into_os_string()
+                        .into_string()
+                        .map_err(|_| anyhow::anyhow!("Unreadable file name"))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let value = if paths.is_empty() {
+                text_or_stdin(text)?
+            } else {
+                String::new()
+            };
+            let changes = selo.receive_transfer_changed().await?;
+            let id = selo.send_once(&link, &paths, &value).await?;
+            follow(changes, &id, "Guest", false).await
         }
         Command::Devices => {
             let devices = selo.list_devices().await?;
@@ -445,7 +572,7 @@ async fn follow_all(
     if left.len() == 1
         && let Some((transfer, name)) = left.iter().next()
     {
-        return follow(changes, transfer, name).await;
+        return follow(changes, transfer, name, false).await;
     }
     let mut waiting = HashSet::new();
     let mut failures = Vec::new();
@@ -483,10 +610,24 @@ async fn follow_all(
     Ok(())
 }
 
-async fn follow(mut changes: TransferChangedStream, transfer: &str, device: &str) -> Result<()> {
+async fn follow(
+    mut changes: TransferChangedStream,
+    transfer: &str,
+    device: &str,
+    mut awaiting_offer: bool,
+) -> Result<()> {
     let live = std::io::stderr().is_terminal();
     let mut waiting = false;
-    while let Some(signal) = changes.next().await {
+    let expiry = tokio::time::sleep(std::time::Duration::from_secs(600));
+    tokio::pin!(expiry);
+    loop {
+        let signal = tokio::select! {
+            next = changes.next() => match next {
+                Some(signal) => signal,
+                None => break,
+            },
+            _ = &mut expiry, if awaiting_offer => bail!("Receive code expired. Run selo receive again."),
+        };
         let t = signal.args()?.transfer;
         let text = |key: &str| {
             t.get(key)
@@ -501,6 +642,7 @@ async fn follow(mut changes: TransferChangedStream, transfer: &str, device: &str
         if text("id") != transfer {
             continue;
         }
+        awaiting_offer = false;
         let status = |line: String| {
             if live {
                 eprint!("\r\x1b[K{line}");
@@ -523,7 +665,17 @@ async fn follow(mut changes: TransferChangedStream, transfer: &str, device: &str
             }
             "done" => {
                 status(String::new());
-                println!("Sent to {device}");
+                if t.get("incoming")
+                    .is_some_and(|v| bool::try_from(v).unwrap_or(false))
+                {
+                    if text("text").is_empty() {
+                        println!("Received {}", text("title"));
+                    } else {
+                        println!("{}", text("text"));
+                    }
+                } else {
+                    println!("Sent to {device}");
+                }
                 return Ok(());
             }
             "failed" => {

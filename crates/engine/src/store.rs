@@ -1,7 +1,7 @@
 //! What a device remembers: its key, its peers, and transfers still to deliver.
 
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     io::Write,
     path::{Path, PathBuf},
 };
@@ -18,6 +18,13 @@ use crate::{
 };
 
 const REMEMBER_COMPLETED: usize = 256;
+
+/// Only app identities are kept, never notification contents.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct NotificationApps {
+    pub block_new: bool,
+    pub apps: BTreeMap<String, (String, bool)>,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PeerRecord {
@@ -42,6 +49,8 @@ pub struct PeerRecord {
     /// What this peer told us it wants to receive.
     #[serde(default)]
     pub accepts: Features,
+    #[serde(default)]
+    pub notification_apps: NotificationApps,
 }
 
 fn first_generation() -> u64 {
@@ -64,6 +73,7 @@ impl PeerRecord {
             mesh_synced: false,
             share: Features::default(),
             accepts: device.accepts.unwrap_or_default(),
+            notification_apps: NotificationApps::default(),
         }
     }
 
@@ -90,6 +100,8 @@ pub fn clean_name(name: &str) -> String {
 /// An outgoing transfer that survives a restart.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Queued {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub once: Option<crate::once::Destination>,
     pub id: String,
     pub peer: EndpointId,
     #[serde(default)]
@@ -106,6 +118,8 @@ pub struct QueuedFile {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct State {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay: Option<iroh::RelayUrl>,
     /// Set when the user picks a name; otherwise the system name is used.
     #[serde(default)]
     pub name: Option<String>,
@@ -113,6 +127,8 @@ pub struct State {
     pub peers: Vec<PeerRecord>,
     #[serde(default)]
     pub queue: Vec<Queued>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub claims: Vec<crate::once::Claim>,
     /// Ids of received transfers, so a sender that missed our confirmation
     /// does not deliver twice.
     #[serde(default)]
@@ -196,10 +212,10 @@ impl Store {
 
     /// Adds a peer, or replaces what we knew about it.
     pub fn put_peer(&mut self, id: EndpointId, device: DeviceInfo) -> Peer {
-        let existing_share = self.peer(&id).map(|p| p.share);
         let mut record = self.state.record(id, device);
-        if let Some(share) = existing_share {
-            record.share = share;
+        if let Some(old) = self.peer(&id) {
+            record.share = old.share;
+            record.notification_apps = old.notification_apps.clone();
         }
         let peer = Peer {
             id,

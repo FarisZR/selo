@@ -51,6 +51,7 @@ pub(crate) struct Job {
     last_emit: Mutex<Instant>,
     last_progress: Mutex<Instant>,
     outgoing: bool,
+    once: Option<crate::once::Destination>,
     sources: Mutex<Arc<Vec<Source>>>,
     spooled: AtomicBool,
 }
@@ -71,13 +72,20 @@ impl From<anyhow::Error> for Stop {
 }
 
 impl Job {
-    fn new(id: String, peer: EndpointId, info: Transfer, sources: Vec<Source>) -> Arc<Self> {
+    fn new(
+        id: String,
+        peer: EndpointId,
+        info: Transfer,
+        sources: Vec<Source>,
+        once: Option<crate::once::Destination>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             id,
             peer,
             cancel: CancellationToken::new(),
             attempt: Default::default(),
             running: Default::default(),
+            once,
             outgoing: info.direction == Direction::Send,
             info: Mutex::new(info),
             moved: AtomicU64::new(0),
@@ -94,6 +102,7 @@ impl Job {
         peer_name: String,
         sources: Vec<Source>,
         text: Option<String>,
+        once: Option<crate::once::Destination>,
     ) -> Arc<Self> {
         let info = Transfer {
             id: id.clone(),
@@ -110,7 +119,7 @@ impl Job {
             saved: Vec::new(),
             error: None,
         };
-        Self::new(id, peer, info, sources)
+        Self::new(id, peer, info, sources, once)
     }
 
     fn incoming(peer: EndpointId, peer_name: String, offer: &Offer) -> Arc<Self> {
@@ -133,7 +142,7 @@ impl Job {
             saved: Vec::new(),
             error: None,
         };
-        Self::new(offer.id.clone(), peer, info, Vec::new())
+        Self::new(offer.id.clone(), peer, info, Vec::new(), None)
     }
 
     pub fn snapshot(&self) -> Arc<Transfer> {
@@ -221,6 +230,7 @@ impl Job {
             .map(|s| s.path.as_deref().map(|p| queued_file(p, &s.name)))
             .collect::<Option<Vec<_>>>()?;
         Some(Queued {
+            once: self.once.clone(),
             id: self.id.clone(),
             peer: self.peer,
             files,
@@ -373,6 +383,21 @@ impl Inner {
     }
 
     async fn attempt(self: &Arc<Self>, job: &Arc<Job>) -> Result<(), Stop> {
+        if let Some(dest) = &job.once {
+            if dest.expired() {
+                return Err(Stop::Fatal(
+                    "Transfer code expired. Ask for a new code.".into(),
+                ));
+            }
+            let conn = tokio::time::timeout(
+                crate::engine::DIAL_TIMEOUT,
+                self.endpoint.connect(dest.addr.clone(), proto::ALPN_ONCE),
+            )
+            .await
+            .map_err(anyhow::Error::from)?
+            .map_err(anyhow::Error::from)?;
+            return self.send_over(&conn, job, ACCEPT_TIMEOUT).await;
+        }
         // A phone that was killed or left the network never says goodbye, so
         // a link from earlier may be dead. Find out quickly and start over.
         if let Some(conn) = self.live(&job.peer) {
@@ -445,6 +470,17 @@ impl Inner {
 
         let (send, mut recv) = conn.open_bi().await.map_err(anyhow::Error::from)?;
         let mut send = ResetOnDrop(send, job.clone());
+        if let Some(dest) = &job.once {
+            send.0
+                .write_all(&dest.secret)
+                .await
+                .map_err(anyhow::Error::from)?;
+            match read_reply(&mut recv).await? {
+                Msg::Ack => {}
+                Msg::Reject { reason } => return Err(Stop::Fatal(reason)),
+                _ => return Err(Stop::Fatal("Invalid transfer code".into())),
+            }
+        }
         proto::write_msg(&mut send.0, &Msg::Offer(offer)).await?;
         let reply = tokio::time::timeout(patience, proto::read_msg(&mut recv))
             .await
@@ -628,6 +664,11 @@ impl Inner {
                 .peer(&peer)
                 .map(|p| p.name.clone())
                 .unwrap_or_default();
+            let name = if conn.alpn() == proto::ALPN_ONCE {
+                "Guest".into()
+            } else {
+                name
+            };
             (store.state.completed.contains(&key), name)
         };
         if known {
@@ -833,7 +874,7 @@ impl Inner {
     }
 }
 
-async fn reply(send: &mut SendStream, msg: &Msg) -> Result<()> {
+pub(crate) async fn reply(send: &mut SendStream, msg: &Msg) -> Result<()> {
     proto::write_msg(send, msg).await?;
     send.finish()?;
     // Dropping the stream is fine, but the engine may shut down right after.

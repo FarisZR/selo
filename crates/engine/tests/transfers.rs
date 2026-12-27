@@ -386,3 +386,110 @@ async fn renaming_reaches_peers() {
     .await
     .unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_code_accepts_only_one_transfer_and_never_pairs() {
+    let (a, b, c) = tokio::join!(Device::new("Ana"), Device::new("Ben"), Device::new("Chen"));
+    let (link, receive) = b.engine.start_receiving().await.unwrap();
+    assert!(a.engine.pair(&link).await.is_err());
+    assert!(
+        b.engine
+            .send_once(&link, vec![], Some("self".into()))
+            .is_err()
+    );
+    let first = a
+        .engine
+        .send_once(&link, vec![], Some("hello".into()))
+        .unwrap();
+    let got = b
+        .until("one-time text", |t| {
+            t.id == receive && t.phase == Phase::Done
+        })
+        .await;
+    assert_eq!(got.text.as_deref(), Some("hello"));
+    a.until("sent", |t| t.id == first && t.phase == Phase::Done)
+        .await;
+    for sender in [&a, &c] {
+        let replay = sender
+            .engine
+            .send_once(&link, vec![], Some("again".into()))
+            .unwrap();
+        sender
+            .until("rejected reuse", |t| {
+                t.id == replay && t.phase == Phase::Failed
+            })
+            .await;
+    }
+    let (old, old_id) = b.engine.start_receiving().await.unwrap();
+    let (new, new_id) = b.engine.start_receiving().await.unwrap();
+    b.engine.stop_receiving(&old_id);
+    let revoked = a
+        .engine
+        .send_once(&old, vec![], Some("old".into()))
+        .unwrap();
+    a.until("replaced", |t| t.id == revoked && t.phase == Phase::Failed)
+        .await;
+    let data = noise(1234567);
+    c.engine
+        .send_paths_once(&new, &[c.file("hello.bin", &data)])
+        .unwrap();
+    b.until("one-time file", |t| {
+        t.id == new_id && t.phase == Phase::Done
+    })
+    .await;
+    assert_eq!(std::fs::read(b.received("hello.bin")).unwrap(), data);
+    assert_eq!(b.engine.transfers().len(), 2);
+    for d in [&a, &b, &c] {
+        assert!(d.engine.peers().is_empty());
+        assert!(d.engine.mesh_id().is_none());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn direct_transfer_works_with_the_saved_relay_offline() {
+    let home = tempfile::tempdir().unwrap();
+    let start = || {
+        Engine::start(Config {
+            data_dir: home.path().join("data"),
+            download_dir: home.path().join("in"),
+            default_name: "Phone".into(),
+            kind: DeviceKind::Phone,
+            network: Network::Internet { relays: Vec::new() },
+            resident: false,
+        })
+    };
+    let phone = start().await.unwrap();
+    assert_eq!(phone.relay_url(), "");
+    phone.set_relay_url("https://127.0.0.1:1").await.unwrap();
+    assert!(phone.set_relay_url("not a relay").await.is_err());
+    phone.shutdown().await;
+    let phone = start().await.unwrap();
+    assert_eq!(phone.relay_url(), "https://127.0.0.1:1/");
+    let mut events = phone.events();
+    let laptop = Device::new("Laptop").await;
+    let link = laptop.engine.start_pairing().await.unwrap();
+    let peer = phone.pair(&link).await.unwrap();
+    let path = home.path().join("direct.txt");
+    std::fs::write(&path, "Direct").unwrap();
+    let id = phone.send_paths(peer.id, &[path]).unwrap();
+    let got = laptop
+        .until("direct file", |t| t.phase == Phase::Done)
+        .await;
+    assert!(got.direct);
+    assert_eq!(
+        std::fs::read_to_string(laptop.received("direct.txt")).unwrap(),
+        "Direct"
+    );
+    assert!(phone.transfers().iter().any(|t| t.id == id));
+    tokio::time::timeout(Duration::from_secs(12), async {
+        while !matches!(events.recv().await.unwrap(), Event::RelayWarning(_)) {}
+    })
+    .await
+    .unwrap();
+    assert!(phone.relay_warning().unwrap().contains("relay"));
+    phone.set_relay_url("").await.unwrap();
+    assert!(phone.relay_url().is_empty());
+    assert!(phone.relay_warning().is_none());
+    phone.shutdown().await;
+    laptop.engine.shutdown().await;
+}

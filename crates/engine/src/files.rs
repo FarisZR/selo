@@ -200,6 +200,10 @@ pub fn partial_dir(download_dir: &Path, id: &str) -> PathBuf {
 /// Moves finished files into place. Existing files are never overwritten: the
 /// new top-level name gets a number instead. Returns the top-level results.
 pub fn commit(download_dir: &Path, partial: &Path, files: &[OfferFile]) -> Result<Vec<PathBuf>> {
+    // Two transfers can finish together and pick the same free name before
+    // either rename. Only serialize the final moves, never the downloads.
+    static MOVES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _moves = MOVES.lock().unwrap();
     let mut roots: Vec<(String, PathBuf)> = Vec::new();
     for (index, file) in files.iter().enumerate() {
         let name = sanitize(&file.path)?;
@@ -318,6 +322,28 @@ mod tests {
             size: 1,
             mtime: Some(1_000_000_000),
         }
+    }
+
+    #[test]
+    fn simultaneous_downloads_keep_both_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let start = std::sync::Barrier::new(2);
+        let save = |id: &str| {
+            let partial = partial_dir(dir.path(), id);
+            std::fs::create_dir_all(&partial).unwrap();
+            std::fs::write(partial.join("0"), id).unwrap();
+            start.wait();
+            let saved = commit(dir.path(), &partial, &[offer("report.txt")]).unwrap();
+            saved[0].clone()
+        };
+        std::thread::scope(|scope| {
+            let first = scope.spawn(|| save("a"));
+            let second = save("b");
+            let first = first.join().unwrap();
+            assert_ne!(first, second);
+            assert_eq!(std::fs::read(first).unwrap(), b"a");
+            assert_eq!(std::fs::read(second).unwrap(), b"b");
+        });
     }
 
     #[test]

@@ -94,6 +94,12 @@ export class SeloClient {
                 }
             ),
             this._bus.signal_subscribe(
+                BUS_NAME, IFACE_NAME, 'RelayWarning', OBJECT_PATH, null,
+                Gio.DBusSignalFlags.NONE,
+                (_conn, _sender, _path, _iface, _sig, params) =>
+                    this._handlers.onRelayWarning?.(params.deepUnpack()[0])
+            ),
+            this._bus.signal_subscribe(
                 BUS_NAME,
                 PROPS_IFACE,
                 'PropertiesChanged',
@@ -258,6 +264,38 @@ export class SeloClient {
         await this._call(IFACE_NAME, 'ClearFinished', null, null);
     }
 
+    async getRelay() {
+        const reply = await this._call(IFACE_NAME, 'GetRelay', null, new GLib.VariantType('(s)'));
+        return reply.deepUnpack()[0];
+    }
+
+    async setRelay(url) {
+        await this._call(IFACE_NAME, 'SetRelay', new GLib.Variant('(s)', [url]), null);
+    }
+
+    async startReceiving() {
+        const reply = await this._call(
+            IFACE_NAME, 'StartReceiving', null, new GLib.VariantType('(ssuay)')
+        );
+        return {
+            link: reply.get_child_value(0).get_string()[0],
+            id: reply.get_child_value(1).get_string()[0],
+            width: reply.get_child_value(2).get_uint32(),
+            modules: reply.get_child_value(3).get_data_as_bytes().toArray(),
+        };
+    }
+
+    async stopReceiving(id) {
+        await this._call(IFACE_NAME, 'StopReceiving', new GLib.Variant('(s)', [id]), null);
+    }
+
+    async sendOnce(link, files, text) {
+        await this._call(
+            IFACE_NAME, 'SendOnce', new GLib.Variant('(sass)', [link, files, text]),
+            new GLib.VariantType('(s)')
+        );
+    }
+
     async startPairing() {
         const reply = await this._call(
             IFACE_NAME,
@@ -292,6 +330,25 @@ export class SeloClient {
             IFACE_NAME,
             'Unpair',
             new GLib.Variant('(s)', [deviceId]),
+            null
+        );
+    }
+
+    async getNotificationApps(deviceId) {
+        const reply = await this._call(
+            IFACE_NAME,
+            'GetNotificationApps',
+            new GLib.Variant('(s)', [deviceId]),
+            new GLib.VariantType('(ba(ssb))')
+        );
+        return reply.deepUnpack();
+    }
+
+    async setNotificationApp(deviceId, appId, enabled) {
+        await this._call(
+            IFACE_NAME,
+            'SetNotificationApp',
+            new GLib.Variant('(ssb)', [deviceId, appId, enabled]),
             null
         );
     }

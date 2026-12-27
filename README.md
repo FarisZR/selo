@@ -79,13 +79,64 @@ otherwise go through a relay that sees only encrypted data.
 after a restart. If the other device is off, the files wait and go out when it
 is back.
 
+## One-time transfers
+
+Open **One-time transfer**. On Android, tap **Send** or **Receive** or swipe
+between them. **Receive** displays a QR code immediately. Rotating the device
+keeps the same code. Switching back to **Send** closes it and keeps your draft.
+
+In GNOME, choose **Show code** to receive. Keep the code open while
+the sender scans it with Selo on Android or pastes the one-time link. Choose
+files or enter text. The transfer appears in recent transfers as **Guest**.
+
+Anyone with the code can send one transfer. Share it privately. It expires
+after 10 minutes, when you stop receiving, or when you generate another code.
+The same sender can resume the accepted transfer for up to 24 hours. Neither
+device joins the other’s network or gains clipboard or notification access.
+
+On Linux, run `selo receive` to display a QR code and link. Ctrl+C stops
+waiting. To send, use one of these commands with the recipient’s link.
+
+```sh
+selo send-once "$link" picture.jpg notes.pdf
+selo send-once "$link" --text "Meet at the entrance"
+printf 'Meet at the entrance' | selo send-once "$link"
+```
+
+## Direct connections and relays
+
+Open Selo on both devices to transfer locally without internet. On Android
+17 and later, allow **Nearby devices** when prompted. To review access later,
+open **Settings → Setup guide → Local network**. Wi-Fi networks that isolate
+clients can prevent direct connections.
+
+Selo uses public iroh relays by default. To choose a different home relay for
+this device, enter the HTTPS address of an iroh relay under **Settings → Relay
+server** on Android or **Preferences → Relay server** in GNOME. Clear the
+field to restore public relays. Configure each device separately. Address discovery
+is unchanged and a peer can still advertise its own relay.
+
+```sh
+selo config --relay https://relay.example.org
+selo config
+selo config --relay default
+```
+
+The Linux service’s `SELO_RELAY` environment variable overrides this setting.
+Selo reports relay connection failures and rate limits in the app, desktop
+notifications and CLI. Direct local transfers can still work during an outage.
+
 ## Continuity
 
-- **Shared clipboard:** copies sync across your devices automatically on GNOME
-  (via the Shell extension) and when Selo gains focus or via the Quick Settings
-  tile on Android. Private/password-manager copies (`EXTRA_IS_SENSITIVE` on
-  Android, `x-kde-passwordManagerHint` on Linux) are skipped during automatic
-  sync.
+- **Shared clipboard** syncs text through the GNOME Shell extension. On
+  Android 13 and later, choose **Settings → Automatic clipboard**, then enable
+  **Selo automatic clipboard** in Accessibility. When Android shows a copy
+  preview, the service briefly displays a clipboard indicator and sends the
+  new text to the paired devices you enabled. Android keeps the optional
+  service bound. It does not inspect screen contents, poll, or keep a network
+  connection open. Some keyboards and Android versions suppress the preview.
+  Open Selo or use the **Send clipboard** Quick Settings tile if a copy was
+  missed. Automatic sync skips text marked sensitive and Selo invitation links.
 - **Notifications and calls:** opt in to Android Notification Access to mirror
   notifications and incoming call alerts (including VoIP apps) to your other
   devices. Dismissing a notification dismisses it on the other side, and
@@ -97,6 +148,27 @@ is back.
   `selo config --device <NAME>`. On Linux, audio mutes automatically while a
   paired phone rings and restores afterward (`selo config --mute-on-call off`
   to disable).
+
+### Choosing notification apps
+
+On Android, open a device’s menu and choose **Sharing → Choose notification
+apps**. Use **Send** to choose which apps can send notifications to that device
+and **Receive** to choose which apps you see here. Blocked outgoing notifications
+stay on your phone. Call alerts have their own switch.
+
+On Linux, choose **Mute app here** on a mirrored notification to silence that
+app from that phone. The original notification stays on the phone. To undo
+this, open **Sharing** for the phone in Selo and turn the app back on.
+
+Receiving devices list apps as notifications arrive, even when blocked.
+**Allow all** and **Block all** also apply to new apps. For example, to allow
+only one app on Linux, list the app IDs, block all, then enable that app.
+
+```sh
+selo notifications --device Phone
+selo notifications --device Phone --all off
+selo notifications --device Phone --app org.example.chat on
+```
 
 ## Install on Linux
 
@@ -205,6 +277,29 @@ cd android
 ./gradlew assembleRelease
 ```
 
+## Testing the clients
+
+The engine exposes one [event API](crates/engine/src/lib.rs). Linux handles
+those events in the daemon. Android uses the same listener for live delivery
+and messages that fit in a push. `cargo test --workspace` covers the protocol,
+including blocked senders and per-device notification settings.
+
+For a client test, pair two disposable Android emulators with a test Linux
+daemon on a separate session bus. Use English, distinct device names and no
+other paired devices. Finish setup on both phones, grant notification and
+phone permissions, and leave sharing enabled. Run this from the test bus
+with the two emulator serials from `adb devices`.
+
+```sh
+python3 tests/clients.py emulator-5554 emulator-5556
+```
+
+The test sends clipboard text, shared text and files in every direction.
+It checks both receivers for each phone’s notifications, dismissals and
+simulated calls, then toggles the per-app filters. It changes the test
+clipboards and leaves the test files in Downloads. It requires `adb`,
+`busctl` and `gdbus`.
+
 ## Cutting a release
 
 Push a version tag to build separate Linux CLI (`x86_64`/`arm64`), portable
@@ -219,9 +314,6 @@ git push origin v0.3.0
 ## Good to know
 
 - Paired devices are trusted: files arrive without asking. Pair only your own.
-- Relays and address lookup are the public ones run by the
-  [iroh](https://www.iroh.computer) project. To use your own relay on Linux,
-  set `SELO_RELAY` for the service.
 - To wake a phone, the push service has to be reachable. On a network without
   internet, open Selo on the receiving phone first.
 - Not compatible with the apps it is based on. The transfer protocol is new.

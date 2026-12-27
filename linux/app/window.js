@@ -204,6 +204,7 @@ class SeloWindow extends Adw.ApplicationWindow {
             onDevicesChanged: () => this._refreshDevices(),
             onTransferChanged: t => this._onTransferChanged(t),
             onPaired: name => this._onDevicePaired(name),
+            onRelayWarning: message => this._toast(message),
             onPropertiesChanged: props => this._applyProperties(props),
         });
         this._client.start();
@@ -267,6 +268,9 @@ class SeloWindow extends Adw.ApplicationWindow {
         });
         this._addButton.update_property([Gtk.AccessibleProperty.LABEL], ['Add device']);
         header.pack_start(this._addButton);
+        this._onceButton = new Gtk.Button({label: 'One-time transfer', sensitive: false});
+        this._onceButton.connect('clicked', () => this.openOneTime());
+        header.pack_start(this._onceButton);
 
         const menu = new Gio.Menu();
         menu.append('Preferences', 'win.preferences');
@@ -613,6 +617,8 @@ class SeloWindow extends Adw.ApplicationWindow {
         if (!transfer.id)
             return;
         this._daemonAvailable = true;
+        if (this._receiver?.id === transfer.id)
+            this._receiver.dialog.close();
         const known = this._transfers.has(transfer.id);
         this._transfers.set(transfer.id, transfer);
         if (!known) {
@@ -692,6 +698,7 @@ class SeloWindow extends Adw.ApplicationWindow {
 
     _syncMainStack() {
         this._addButton.sensitive = this._daemonAvailable;
+        this._onceButton.sensitive = this._daemonAvailable;
         if (!this._daemonAvailable) {
             this._updateOfflineStatus();
             this._mainStack.set_visible_child_name('offline');
@@ -946,9 +953,129 @@ class SeloWindow extends Adw.ApplicationWindow {
         };
     }
 
-    _chooseAndSend(devices) {
+    openOneTime(initialLink = '') {
+        const client = this._client;
+        const dialog = new Adw.Dialog({
+            title: 'One-time transfer', content_width: 400, content_height: 492,
+        });
+        const toolbar = new Adw.ToolbarView();
+        toolbar.add_top_bar(new Adw.HeaderBar());
+        dialog.child = toolbar;
+        const body = new Gtk.Box({
+            orientation: Gtk.Orientation.VERTICAL, spacing: 16,
+            margin_top: 12, margin_bottom: 24, margin_start: 24, margin_end: 24,
+        });
+        toolbar.content = new Gtk.ScrolledWindow({
+            hscrollbar_policy: Gtk.PolicyType.NEVER, child: body,
+        });
+        const message = new Gtk.Label({wrap: true, visible: false});
+        message.add_css_class('error');
+        body.append(message);
+        const showError = err => {
+            message.label = cleanBusError(err);
+            message.visible = true;
+        };
+        const form = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 12});
+        body.append(form);
+        const title = new Gtk.Label({label: 'Send without pairing', xalign: 0});
+        title.add_css_class('title-3');
+        form.append(title);
+        const link = new Gtk.Entry({placeholder_text: 'Paste a one-time link', text: initialLink});
+        form.append(link);
+        const files = new Gtk.Button({label: 'Choose files to send'});
+        files.add_css_class('suggested-action');
+        form.append(files);
+        const text = new Gtk.Entry({placeholder_text: 'Or enter text'});
+        form.append(text);
+        const sendText = new Gtk.Button({label: 'Send text'});
+        form.append(sendText);
+        form.append(new Gtk.Separator({margin_top: 8, margin_bottom: 8}));
+        const receive = new Gtk.Label({label: 'Receive once', xalign: 0});
+        receive.add_css_class('title-3');
+        form.append(receive);
+        form.append(new Gtk.Label({
+            label: 'Let someone send files or text without adding them to your devices.',
+            xalign: 0, wrap: true,
+        }));
+        const show = new Gtk.Button({label: 'Show code'});
+        form.append(show);
+
+        let active = true;
+        let timer = 0;
+        const update = () => {
+            files.sensitive = link.text.trim().startsWith('selo://receive/');
+            sendText.sensitive = files.sensitive && text.text.trim().length > 0;
+        };
+        link.connect('changed', update);
+        text.connect('changed', update);
+        update();
+        const send = async (uris, value) => {
+            if (!active)
+                return;
+            form.sensitive = false;
+            try {
+                await client.sendOnce(link.text.trim(), uris, value);
+                dialog.close();
+                await this._refreshTransfers();
+            } catch (err) {
+                showError(err);
+                form.sensitive = true;
+            }
+        };
+        files.connect('clicked', () => this._chooseAndSend([], uris => send(uris, '')));
+        sendText.connect('clicked', () => send([], text.text));
+        show.connect('clicked', async () => {
+            form.sensitive = false;
+            message.visible = false;
+            try {
+                const code = await client.startReceiving();
+                if (!active) {
+                    await client.stopReceiving(code.id);
+                    return;
+                }
+                this._receiver = {id: code.id, dialog};
+                form.visible = false;
+                const qr = new QrCodeWidget();
+                qr.update_property([Gtk.AccessibleProperty.LABEL], ['One-time transfer code']);
+                qr.setCode(code.width, code.modules);
+                body.append(qr);
+                body.append(new Gtk.Label({
+                    label: 'Anyone with this code can send one transfer. Keep this window open. The code expires in 10 minutes.',
+                    wrap: true, justify: Gtk.Justification.CENTER,
+                }));
+                const copy = new Gtk.Button({label: 'Copy link'});
+                copy.add_css_class('suggested-action');
+                copy.connect('clicked', () => {
+                    this.get_clipboard().set(code.link);
+                    copy.label = 'Link copied';
+                });
+                body.append(copy);
+                timer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 600, () => {
+                    timer = 0;
+                    dialog.close();
+                    this._toast('Code expired. Show a new code to receive.');
+                    return GLib.SOURCE_REMOVE;
+                });
+            } catch (err) {
+                showError(err);
+                form.sensitive = true;
+            }
+        });
+        dialog.connect('closed', () => {
+            active = false;
+            if (timer)
+                GLib.source_remove(timer);
+            if (this._receiver?.dialog === dialog) {
+                client.stopReceiving(this._receiver.id).catch(err => this._toast(cleanBusError(err)));
+                this._receiver = null;
+            }
+        });
+        dialog.present(this);
+    }
+
+    _chooseAndSend(devices, onSelected = null) {
         const dialog = new Gtk.FileDialog({
-            title: `Send to ${devicesLabel(devices)}`,
+            title: onSelected ? 'Send without pairing' : `Send to ${devicesLabel(devices)}`,
             accept_label: 'Send',
         });
         dialog.open_multiple(this, null, (dlg, res) => {
@@ -966,10 +1093,12 @@ class SeloWindow extends Adw.ApplicationWindow {
                 if (file && file.get_path() !== null)
                     uris.push(file.get_uri());
             }
-            if (uris.length > 0)
-                this._sendFiles(devices, uris);
-            else
+            if (uris.length === 0)
                 this._toast('Only local files can be sent');
+            else if (onSelected)
+                onSelected(uris);
+            else
+                this._sendFiles(devices, uris);
         });
     }
 
@@ -1195,8 +1324,79 @@ class SeloWindow extends Adw.ApplicationWindow {
             })
             .catch(err => this._toast(cleanBusError(err)));
         page.add(group);
+        this._addNotificationApps(page, device.id, dialog);
         dialog.add(page);
         dialog.present(this);
+    }
+
+    async _addNotificationApps(page, deviceId, dialog) {
+        const group = new Adw.PreferencesGroup({title: 'Receive notifications from'});
+        page.add(group);
+        let allowNew, apps;
+        try {
+            [allowNew, apps] = await this._client.getNotificationApps(deviceId);
+        } catch (err) {
+            group.description = cleanBusError(err);
+            return;
+        }
+
+        const rows = new Map();
+        const describe = () => {
+            group.description = allowNew ? 'New apps are allowed.' : 'New apps are blocked.';
+            if (!apps.length)
+                group.description += ' Apps appear here when this device sends a notification.';
+        };
+        describe();
+        const buttons = new Gtk.Box({spacing: 8, margin_bottom: 8});
+        const search = new Gtk.SearchEntry({placeholder_text: 'Search apps', hexpand: true});
+        search.connect('search-changed', () => {
+            const query = search.text.trim().toLowerCase();
+            for (const [id, row] of rows)
+                row.visible = row.title.toLowerCase().includes(query) || id.toLowerCase().includes(query);
+        });
+        if (apps.length)
+            buttons.append(search);
+        let saving = false;
+        const save = async (id, enabled) => {
+            if (saving)
+                return;
+            saving = true;
+            group.sensitive = false;
+            try {
+                await this._client.setNotificationApp(deviceId, id, enabled);
+                if (!id) {
+                    allowNew = enabled;
+                    describe();
+                    for (const row of rows.values())
+                        row.active = enabled;
+                }
+            } catch (err) {
+                if (id)
+                    rows.get(id).active = !enabled;
+                dialog.add_toast(new Adw.Toast({title: cleanBusError(err)}));
+            } finally {
+                group.sensitive = true;
+                saving = false;
+            }
+        };
+        for (const [label, enabled] of [['Allow all', true], ['Block all', false]]) {
+            const button = new Gtk.Button({label});
+            button.connect('clicked', () => save('', enabled));
+            buttons.append(button);
+        }
+        group.add(buttons);
+        apps.sort((a, b) => a[1].localeCompare(b[1]));
+        for (const [id, label, active] of apps) {
+            const row = new Adw.SwitchRow({
+                title: label || id,
+                subtitle: label === id ? '' : id,
+                use_markup: false,
+                active,
+            });
+            row.connect('notify::active', () => save(id, row.active));
+            rows.set(id, row);
+            group.add(row);
+        }
     }
 
     _openPreferences() {
@@ -1226,6 +1426,29 @@ class SeloWindow extends Adw.ApplicationWindow {
                 .catch(err => this._toast(cleanBusError(err)));
         });
         group.add(nameRow);
+
+        const relay = new Adw.EntryRow({
+            title: 'Relay server', show_apply_button: true, sensitive: false,
+            tooltip_text: 'Enter an HTTPS iroh relay address. Leave blank for public relays.',
+        });
+        group.add(relay);
+        const refreshRelay = async () => {
+            relay.text = await this._client.getRelay();
+            relay.title = relay.text ? 'Relay server' : 'Relay server (public by default)';
+            relay.sensitive = true;
+        };
+        relay.connect('apply', async () => {
+            try {
+                relay.sensitive = false;
+                await this._client.setRelay(relay.text.trim());
+                await refreshRelay();
+                dialog.add_toast(new Adw.Toast({title: relay.text ? 'Relay updated' : 'Using public relays'}));
+            } catch (err) {
+                relay.sensitive = true;
+                dialog.add_toast(new Adw.Toast({title: cleanBusError(err)}));
+            }
+        });
+        refreshRelay().catch(err => dialog.add_toast(new Adw.Toast({title: cleanBusError(err)})));
 
         const folderRow = new Adw.ActionRow({
             title: 'Download folder',

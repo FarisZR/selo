@@ -1,9 +1,12 @@
 package io.github.fariszr.selo
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.telecom.TelecomManager
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -32,8 +35,8 @@ private const val CALL_STYLE_TEMPLATE = "android.app.Notification\$CallStyle"
 class SeloNotificationListener : NotificationListenerService() {
     /** Notification key to the active call id and last phase sent. */
     private val activeCalls = ConcurrentHashMap<String, Pair<String, CallPhase>>()
-    /** Notification key to the title and text that were last shared. */
-    private val mirroredNotifications = ConcurrentHashMap<String, Pair<String, String>>()
+    private data class Mirrored(val title: String, val text: String, val devices: List<String>)
+    private val mirroredNotifications = ConcurrentHashMap<String, Mirrored>()
 
     override fun onListenerConnected() {
         instance = this
@@ -68,12 +71,20 @@ class SeloNotificationListener : NotificationListenerService() {
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
         if (activeCalls.containsKey(sbn.key)) {
             endCall(sbn.key)
-        } else if (mirroredNotifications.remove(sbn.key) != null) {
-            seloCore.dismissNotificationFromPhone(sbn.key)
+        } else {
+            val sent = mirroredNotifications.remove(sbn.key) ?: return
+            if (sent.devices.isNotEmpty()) {
+                seloCore.dismissNotificationFromPhone(sbn.key, sent.devices)
+            }
         }
     }
 
     private fun onCallNotification(core: Core, sbn: StatusBarNotification) {
+        // Use one call id from ringing to hangup. The dialer can replace or
+        // remove its notification as soon as the user answers.
+        if (checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED &&
+            sbn.packageName == getSystemService(TelecomManager::class.java)?.defaultDialerPackage
+        ) return
         val extras = sbn.notification.extras
         val phase = callPhase(extras)
         val existing = activeCalls[sbn.key]
@@ -81,9 +92,7 @@ class SeloNotificationListener : NotificationListenerService() {
         val callId = existing?.first ?: "${sbn.key}|${sbn.postTime}"
         if (existing?.second == phase) return
         activeCalls[sbn.key] = callId to phase
-        val caller = extras.text(Notification.EXTRA_TITLE)
-            .ifBlank { extras.text(Notification.EXTRA_CONVERSATION_TITLE) }
-            .ifBlank { extras.text(Notification.EXTRA_TEXT) }
+        val caller = extras.caller()
         core.pushCall(
             CallAlert(callId, caller, appLabel(sbn), phase, sbn.postTime.toULong()),
         )
@@ -108,10 +117,19 @@ class SeloNotificationListener : NotificationListenerService() {
         val text = extras.text(Notification.EXTRA_BIG_TEXT)
             .ifBlank { extras.text(Notification.EXTRA_TEXT) }
         if (title.isBlank() && text.isBlank()) return
-        val content = title to text
+        val appId = sbn.packageName
+        val label = appLabel(sbn)
+        val devices = core.cachedDevices().filter { device ->
+            val apps = NotificationApps(this, device.id, sending = true)
+            apps.remember(appId, label)
+            device.share.notifications && apps.allows(appId)
+        }.map { it.id }
+        if (devices.isEmpty()) return
+        val content = Mirrored(title, text, devices)
         if (mirroredNotifications.put(sbn.key, content) == content) return
         core.pushNotification(
-            RemoteNotification(sbn.key, appLabel(sbn), title, text, sbn.postTime.toULong()),
+            RemoteNotification(sbn.key, appId, label, title, text, sbn.postTime.toULong()),
+            devices,
         )
     }
 
@@ -141,18 +159,39 @@ class SeloNotificationListener : NotificationListenerService() {
 
         fun isConnected(): Boolean = instance != null
 
+        fun ringingCaller(): String {
+            val listener = instance ?: return ""
+            val dialer = listener.getSystemService(TelecomManager::class.java)?.defaultDialerPackage
+            return runCatching {
+                listener.activeNotifications.firstOrNull {
+                    it.packageName == dialer && it.notification.category == Notification.CATEGORY_CALL
+                }?.notification?.extras?.caller()
+            }.getOrNull().orEmpty()
+        }
+
         /** Removes one of this phone's notifications after it was dismissed elsewhere. */
-        fun cancelRemoteKey(key: String) {
+        fun cancelRemoteKey(deviceId: String, key: String) {
             val listener = instance ?: return
-            // Forgotten first, so that its removal is not reported back.
-            listener.mirroredNotifications.remove(key)
+            val sent = listener.mirroredNotifications[key] ?: return
+            if (deviceId !in sent.devices) return
+            // Android reports the removal back to us. Clear copies on the
+            // remaining devices without echoing it to the one that dismissed it.
+            val remaining = sent.copy(devices = sent.devices - deviceId)
+            if (!listener.mirroredNotifications.replace(key, sent, remaining)) return
             runCatching { listener.cancelNotification(key) }
-                .onFailure { Log.w(TAG, "Could not dismiss a notification", it) }
+                .onFailure {
+                    listener.mirroredNotifications.replace(key, remaining, sent)
+                    Log.w(TAG, "Could not dismiss a notification", it)
+                }
         }
     }
 }
 
 private fun Bundle.text(key: String): String = getCharSequence(key)?.toString()?.trim().orEmpty()
+
+private fun Bundle.caller(): String = text(Notification.EXTRA_TITLE)
+    .ifBlank { text(Notification.EXTRA_CONVERSATION_TITLE) }
+    .ifBlank { text(Notification.EXTRA_TEXT) }
 
 /** Apps that do not say are taken to be ringing, unless they already count the seconds. */
 private fun callPhase(extras: Bundle): CallPhase =

@@ -88,7 +88,9 @@ app.connect('command-line', (_app, cmdline) => {
 
     if (openPair)
         win.openPairPage();
-    if (pairLink)
+    if (pairLink?.startsWith('selo://receive/'))
+        win.openOneTime(pairLink);
+    else if (pairLink)
         win.promptPairLink(pairLink);
 
     return 0;

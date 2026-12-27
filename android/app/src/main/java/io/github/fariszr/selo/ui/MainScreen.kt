@@ -3,23 +3,30 @@ package io.github.fariszr.selo.ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -32,23 +39,32 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationItemIconPosition
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ShortNavigationBar
+import androidx.compose.material3.ShortNavigationBarArrangement
+import androidx.compose.material3.ShortNavigationBarItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
@@ -60,10 +76,14 @@ import io.github.fariszr.selo.engine.Features
 import io.github.fariszr.selo.engine.Phase
 import io.github.fariszr.selo.engine.Transfer
 import io.github.fariszr.selo.isFinal
+import io.github.fariszr.selo.seloCore
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun MainScreen(
+    receiveLink: String?,
+    onLinkHandled: () -> Unit,
     devices: List<Device>,
     transfers: List<Transfer>,
     missingPermissionsSummary: String? = null,
@@ -81,30 +101,92 @@ fun MainScreen(
     onOpenSettings: () -> Unit,
 ) {
     val context = LocalContext.current
+    val window = LocalWindowInfo.current.containerDpSize
+    val wide = window.width >= 720.dp
+    val short = window.height < 480.dp
+    val typing = WindowInsets.isImeVisible
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
+    var once by rememberSaveable { mutableStateOf(receiveLink != null) }
+    RequestLocalNetwork(once || devices.isNotEmpty())
+    val core = context.seloCore
+    val warning by core.relayWarning.collectAsState()
+    LaunchedEffect(receiveLink) { if (receiveLink != null) once = true }
+    LaunchedEffect(warning) {
+        if (warning != null) {
+            delay(60_000)
+            core.relayWarning.compareAndSet(warning, null)
+        }
+    }
     var sendTextTarget by remember { mutableStateOf<Device?>(null) }
+    var appTargetId by rememberSaveable { mutableStateOf<String?>(null) }
     var sharingTargetId by remember { mutableStateOf<String?>(null) }
     var removeTarget by remember { mutableStateOf<Device?>(null) }
 
+    @Composable
+    fun Actions() {
+        if (wide && !once && devices.isNotEmpty()) {
+            TextButton(onClick = onAddDevice) {
+                Icon(painterResource(R.drawable.ic_add), null)
+                Text("Add device", Modifier.padding(start = 8.dp))
+            }
+        }
+        IconButton(onClick = onOpenSettings) {
+            Icon(painterResource(R.drawable.ic_settings), "Settings")
+        }
+    }
+
     Scaffold(
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection).imePadding(),
         topBar = {
-            LargeFlexibleTopAppBar(
-                title = { Text("Selo") },
-                scrollBehavior = scrollBehavior,
-                actions = {
-                    IconButton(onClick = onOpenSettings) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_settings),
-                            contentDescription = "Settings",
-                        )
+            Column(if (short && once) Modifier.statusBarsPadding() else Modifier) {
+                if (!wide && !short && !once) {
+                    LargeFlexibleTopAppBar(
+                        title = { Text("Selo") },
+                        scrollBehavior = scrollBehavior,
+                        actions = { Actions() },
+                    )
+                } else if (!short || !once) {
+                    TopAppBar(
+                        title = { Text(if (once) "One-time transfer" else "Selo") },
+                        actions = { Actions() },
+                    )
+                }
+                warning?.let { message ->
+                    Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
+                        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(message, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                            IconButton(onClick = { core.relayWarning.value = null }) {
+                                Icon(painterResource(R.drawable.ic_close), "Dismiss")
+                            }
+                        }
                     }
-                },
-            )
+                }
+            }
+        },
+        bottomBar = {
+            if (!typing) ShortNavigationBar(
+                arrangement = if (wide) ShortNavigationBarArrangement.Centered else ShortNavigationBarArrangement.EqualWeight,
+            ) {
+                val position = if (wide) NavigationItemIconPosition.Start else NavigationItemIconPosition.Top
+                ShortNavigationBarItem(
+                    iconPosition = position,
+                    selected = !once,
+                    onClick = { once = false },
+                    icon = { Icon(painterResource(R.drawable.ic_device_laptop), null) },
+                    label = { Text("My devices") },
+                )
+                ShortNavigationBarItem(
+                    iconPosition = position,
+                    selected = once,
+                    onClick = { once = true },
+                    icon = { Icon(painterResource(R.drawable.ic_qr_scanner), null) },
+                    label = { Text("One-time transfer") },
+                )
+            }
         },
         floatingActionButton = {
-            if (devices.isNotEmpty()) {
+            if (!wide && !once && (devices.isNotEmpty() || transfers.isNotEmpty())) {
                 ExtendedFloatingActionButton(
                     onClick = onAddDevice,
                     icon = {
@@ -118,167 +200,103 @@ fun MainScreen(
             }
         },
     ) { innerPadding ->
-        if (devices.isEmpty() && transfers.isEmpty()) {
-            EmptyDevicesState(
-                onAddDevice = onAddDevice,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
+        if (once) {
+            OneTimeTab(
+                initialLink = receiveLink,
+                onLinkHandled = onLinkHandled,
+                transfers = transfers,
+                modifier = Modifier.padding(innerPadding),
+                compactHeight = short,
+                onOpenSettings = onOpenSettings,
+                onFinish = { once = false },
             )
+        } else if (devices.isEmpty() && transfers.isEmpty()) {
+            Box(Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.Center) {
+                EmptyDevicesState(onAddDevice, Modifier.verticalScroll(rememberScrollState()))
+            }
         } else {
-            BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-            ) {
-                val twoColumns = maxWidth >= 600.dp
-                if (twoColumns) {
+            fun LazyListScope.deviceItems() {
+                if (devices.isEmpty()) {
+                    if (wide) item(key = "add") { EmptyDevicesState(onAddDevice, Modifier.fillMaxWidth()) }
+                    return
+                }
+                if (!missingPermissionsSummary.isNullOrBlank()) {
+                    item(key = "setup-banner") {
+                        SetupBannerCard(missingPermissionsSummary, onOpenSetup, onDismissSetupBanner)
+                        Spacer(Modifier.height(12.dp))
+                    }
+                }
+                item(key = "devices-header") {
+                    DevicesHeader(
+                        clipboardLabel = if (devices.size > 1) "Send clipboard to all" else "Send clipboard",
+                        onSendClipboard = onSendClipboardToAll,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+                items(devices, key = { it.id }) { device ->
+                    DeviceTile(
+                        device = device,
+                        onClick = { onDeviceClick(device) },
+                        onSendTextClick = { sendTextTarget = device },
+                        onSendClipboardClick = { onSendClipboard(device) },
+                        onSharingClick = { sharingTargetId = device.id },
+                        onRemoveClick = { removeTarget = device },
+                    )
+                    Spacer(Modifier.height(10.dp))
+                }
+            }
+
+            fun LazyListScope.recentItems() {
+                if (!wide && transfers.isEmpty()) return
+                item(key = "recent-header") {
+                    if (!wide && devices.isNotEmpty()) Spacer(Modifier.height(14.dp))
+                    RecentHeader(transfers.any { it.phase.isFinal() }, onClearFinished)
+                    Spacer(Modifier.height(8.dp))
+                }
+                if (transfers.isEmpty()) {
+                    item(key = "no-transfers") {
+                        Surface(
+                            shape = MaterialTheme.shapes.large,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                "Recent transfers will appear here.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(20.dp),
+                            )
+                        }
+                    }
+                }
+                itemsIndexed(transfers, key = { _, t -> t.id }) { index, transfer ->
+                    TransferRow(
+                        transfer = transfer,
+                        shape = segmentedItemShape(index, transfers.size),
+                        onClick = { openReceivedTransfer(context, transfer) },
+                        onCancel = { onCancelTransfer(transfer) },
+                    )
+                    if (index < transfers.lastIndex) Spacer(Modifier.height(2.dp))
+                }
+            }
+
+            Box(Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.TopCenter) {
+                if (wide) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 24.dp),
+                        modifier = Modifier.widthIn(max = 1200.dp).fillMaxSize().padding(horizontal = 24.dp),
                         horizontalArrangement = Arrangement.spacedBy(24.dp),
                     ) {
-                        LazyColumn(
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(top = 12.dp, bottom = 96.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            if (devices.isNotEmpty() && !missingPermissionsSummary.isNullOrBlank()) {
-                                item(key = "setup-banner") {
-                                    SetupBannerCard(
-                                        missingSummary = missingPermissionsSummary,
-                                        onOpenSetup = onOpenSetup,
-                                        onDismiss = onDismissSetupBanner,
-                                    )
-                                }
-                            }
-                            item(key = "devices-header") {
-                                DevicesHeader(
-                                    clipboardLabel = if (devices.size > 1) {
-                                        "Send clipboard to all"
-                                    } else {
-                                        "Send clipboard"
-                                    },
-                                    onSendClipboard = onSendClipboardToAll.takeIf { devices.isNotEmpty() },
-                                )
-                            }
-                            items(devices, key = { it.id }) { device ->
-                                DeviceTile(
-                                    device = device,
-                                    onClick = { onDeviceClick(device) },
-                                    onSendTextClick = { sendTextTarget = device },
-                                    onSendClipboardClick = { onSendClipboard(device) },
-                                    onSharingClick = { sharingTargetId = device.id },
-                                    onRemoveClick = { removeTarget = device },
-                                )
-                            }
-                        }
-
-                        LazyColumn(
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(top = 12.dp, bottom = 96.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            item(key = "recent-header") {
-                                RecentHeader(
-                                    hasFinished = transfers.any { it.phase.isFinal() },
-                                    onClear = onClearFinished,
-                                )
-                            }
-                            if (transfers.isEmpty()) {
-                                item(key = "recent-empty") {
-                                    Surface(
-                                        shape = RoundedCornerShape(20.dp),
-                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Text(
-                                            text = "Recent transfers will appear here.",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(20.dp),
-                                        )
-                                    }
-                                }
-                            } else {
-                                itemsIndexed(transfers, key = { _, t -> t.id }) { index, transfer ->
-                                    TransferRow(
-                                        transfer = transfer,
-                                        shape = segmentedItemShape(index, transfers.size),
-                                        onClick = { openReceivedTransfer(context, transfer) },
-                                        onCancel = { onCancelTransfer(transfer) },
-                                    )
-                                }
-                            }
-                        }
+                        val padding = PaddingValues(top = 12.dp, bottom = 24.dp)
+                        LazyColumn(Modifier.weight(1f), contentPadding = padding) { deviceItems() }
+                        LazyColumn(Modifier.weight(1f), contentPadding = padding) { recentItems() }
                     }
                 } else {
                     LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(
-                            start = 16.dp,
-                            end = 16.dp,
-                            top = 12.dp,
-                            bottom = 96.dp,
-                        ),
+                        modifier = Modifier.widthIn(max = 600.dp).fillMaxSize(),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
                     ) {
-                        if (devices.isNotEmpty()) {
-                            if (!missingPermissionsSummary.isNullOrBlank()) {
-                                item(key = "setup-banner") {
-                                    SetupBannerCard(
-                                        missingSummary = missingPermissionsSummary,
-                                        onOpenSetup = onOpenSetup,
-                                        onDismiss = onDismissSetupBanner,
-                                    )
-                                    Spacer(Modifier.height(12.dp))
-                                }
-                            }
-                            item(key = "devices-header") {
-                                DevicesHeader(
-                                    clipboardLabel = if (devices.size > 1) {
-                                        "Send clipboard to all"
-                                    } else {
-                                        "Send clipboard"
-                                    },
-                                    onSendClipboard = onSendClipboardToAll,
-                                )
-                                Spacer(Modifier.height(8.dp))
-                            }
-                            items(devices, key = { it.id }) { device ->
-                                DeviceTile(
-                                    device = device,
-                                    onClick = { onDeviceClick(device) },
-                                    onSendTextClick = { sendTextTarget = device },
-                                    onSendClipboardClick = { onSendClipboard(device) },
-                                    onSharingClick = { sharingTargetId = device.id },
-                                    onRemoveClick = { removeTarget = device },
-                                )
-                                Spacer(Modifier.height(10.dp))
-                            }
-                        }
-
-                        if (transfers.isNotEmpty()) {
-                            item(key = "recent-spacer") {
-                                Spacer(Modifier.height(14.dp))
-                                RecentHeader(
-                                    hasFinished = transfers.any { it.phase.isFinal() },
-                                    onClear = onClearFinished,
-                                )
-                                Spacer(Modifier.height(8.dp))
-                            }
-                            itemsIndexed(transfers, key = { _, t -> t.id }) { index, transfer ->
-                                TransferRow(
-                                    transfer = transfer,
-                                    shape = segmentedItemShape(index, transfers.size),
-                                    onClick = { openReceivedTransfer(context, transfer) },
-                                    onCancel = { onCancelTransfer(transfer) },
-                                )
-                                if (index < transfers.lastIndex) {
-                                    Spacer(Modifier.height(2.dp))
-                                }
-                            }
-                        }
+                        deviceItems()
+                        recentItems()
                     }
                 }
             }
@@ -320,6 +338,10 @@ fun MainScreen(
         )
     }
 
+    devices.firstOrNull { it.id == appTargetId }?.let { target ->
+        NotificationAppsSheet(target) { appTargetId = null }
+    }
+
     sharingTargetId?.let { id ->
         val target = devices.firstOrNull { it.id == id }
         if (target == null) {
@@ -330,7 +352,10 @@ fun MainScreen(
                 onDismissRequest = { sharingTargetId = null },
                 title = { Text("Share with ${target.name}") },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         SharingSwitchRow(
                             title = "Shared clipboard",
                             checked = share.clipboard,
@@ -339,12 +364,16 @@ fun MainScreen(
                             },
                         )
                         SharingSwitchRow(
-                            title = "Mirror notifications",
+                            title = "Send notifications",
                             checked = share.notifications,
                             onCheckedChange = {
                                 onDeviceFeaturesChange(target, share.copy(notifications = it))
                             },
                         )
+                        TextButton(onClick = {
+                            sharingTargetId = null
+                            appTargetId = target.id
+                        }) { Text("Choose notification apps") }
                         SharingSwitchRow(
                             title = "Call alerts",
                             checked = share.calls,
@@ -394,15 +423,20 @@ private fun EmptyDevicesState(
     modifier: Modifier = Modifier,
 ) {
     Box(
-        modifier = modifier.padding(32.dp),
+        modifier = modifier.padding(24.dp),
         contentAlignment = Alignment.Center,
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier.widthIn(max = 400.dp),
         ) {
+            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
+                Icon(painterResource(R.drawable.ic_device_laptop), null, Modifier.padding(20.dp).size(40.dp))
+            }
+            Text("Pair your devices", style = MaterialTheme.typography.headlineSmall)
             Text(
-                text = "Pair any of your devices to join your network.",
+                text = "Add a phone, tablet or computer to send files and text any time.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,

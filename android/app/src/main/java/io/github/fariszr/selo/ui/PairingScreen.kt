@@ -75,13 +75,13 @@ import io.github.fariszr.selo.Core
 import io.github.fariszr.selo.Push
 import io.github.fariszr.selo.R
 import io.github.fariszr.selo.engine.Device
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -271,7 +271,7 @@ fun PairingScreen(
 
                 PairingViewState.ShowCode -> {
                     val qrBitmap = remember(pairLink) {
-                        pairLink?.let { QrCode.render(it, 640) }
+                        pairLink?.let { QrCode.render(it, 960) }
                     }
 
                     @Composable
@@ -290,7 +290,7 @@ fun PairingScreen(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .sizeIn(maxWidth = 240.dp, maxHeight = 240.dp)
+                                        .sizeIn(maxWidth = 320.dp, maxHeight = 320.dp)
                                         .fillMaxWidth()
                                         .aspectRatio(1f)
                                         .clip(RoundedCornerShape(20.dp))
@@ -433,7 +433,7 @@ fun PairingScreen(
                         if (wide) {
                             Row(
                                 modifier = Modifier
-                                    .widthIn(max = 760.dp)
+                                    .widthIn(max = 896.dp)
                                     .fillMaxWidth()
                                     .verticalScroll(rememberScrollState())
                                     .padding(horizontal = 32.dp, vertical = 20.dp),
@@ -442,12 +442,12 @@ fun PairingScreen(
                             ) {
                                 QrCard(
                                     modifier = Modifier
-                                        .widthIn(max = 320.dp)
+                                        .widthIn(max = 384.dp)
                                         .weight(1f),
                                 )
                                 PairingActions(
                                     modifier = Modifier
-                                        .widthIn(max = 320.dp)
+                                        .widthIn(max = 384.dp)
                                         .weight(1f),
                                 )
                             }
@@ -537,7 +537,8 @@ private enum class PairingViewState {
 }
 
 @Composable
-private fun QrScannerView(
+internal fun QrScannerView(
+    oneTime: Boolean = false,
     onCodeScanned: (String) -> Unit,
     onPasteClick: () -> Unit,
 ) {
@@ -550,6 +551,14 @@ private fun QrScannerView(
     LaunchedEffect(lifecycleOwner) {
         val provider = withContext(Dispatchers.IO) {
             ProcessCameraProvider.getInstance(context).get()
+        }
+        val camera = when {
+            provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) -> CameraSelector.DEFAULT_BACK_CAMERA
+            provider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) -> CameraSelector.DEFAULT_FRONT_CAMERA
+            else -> {
+                onPasteClick()
+                return@LaunchedEffect
+            }
         }
         val preview = Preview.Builder().build().apply {
             setSurfaceProvider { request -> surfaceRequest = request }
@@ -564,7 +573,7 @@ private fun QrScannerView(
                     try {
                         if (!matched.get()) {
                             val text = decoder.decode(image)?.trim()
-                            if (text != null && text.startsWith("selo://pair/") &&
+                            if (text != null && text.startsWith(if (oneTime) "selo://receive/" else "selo://pair/") &&
                                 matched.compareAndSet(false, true)
                             ) {
                                 mainExecutor.execute { onCodeScanned(text) }
@@ -579,7 +588,7 @@ private fun QrScannerView(
             provider.unbindAll()
             provider.bindToLifecycle(
                 lifecycleOwner,
-                CameraSelector.DEFAULT_BACK_CAMERA,
+                camera,
                 preview,
                 analysis,
             )
@@ -590,39 +599,56 @@ private fun QrScannerView(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
+    @Composable
+    fun Camera(modifier: Modifier) {
         Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .clip(RoundedCornerShape(28.dp))
-                .background(Color.Black),
+            modifier = modifier.clip(MaterialTheme.shapes.extraLarge).background(Color.Black),
             contentAlignment = Alignment.Center,
         ) {
             surfaceRequest?.let { request ->
-                CameraXViewfinder(
-                    surfaceRequest = request,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                CameraXViewfinder(surfaceRequest = request, modifier = Modifier.fillMaxSize())
             }
         }
-        Text(
-            text = "Point the camera at the pairing QR code",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-        OutlinedButton(
-            onClick = onPasteClick,
-            modifier = Modifier.height(48.dp),
+    }
+
+    @Composable
+    fun Instructions(modifier: Modifier = Modifier) {
+        Column(
+            modifier.verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Paste link instead")
+            Text(
+                text = if (oneTime) "Scan a one-time transfer code" else "Point the camera at the pairing QR code",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            OutlinedButton(onClick = onPasteClick, modifier = Modifier.height(48.dp)) {
+                Text("Paste link instead")
+            }
+        }
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        if (maxWidth > maxHeight && maxWidth >= 600.dp) {
+            Row(
+                modifier = Modifier.widthIn(max = 960.dp).fillMaxWidth().padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally),
+            ) {
+                Camera(Modifier.weight(2f, fill = false).aspectRatio(1f, matchHeightConstraintsFirst = true))
+                Instructions(Modifier.weight(1f))
+            }
+        } else {
+            Column(
+                modifier = Modifier.widthIn(max = 560.dp).fillMaxSize().padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+            ) {
+                Camera(Modifier.weight(1f, fill = false).fillMaxWidth().aspectRatio(1f))
+                Instructions()
+            }
         }
     }
 }

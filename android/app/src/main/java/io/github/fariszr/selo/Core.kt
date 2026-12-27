@@ -30,6 +30,7 @@ import io.github.fariszr.selo.engine.RemoteNotification
 import io.github.fariszr.selo.engine.Transfer
 import io.github.fariszr.selo.engine.Selo
 import io.github.fariszr.selo.engine.SeloException
+import io.github.fariszr.selo.engine.dispatchInline
 import io.github.fariszr.selo.engine.needsSync
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -59,9 +60,10 @@ import java.util.concurrent.atomic.AtomicReference
 private const val TAG = "SeloCore"
 private const val STOP_GRACE_MS = 1_500L
 private const val BURST_POLL_MS = 250L
+// Finish goAsync receivers promptly. The engine lease still waits for pending deliveries.
 private const val BURST_SETTLE_MS = 4_000L
-// Long enough for one attempt to reach a computer that may be off.
-private const val BURST_MAX_MS = 12_000L
+// Long enough for one dial attempt to finish (LINK_TIMEOUT is 20s) without cutting it short.
+private const val BURST_MAX_MS = 25_000L
 private const val FEATURE_CACHE_PREFS = "selo_feature_cache"
 private const val KEY_CLIPBOARD = "clipboard"
 private const val KEY_NOTIFICATIONS = "notifications"
@@ -115,6 +117,8 @@ class Core(context: Context) {
     private val featuresMutex = Mutex()
     /** What the user just chose, until the engine knows it too. */
     private val chosenFeatures = AtomicReference<Features?>(null)
+
+    val relayWarning = MutableStateFlow<String?>(null)
 
     private val _pairedEvents = MutableSharedFlow<Device>(extraBufferCapacity = 8)
     val pairedEvents: SharedFlow<Device> = _pairedEvents.asSharedFlow()
@@ -273,7 +277,16 @@ class Core(context: Context) {
         writeFeatureCache(appContext, features)
     }
 
+    // Inline pushes use the same callbacks even when the engine is asleep.
+    fun dispatchPush(body: ByteArray): Boolean =
+        dispatchInline(body, cachedDevices().map { it.id }, features.value, engineListener)
+
     private val engineListener = object : Listener {
+        override fun onRelayWarning(message: String) {
+            relayWarning.value = message
+            if (!isForeground()) Notifications.showRelayWarning(appContext, message)
+        }
+
         override fun onDevicesChanged() {
             scope.launch(Dispatchers.IO) {
                 val selo = engine ?: return@launch
@@ -327,7 +340,7 @@ class Core(context: Context) {
 
         override fun onNotificationDismissed(deviceId: String, id: String) {
             // The same message says that ours was dismissed there, or that theirs is gone.
-            SeloNotificationListener.cancelRemoteKey(id)
+            SeloNotificationListener.cancelRemoteKey(deviceId, id)
             Notifications.cancelMirroredNotification(appContext, deviceId, id)
         }
 
@@ -416,6 +429,16 @@ class Core(context: Context) {
         }
     }
 
+    fun sendOnce(code: String, files: List<OpenFile>, text: String?) {
+        var handedOff = false
+        sendTransfers("sendOnce", emptyList(), "Guest", onFailure = {
+            if (!handedOff) closeOpenFiles(files)
+        }) { selo ->
+            handedOff = true
+            selo.sendOnce(code, files, text)
+        }
+    }
+
     fun sendFiles(deviceId: String, files: List<OpenFile>, deviceName: String? = null) {
         sendFilesTo(listOf(deviceId), files, deviceName ?: cachedDeviceName(deviceId))
     }
@@ -484,15 +507,21 @@ class Core(context: Context) {
     }
 
     /**
-     * Runs a small delivery without [TransferService], so nothing flashes in the status bar.
-     * The engine stops by itself once the delivery is through, see [awaitBurstDelivery].
+     * Runs a small delivery without flashing a transfer notification, unless [keepAliveService]
+     * asks [TransferService] to hold the process alive while the engine starts and dials.
      */
     fun sendEventBurst(
         tag: String,
+        keepAliveService: Boolean = false,
         onFailure: (Throwable) -> Unit = {},
         onDone: () -> Unit = {},
         block: (Selo) -> Unit,
     ) {
+        pendingWork.incrementAndGet()
+        if (keepAliveService) {
+            runCatching { TransferService.startForBurst(appContext) }
+                .onFailure { Log.w(TAG, "Could not start TransferService for $tag", it) }
+        }
         markBurst()
         val lease = acquire(tag)
         scope.launch {
@@ -510,6 +539,7 @@ class Core(context: Context) {
                 Log.w(TAG, "$tag failed", t)
                 onFailure(t)
             } finally {
+                pendingWork.decrementAndGet()
                 lease.close()
                 onDone()
             }
@@ -559,14 +589,13 @@ class Core(context: Context) {
         }
     }
 
-    fun pushNotification(notification: RemoteNotification) {
-        sendEventBurst("notification") { it.pushNotification(notification) }
+    fun pushNotification(notification: RemoteNotification, deviceIds: List<String>) {
+        sendEventBurst("notification") { it.pushNotification(notification, deviceIds) }
     }
 
-    /** One of this phone's notifications is gone, so the copies elsewhere can go too. */
-    fun dismissNotificationFromPhone(id: String) {
+    fun dismissNotificationFromPhone(id: String, deviceIds: List<String>) {
         sendEventBurst("dismiss") { selo ->
-            selo.devices().forEach { selo.dismissNotification(it.id, id) }
+            deviceIds.forEach { selo.dismissNotification(it, id) }
         }
     }
 
@@ -576,11 +605,9 @@ class Core(context: Context) {
     }
 
     fun pushCall(call: CallAlert, onDone: () -> Unit = {}) {
-        if (!isForeground()) {
-            runCatching { TransferService.startForBurst(appContext) }
-                .onFailure { Log.w(TAG, "Could not start TransferService for call", it) }
+        sendEventBurst("call", keepAliveService = !isForeground(), onDone = onDone) {
+            it.pushCall(call)
         }
-        sendEventBurst("call", onDone = onDone) { it.pushCall(call) }
     }
 
     fun setFeatures(newFeatures: Features) {

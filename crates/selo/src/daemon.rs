@@ -99,6 +99,11 @@ async fn forward(
     let mut told = HashSet::new();
     loop {
         match events.recv().await {
+            Ok(Event::RelayWarning(message)) => {
+                warn!("{message}");
+                Service::relay_warning(emitter, &message).await?;
+                notifier.relay_warning(&message).await;
+            }
             Ok(Event::PeersChanged) => Service::devices_changed(emitter).await?,
             Ok(Event::Paired(peer)) => {
                 Service::paired(emitter, &peer.name).await?;

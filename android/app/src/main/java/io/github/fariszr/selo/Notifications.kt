@@ -374,6 +374,20 @@ object Notifications {
         notifySafe(context, id, builder.build())
     }
 
+    fun showRelayWarning(context: Context, message: String) {
+        if (!canPost(context)) return
+        val alert = NotificationCompat.Builder(context, CHANNEL_WAITING)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("Selo connection")
+            .setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+            .setContentIntent(openAppPendingIntent(context))
+            .setAutoCancel(true)
+            .setTimeoutAfter(60_000)
+            .setSilent(true)
+        notifySafe(context, resultNotificationId("relay"), alert.build())
+    }
+
     fun showClipboardReceived(context: Context, fromName: String, text: String) {
         if (!canPost(context)) return
         val builder = NotificationCompat.Builder(context, CHANNEL_CLIPBOARD)
@@ -396,7 +410,9 @@ object Notifications {
         deviceName: String,
         notification: RemoteNotification,
     ) {
-        if (!canPost(context)) return
+        val apps = NotificationApps(context, deviceId, sending = false)
+        apps.remember(notification.appId, notification.app)
+        if (!apps.allows(notification.appId) || !canPost(context)) return
         val dismissIntent = Intent(context, NotificationActionReceiver::class.java).apply {
             action = ACTION_DISMISS_MIRRORED
             // Extras do not tell pending intents apart, an identifier does.

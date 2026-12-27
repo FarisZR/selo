@@ -8,15 +8,17 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Base64
 import android.util.Log
+import androidx.core.content.edit
 import java.security.MessageDigest
 
 private const val TAG = "ClipboardSync"
 private const val PREFS = "selo_clipboard"
 private const val KEY_HASH = "last_hash"
 private const val KEY_TIMESTAMP = "last_timestamp"
+private const val KEY_SELECTION = "last_selection"
 private const val MAX_BYTES = 256 * 1024
 // ClipDescription.EXTRA_IS_SENSITIVE. Password managers set it before Android 13 as well.
-private const val EXTRA_IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"
+internal const val EXTRA_IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"
 
 object ClipboardSync {
     enum class ReadStatus { Sent, Empty, Sensitive, TooLarge }
@@ -27,6 +29,8 @@ object ClipboardSync {
 
     // Kept on disk too, because a push often starts a fresh process.
     private var last: Last? = null
+    // Tracks an in-flight auto-sync so rapid focus callbacks do not send the same clip twice.
+    private var pendingHash: String? = null
 
     /** Puts text copied on another device on the clipboard. */
     @Synchronized
@@ -96,31 +100,20 @@ object ClipboardSync {
         deviceIds: List<String>? = null,
         keepAliveService: Boolean = false,
         onDelivered: ((Boolean) -> Unit)? = null,
+        recentOnly: Boolean = false,
     ): ReadStatus {
-        val text = when (val result = readShareable(context)) {
+        val text = when (val result = readShareable(context, explicit, recentOnly)) {
             is ReadResult.Text -> result.value
             ReadResult.Empty -> return ReadStatus.Empty
             ReadResult.Sensitive -> return ReadStatus.Sensitive
             ReadResult.TooLarge -> return ReadStatus.TooLarge
         }
-        return pushText(context, core, text, explicit, deviceIds, keepAliveService, onDelivered)
-    }
-
-    /** Shares explicitly provided text (for example from the text selection menu). */
-    @Synchronized
-    fun pushText(
-        context: Context,
-        core: Core,
-        text: String,
-        explicit: Boolean,
-        deviceIds: List<String>? = null,
-        keepAliveService: Boolean = false,
-        onDelivered: ((Boolean) -> Unit)? = null,
-    ): ReadStatus {
-        if (text.isBlank()) return ReadStatus.Empty
-        if (text.toByteArray().size > MAX_BYTES) return ReadStatus.TooLarge
+        if (!explicit && (text.startsWith("selo://receive/") || text.startsWith("selo://pair/"))) {
+            return ReadStatus.Sensitive
+        }
         val hash = hash(text)
-        if (!explicit && hash == last(context).hash) return ReadStatus.Empty
+        if (!explicit && (hash == last(context).hash || hash == pendingHash)) return ReadStatus.Empty
+        pendingHash = hash
         val appContext = context.applicationContext
         core.pushClipboard(
             text,
@@ -128,13 +121,29 @@ object ClipboardSync {
             deviceIds,
             keepAliveService = keepAliveService,
         ) { delivered ->
-            if (delivered) {
-                synchronized(this@ClipboardSync) {
+            synchronized(this@ClipboardSync) {
+                if (pendingHash == hash) pendingHash = null
+                if (delivered) {
                     remember(appContext, hash, System.currentTimeMillis())
                 }
             }
             onDelivered?.invoke(delivered)
         }
+        return ReadStatus.Sent
+    }
+
+    /** Sending a selection leaves Android's clipboard unchanged. Don't send
+     * the old clip right back over the selection when Selo regains focus. */
+    fun sendSelection(
+        context: Context,
+        core: Core,
+        text: String,
+        onDelivered: (Boolean) -> Unit,
+    ): ReadStatus {
+        if (text.isBlank()) return ReadStatus.Empty
+        if (text.toByteArray().size > MAX_BYTES) return ReadStatus.TooLarge
+        prefs(context).edit { putLong(KEY_SELECTION, System.currentTimeMillis()) }
+        core.pushClipboard(text, explicit = true, keepAliveService = true, onResult = onDelivered)
         return ReadStatus.Sent
     }
 
@@ -145,11 +154,15 @@ object ClipboardSync {
         object TooLarge : ReadResult()
     }
 
-    private fun readShareable(context: Context): ReadResult = try {
+    private fun readShareable(context: Context, explicit: Boolean, recentOnly: Boolean): ReadResult = try {
         val manager = context.getSystemService(ClipboardManager::class.java)
         // The description comes first: reading the content shows a system message.
         val description = manager.primaryClipDescription
         if (description == null) {
+            ReadResult.Empty
+        } else if (recentOnly && System.currentTimeMillis() - description.timestamp !in 0L..1800L) {
+            ReadResult.Empty
+        } else if (!explicit && description.timestamp in 1L..prefs(context).getLong(KEY_SELECTION, 0L)) {
             ReadResult.Empty
         } else if (isSensitive(description)) {
             ReadResult.Sensitive
@@ -157,7 +170,10 @@ object ClipboardSync {
             ReadResult.Empty
         } else {
             val text = manager.primaryClip
-                ?.takeIf { it.itemCount > 0 }
+                ?.takeIf {
+                    it.itemCount > 0 && !isSensitive(it.description) &&
+                        it.description.timestamp == description.timestamp
+                }
                 ?.getItemAt(0)
                 ?.coerceToText(context)
                 ?.toString()
@@ -197,10 +213,10 @@ object ClipboardSync {
 
     private fun remember(context: Context, hash: String, timestampMs: Long) {
         last = Last(hash, timestampMs)
-        prefs(context).edit()
-            .putString(KEY_HASH, hash)
-            .putLong(KEY_TIMESTAMP, timestampMs)
-            .apply()
+        prefs(context).edit {
+            putString(KEY_HASH, hash)
+            putLong(KEY_TIMESTAMP, timestampMs)
+        }
     }
 
     private fun prefs(context: Context) =

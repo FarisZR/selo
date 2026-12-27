@@ -3,6 +3,8 @@ package io.github.fariszr.selo
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import android.telephony.TelephonyManager
 import io.github.fariszr.selo.engine.CallAlert
 import io.github.fariszr.selo.engine.CallPhase
@@ -13,7 +15,6 @@ private const val KEY_STATE = "last_state"
 
 /**
  * Reports incoming, answered, and outgoing cellular calls without keeping a service running.
- * Incoming ringing falls back to this receiver only when notification access is not connected.
  */
 class PhoneCallReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -35,12 +36,22 @@ class PhoneCallReceiver : BroadcastReceiver() {
                     .putString(KEY_STATE, state)
                     .putString(KEY_CALL_ID, callId)
                     .apply()
-                if (!SeloNotificationListener.isConnected()) {
-                    val pending = goAsync()
-                    core.pushCall(CallAlert(callId, "", "Phone", CallPhase.RINGING, now.toULong())) {
+                val pending = goAsync()
+                // Give the dialer a moment to post the caller name. A missing
+                // or hidden notification should never prevent call muting.
+                val delay = if (SeloNotificationListener.isConnected()) 500L else 0L
+                Handler(Looper.getMainLooper()).postDelayed({
+                    if (prefs.getString(KEY_CALL_ID, null) != callId ||
+                        prefs.getString(KEY_STATE, null) != TelephonyManager.EXTRA_STATE_RINGING
+                    ) {
+                        pending.finish()
+                        return@postDelayed
+                    }
+                    val caller = SeloNotificationListener.ringingCaller()
+                    core.pushCall(CallAlert(callId, caller, "Phone", CallPhase.RINGING, now.toULong())) {
                         pending.finish()
                     }
-                }
+                }, delay)
             }
             TelephonyManager.EXTRA_STATE_OFFHOOK -> {
                 val callId = activeCallId ?: "gsm:$now"

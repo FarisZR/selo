@@ -41,7 +41,9 @@ import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,6 +56,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import io.github.fariszr.selo.BuildConfig
+import io.github.fariszr.selo.Core
+import io.github.fariszr.selo.seloCore
+import kotlinx.coroutines.launch
+import io.github.fariszr.selo.ClipboardAccess
 import io.github.fariszr.selo.Notifications
 import io.github.fariszr.selo.SeloNotificationListener
 import io.github.fariszr.selo.engine.Features
@@ -79,6 +85,7 @@ fun SettingsSheet(
     val batteryStatus = remember(context) { inspectBatteryStatus(context) }
     val vendorAutostart = remember(context) { resolveVendorAutostartIntent(context) }
 
+    var automaticClipboard by remember { mutableStateOf(ClipboardAccess.enabled(context)) }
     var canReadNotifications by remember {
         mutableStateOf(SeloNotificationListener.isAccessGranted(context))
     }
@@ -96,6 +103,7 @@ fun SettingsSheet(
     ) { granted -> canReadPhoneState = granted }
     // The user may be coming back from granting permissions.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        automaticClipboard = ClipboardAccess.enabled(context)
         canReadNotifications = SeloNotificationListener.isAccessGranted(context)
         canPostNotifications = Notifications.canPost(context)
         canReadPhoneState = ContextCompat.checkSelfPermission(
@@ -129,9 +137,10 @@ fun SettingsSheet(
                 onClick = { showRenameDialog = true },
             )
 
+            RelaySettings()
             SettingsRow(
                 title = "Setup guide",
-                subtitle = "Review permissions and clipboard tile",
+                subtitle = "Review permissions and clipboard sharing",
                 onClick = {
                     onDismiss()
                     onOpenSetup()
@@ -181,13 +190,21 @@ fun SettingsSheet(
 
             SwitchRow(
                 title = "Shared clipboard",
-                subtitle = "Copy on another device to paste here. Open Selo or use the Quick Settings tile to send from this device.",
+                subtitle = "Share copied text with your paired devices. Text marked sensitive stays here.",
                 checked = features.clipboard,
                 onCheckedChange = { onFeaturesChange(features.copy(clipboard = it)) },
             )
+            if (features.clipboard && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                SettingsRow(
+                    title = "Automatic clipboard",
+                    subtitle = if (automaticClipboard) "On · Send when Android shows a copy preview"
+                    else "Enable Selo automatic clipboard in Accessibility to send text from other apps",
+                    onClick = { openClipboardAccess(context) },
+                )
+            }
             NotificationAccessRow(
                 title = "Mirror notifications",
-                subtitle = "Show notifications on your other devices",
+                subtitle = "Choose apps under Sharing for each device",
                 accessGranted = canReadNotifications,
                 checked = features.notifications,
                 onCheckedChange = { onFeaturesChange(features.copy(notifications = it)) },
@@ -209,7 +226,7 @@ fun SettingsSheet(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 SettingsRow(
                     title = "Quick Settings clipboard tile",
-                    subtitle = "Send the clipboard from any app",
+                    subtitle = "Optional fallback if a copy doesn’t sync",
                     onClick = { requestClipboardTileTracked(context) },
                 )
             }
@@ -521,4 +538,79 @@ private fun resolveVendorAutostartIntent(context: Context): Intent? {
         }
     }
     return null
+}
+
+@Composable
+private fun RelaySettings() {
+    val core = LocalContext.current.seloCore
+    val scope = rememberCoroutineScope()
+    var saved by remember { mutableStateOf<String?>(null) }
+    var input by remember { mutableStateOf("") }
+    var show by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(core) {
+        runCatching { core.withEngine { it.relayUrl() } }
+            .onSuccess { saved = it }
+            .onFailure { error = Core.readableError(it) }
+    }
+    SettingsRow(
+        title = "Relay server",
+        subtitle = saved?.ifEmpty { "Public relays" } ?: error ?: "Loading…",
+        onClick = {
+            input = saved.orEmpty()
+            error = null
+            show = true
+        },
+    )
+    if (!show) return
+    AlertDialog(
+        onDismissRequest = { if (!busy) show = false },
+        title = { Text("Relay server") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Selo connects directly when possible. Use your own iroh relay or leave this blank for the public relays.")
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { input = it; error = null },
+                    label = { Text("Relay address") },
+                    placeholder = { Text("https://relay.example.org") },
+                    isError = error != null,
+                    enabled = !busy,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                if (input.isNotEmpty()) {
+                    TextButton(onClick = { input = ""; error = null }, enabled = !busy) {
+                        Text("Use public relays")
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !busy,
+                onClick = {
+                    busy = true
+                    scope.launch {
+                        runCatching {
+                            core.withEngine {
+                                it.setRelayUrl(input.trim())
+                                it.relayUrl()
+                            }
+                        }.onSuccess {
+                            saved = it
+                            core.relayWarning.value = null
+                            show = false
+                        }.onFailure { error = Core.readableError(it) }
+                        busy = false
+                    }
+                },
+            ) { Text("Save") }
+        },
+        dismissButton = {
+            TextButton(onClick = { show = false }, enabled = !busy) { Text("Cancel") }
+        },
+    )
 }

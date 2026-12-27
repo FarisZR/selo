@@ -12,7 +12,7 @@ use ring::digest::{SHA256, digest};
 use tracing::{debug, info, warn};
 
 use crate::{
-    CallEvent, ClipboardEvent, Engine, Event, NotificationEvent,
+    CallEvent, ClipboardEvent, Engine, Event, NotificationApps, NotificationEvent,
     engine::{Inner, NotPaired, REPLY_TIMEOUT, new_id},
     proto::{
         self, CallAlert, CallPhase, Clipboard, Features, Msg, RemoteNotification, Wake,
@@ -207,10 +207,22 @@ impl Engine {
 
     /// Shows a notification of this device on all others.
     pub fn push_notification(&self, notification: RemoteNotification) {
+        self.push_notification_to(notification, None)
+    }
+
+    /// A sender's app selection can only narrow the devices already opted in.
+    pub fn push_notification_to(
+        &self,
+        notification: RemoteNotification,
+        devices: Option<&[EndpointId]>,
+    ) {
         if !self.features().notifications {
             return;
         }
-        let targets = self.inner.targets_for(|f| f.notifications);
+        let mut targets = self.inner.targets_for(|f| f.notifications);
+        if let Some(ids) = devices {
+            targets.retain(|id| ids.contains(id));
+        }
         if targets.is_empty() {
             return;
         }
@@ -227,6 +239,38 @@ impl Engine {
                 insist: false,
             },
         );
+    }
+
+    pub fn notification_apps(&self, id: EndpointId) -> Result<NotificationApps> {
+        let store = self.inner.store.lock().unwrap();
+        Ok(store.peer(&id).ok_or(NotPaired)?.notification_apps.clone())
+    }
+
+    /// With no app selected this changes every app, including future ones.
+    pub fn set_notification_app(
+        &self,
+        id: EndpointId,
+        app: Option<&str>,
+        enabled: bool,
+    ) -> Result<()> {
+        let mut store = self.inner.store.lock().unwrap();
+        let filter = &mut store.peer_mut(&id).ok_or(NotPaired)?.notification_apps;
+        if let Some(app) = app {
+            if app.is_empty() || app.len() > 1024 || app.chars().any(char::is_control) {
+                bail!("Invalid app identifier");
+            }
+            filter
+                .apps
+                .entry(app.to_owned())
+                .or_insert_with(|| (app.to_owned(), enabled))
+                .1 = enabled;
+        } else {
+            filter.block_new = !enabled;
+            for (_, allowed) in filter.apps.values_mut() {
+                *allowed = enabled;
+            }
+        }
+        store.save()
     }
 
     /// Tells `peer` that its notification was dismissed here.
@@ -303,19 +347,34 @@ impl Inner {
     }
 
     async fn deliver(self: &Arc<Self>, id: EndpointId, parcel: &Parcel) -> Result<()> {
-        if let Some(conn) = self.live(&id) {
-            match self.request(&conn, &parcel.msg).await {
-                Ok(()) => return Ok(()),
-                Err(e) => debug!(peer = %id.fmt_short(), "old link failed: {e:#}"),
-            }
-        }
         let can_wake = {
             let store = self.store.lock().unwrap();
             store.peer(&id).ok_or(NotPaired)?.wake.is_some()
         };
+        let conn = match self.live(&id) {
+            Some(conn) => Some(conn),
+            None if can_wake => None,
+            None => Some(self.link(id, false).await?),
+        };
+        if let Some(conn) = conn {
+            match self.request(&conn, &parcel.msg).await {
+                Ok(()) => return Ok(()),
+                Err(e) => {
+                    if crate::engine::is_not_paired(&conn) {
+                        return Err(NotPaired.into());
+                    }
+                    // Don't interrupt a file just because a control stream failed.
+                    if conn.close_reason().is_none() && self.is_transferring(&id) {
+                        return Err(e);
+                    }
+                    debug!(peer = %id.fmt_short(), "link failed: {e:#}");
+                    self.drop_link(&conn);
+                }
+            }
+        }
         if !can_wake {
-            let conn = self.link(id, false).await?;
-            return self.request(&conn, &parcel.msg).await;
+            let fresh = self.link(id, false).await?;
+            return self.request(&fresh, &parcel.msg).await;
         }
         if let Some(body) = self.inline(&parcel.push).await {
             let topic = parcel.push.topic();
@@ -436,11 +495,35 @@ impl Inner {
     }
 
     pub fn on_notification(&self, from: EndpointId, notification: RemoteNotification) {
-        if self.features().notifications {
+        let notification = notification.clamped();
+        let mut store = self.store.lock().unwrap();
+        if !store.state.features.notifications {
+            return;
+        }
+        let Some(peer) = store.peer_mut(&from) else {
+            return;
+        };
+        let peer_name = peer.name.clone();
+        let filter = &mut peer.notification_apps;
+        let key = &notification.app_id;
+        let known = filter.apps.get(key);
+        let allowed = known.map_or(!filter.block_new, |(_, enabled)| *enabled);
+        // Phones also receive inline pushes without an engine. They keep the
+        // same app list in Android preferences for both delivery paths.
+        if self.config.resident && !key.is_empty() && (known.is_some() || filter.apps.len() < 4096)
+        {
+            let label = crate::store::clean_name(&notification.app);
+            if known.is_none_or(|(name, _)| name != &label) {
+                filter.apps.insert(key.clone(), (label, allowed));
+                store.save_logged();
+            }
+        }
+        drop(store);
+        if allowed {
             self.emit(Event::Notification(NotificationEvent {
                 peer: from,
-                peer_name: self.peer_name(&from).unwrap_or_default(),
-                notification: notification.clamped(),
+                peer_name,
+                notification,
             }));
         }
     }
@@ -508,6 +591,67 @@ impl Inner {
         }
         Ok(())
     }
+}
+
+/// Delivers a small push through the same event API as a running engine.
+/// Returns false only when there was no inline payload. A blocked event is
+/// consumed so it cannot start a service or bypass the receiver's settings.
+pub fn dispatch_inline(
+    body: &[u8],
+    features: Features,
+    paired: impl FnOnce(EndpointId) -> bool,
+    deliver: impl FnOnce(Event),
+) -> bool {
+    let Ok(Wake {
+        from,
+        payload: Some(payload),
+        ..
+    }) = serde_json::from_slice(body)
+    else {
+        return false;
+    };
+    let peer = from.id;
+    if !paired(peer) {
+        return true;
+    }
+    let event = match payload {
+        WakePayload::Clipboard { from_name, item } => {
+            if !features.clipboard || !is_shareable(&item.text) {
+                return true;
+            }
+            Event::Clipboard(ClipboardEvent {
+                peer,
+                peer_name: from_name,
+                item,
+            })
+        }
+        WakePayload::Notification {
+            from_name,
+            notification,
+        } => {
+            if !features.notifications {
+                return true;
+            }
+            Event::Notification(NotificationEvent {
+                peer,
+                peer_name: from_name,
+                notification: notification.clamped(),
+            })
+        }
+        WakePayload::NotificationDismiss { id } => Event::NotificationDismissed { peer, id },
+        WakePayload::Call { from_name, call } => {
+            if !features.calls {
+                return true;
+            }
+            Event::Call(CallEvent {
+                peer,
+                peer_name: from_name,
+                call: call.clamped(),
+            })
+        }
+    };
+    deliver(event);
+    true
 }
 
 /// What a push carries besides waking the device. Needs no engine, so a phone
@@ -589,6 +733,7 @@ mod tests {
             from_name: "Ana".into(),
             notification: RemoteNotification {
                 id: "n1".into(),
+                app_id: "org.example.chat".into(),
                 app: "Chat".into(),
                 title: "Dana".into(),
                 text: "語".repeat(1000),
@@ -603,5 +748,76 @@ mod tests {
         };
         assert!(notification.text.chars().count() > 300);
         engine.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn send_clipboard_now_drops_dead_link_and_reconnects() {
+        let a_dir = tempfile::tempdir().unwrap();
+        let b_dir = tempfile::tempdir().unwrap();
+        let a = Engine::start(Config {
+            data_dir: a_dir.path().join("data"),
+            download_dir: a_dir.path().join("in"),
+            default_name: "Ana".into(),
+            kind: DeviceKind::Phone,
+            network: Network::Local,
+            resident: false,
+        })
+        .await
+        .unwrap();
+        let b = Engine::start(Config {
+            data_dir: b_dir.path().join("data"),
+            download_dir: b_dir.path().join("in"),
+            default_name: "Ben".into(),
+            kind: DeviceKind::Laptop,
+            network: Network::Local,
+            resident: true,
+        })
+        .await
+        .unwrap();
+        let code = b.start_pairing().await.unwrap();
+        a.pair(&code).await.unwrap();
+        let mut events = b.events();
+        assert_eq!(
+            a.send_clipboard_now("first".into(), None, true)
+                .await
+                .unwrap(),
+            1
+        );
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                if matches!(events.recv().await, Ok(Event::Clipboard(c)) if c.item.text == "first")
+                {
+                    break;
+                }
+            }
+        })
+        .await
+        .unwrap();
+
+        // Close the peer's side of the active connection so Ana's cached link
+        // fails on the next stream open (and must be dropped before redialing).
+        let b_conn = b.inner.live(&a.id()).expect("live link on Ben");
+        b_conn.close(iroh::endpoint::VarInt::from_u32(0), b"reset");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        assert_eq!(
+            a.send_clipboard_now("second".into(), None, true)
+                .await
+                .unwrap(),
+            1
+        );
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                if matches!(events.recv().await, Ok(Event::Clipboard(c)) if c.item.text == "second")
+                {
+                    break;
+                }
+            }
+        })
+        .await
+        .unwrap();
+
+        a.shutdown().await;
+        b.shutdown().await;
     }
 }

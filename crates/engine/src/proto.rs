@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::mesh::MeshSync;
 
+/// One transfer authorised by a temporary receive code.
+pub const ALPN_ONCE: &[u8] = b"selo-once/1";
 /// Transfers between devices that are already paired.
 pub const ALPN_LINK: &[u8] = b"selo-link/1";
 /// First contact, authorised by the secret in the pairing link.
@@ -124,6 +126,9 @@ pub struct Clipboard {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoteNotification {
     pub id: String,
+    /// A stable identifier even when two apps have the same display name.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub app_id: String,
     pub app: String,
     pub title: String,
     pub text: String,
@@ -132,6 +137,18 @@ pub struct RemoteNotification {
 
 impl RemoteNotification {
     pub fn clamped(mut self) -> Self {
+        // Earlier phones sent the Android notification key but no package.
+        if self.app_id.is_empty() {
+            self.app_id = self
+                .id
+                .split('|')
+                .nth(1)
+                .filter(|p| !p.is_empty())
+                .unwrap_or(&self.app)
+                .to_owned();
+        }
+        self.app_id.retain(|c| !c.is_control());
+        clamp(&mut self.app_id, 255);
         clamp(&mut self.app, 80);
         clamp(&mut self.title, 200);
         clamp(&mut self.text, 1000);
