@@ -1,10 +1,13 @@
 const $ = selector => document.querySelector(selector);
-const dialog = $('dialog');
-$('#help').onclick = () => dialog.showModal();
-$('#close').onclick = () => dialog.close();
 
 let worker, link, clock, notice, cancelTimer, phase, total;
 const urls = [];
+
+// Keep the reader's place when files arrive while they're further down the page.
+const back = $('#return');
+new IntersectionObserver(([entry]) => {
+    back.hidden = entry.isIntersecting;
+}).observe($('#receiver'));
 
 function bytes(size) {
     const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
@@ -24,7 +27,7 @@ function showCode({ link: value, modules, expires }) {
     const ctx = canvas.getContext('2d');
     ctx.fillStyle = '#fff';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = '#0b172e';
+    ctx.fillStyle = '#102343';
     modules.forEach((dark, i) => {
         if (dark) ctx.fillRect((4 + i % width) * scale, (4 + Math.floor(i / width)) * scale, scale, scale);
     });
@@ -64,6 +67,7 @@ function showError(message, partial = false) {
     hideCode();
     phase = 'error';
     const expired = message === 'Code expired.';
+    back.textContent = partial ? 'Check transfer' : '';
     $('#title').textContent = expired ? 'Code expired' : 'Couldn’t receive files';
     $('#detail').textContent = expired ? 'Get a new code to receive a transfer.' : message;
     $('progress').hidden = true;
@@ -83,6 +87,7 @@ function filename(path) {
 }
 
 function downloads(files, blob) {
+    back.textContent = 'View received files';
     $('#title').textContent = files.length === 1 ? 'File received' : 'Files received';
     $('#detail').textContent = 'Download before clearing the browser copy.';
     $('progress').hidden = true;
@@ -94,7 +99,7 @@ function downloads(files, blob) {
         const download = document.createElement('a');
         name.textContent = download.download = filename(file.path);
         size.textContent = bytes(file.size);
-        download.className = 'primary';
+        download.className = 'button';
         download.textContent = 'Download';
         download.setAttribute('aria-label', 'Download ' + name.textContent);
         download.href = URL.createObjectURL(blob.slice(start, start + file.size, 'application/octet-stream'));
@@ -119,6 +124,7 @@ function update({ data }) {
         case 'receiving':
         case 'waiting':
             hideCode();
+            back.textContent = 'View transfer';
             total = data.files.reduce((n, f) => n + f.size, 0);
             $('#title').textContent = phase === 'waiting' ? 'Waiting for sender' :
                 data.files.length === 1 ? 'Receiving ' + filename(data.files[0].path) : 'Receiving ' + data.files.length + ' files';
@@ -142,6 +148,7 @@ function update({ data }) {
 
 function start(clear = false) {
     clearTimeout(cancelTimer);
+    back.textContent = '';
     worker?.terminate();
     for (const url of urls.splice(0)) URL.revokeObjectURL(url);
     $('#downloads').replaceChildren();

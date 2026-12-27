@@ -1,8 +1,8 @@
 # Selo Web
 
-An experimental, receive-only client for a laptop. It needs a Selo sender
-with **One-time transfer** support (`selo-once/1`). The sender is a separate
-native feature. Selo v0.5.0 does not include it.
+Selo's landing page includes an experimental, receive-only client for a
+laptop. Use **One-time transfer** in Selo v0.6.0 or later on Android or
+Linux to send files (`selo-once/1`).
 
 **Every browser transfer uses an iroh relay**, even on the same Wi-Fi.
 Both devices need internet access. If the relay is down, the transfer waits.

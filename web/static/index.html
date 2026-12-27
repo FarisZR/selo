@@ -3,79 +3,200 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#0c1424">
+    <meta name="theme-color" content="#fcfcfe">
     <meta name="page-type" content="software">
     <meta name="site-kind" content="software">
-    <meta name="description" content="Scan a one-time QR code in Selo to send files to this browser without pairing.">
+    <meta name="description" content="Receive files in your browser with a one-time QR code. Selo connects Android and Linux devices with end-to-end encrypted file transfers.">
     <meta name="referrer" content="no-referrer">
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; base-uri 'none'; object-src 'none'; form-action 'none'">
-    <title>Receive files · Selo</title>
+    <title>Selo · Receive files</title>
     <link rel="icon" href="./selo.svg">
+    <link rel="preload" href="./figtree.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="./font.css">
     <link rel="stylesheet" href="./style.css">
     <script type="module" src="./app.js"></script>
 </head>
 <body>
-    <header>
-        <div class="brand"><img src="./selo.svg" width="48" height="48" alt="">Selo</div>
-        <nav>
-            <button id="help"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M9.4 9a2.7 2.7 0 1 1 4.1 2.3C12.4 12 12 12.3 12 13.5m0 3h.01"/></svg>How it works</button>
-            <a href="https://github.com/FarisZR/selo" target="_blank" rel="noopener">GitHub <svg viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
-        </nav>
-    </header>
+    <a class="skip" href="#receiver">Skip to receiver</a>
+    <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+        <symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v1"/></symbol>
+        <symbol id="out" viewBox="0 0 24 24"><path d="M5 19 18 6M6 6h12v12"/></symbol>
+        <symbol id="down" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></symbol>
+    </svg>
+
     <main>
-        <section id="invite">
-            <div class="intro">
-                <div id="status" role="status">Connecting…</div>
-                <h1>Receive files</h1>
-                <p>Open Selo on your phone and go to <strong>One-time transfer</strong>. Tap <strong>Scan code</strong>, then choose your files.</p>
-                <button id="copy" class="primary" disabled>
-                    <svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7L11.8 5M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.5"/></svg>
-                    <span aria-live="polite">Copy one-time link</span>
-                </button>
-                <label id="manual" hidden>Copy this link<input readonly></label>
-            </div>
-            <div class="code">
-                <div class="paper">
-                    <canvas aria-label="One-time Selo transfer code" role="img" hidden></canvas>
-                    <div id="loading"><span class="spinner"></span></div>
-                    <div class="expiry">
-                        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M12 6.5V12l3.5 2"/></svg>
-                        <span id="timer">Creating code…</span>
-                        <button id="refresh" disabled title="Get a new code" aria-label="Get a new code">
-                            <svg viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1 6M20 4v6h-6"/></svg>
+        <section class="opening" id="receive" aria-label="One-time transfer">
+            <header>
+                <a class="brand" href="#receive"><img src="./selo.svg" width="44" height="44" alt="">Selo</a>
+                <nav aria-label="Main">
+                    <a href="#about">About Selo</a>
+                    <a href="#how">How it works</a>
+                    <a href="#privacy">Privacy</a>
+                </nav>
+                <a class="github" href="https://github.com/FarisZR/selo" target="_blank" rel="noopener">GitHub <svg aria-hidden="true"><use href="#out"/></svg></a>
+                <a href="#get" class="button">Get Selo <svg aria-hidden="true"><use href="#down"/></svg></a>
+            </header>
+
+            <div class="stage" id="receiver" tabindex="-1">
+                <div class="ticket" id="invite">
+                    <div class="intro">
+                        <h1>Receive files</h1>
+                        <p>Open <strong>One-time transfer</strong> in Selo on your phone. Tap <strong>Scan code</strong> and choose the files to send here.</p>
+                        <button id="copy" class="button" disabled>
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>
+                            <span aria-live="polite">Copy one-time link</span>
                         </button>
+                        <label id="manual" hidden>Copy this link<input readonly></label>
+                        <a class="secure" href="#privacy"><svg aria-hidden="true"><use href="#lock"/></svg>End-to-end encrypted</a>
                     </div>
+                    <div class="code">
+                        <span class="sr" id="status" role="status">Connecting…</span>
+                        <canvas aria-label="One-time Selo transfer code" role="img" hidden></canvas>
+                        <div id="loading"><span class="spinner"></span></div>
+                        <div class="expiry">
+                            <span id="timer">Creating code…</span>
+                            <button id="refresh" disabled title="Get a new code" aria-label="Get a new code">
+                                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1 6M20 4v6h-6"/></svg>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="ticket" id="transfer" hidden>
+                    <h1 id="title" role="status"></h1>
+                    <p id="detail"></p>
+                    <progress aria-label="Transfer progress" max="1"></progress>
+                    <div id="downloads"></div>
+                    <div class="actions">
+                        <button id="retry" class="button">Try again</button>
+                        <button id="clear">Cancel transfer</button>
+                    </div>
+                    <a class="secure" href="#privacy"><svg aria-hidden="true"><use href="#lock"/></svg>End-to-end encrypted</a>
+                </div>
+                <noscript>Turn on JavaScript to receive files.</noscript>
+            </div>
+        </section>
+
+        <a id="return" class="button" href="#receive" hidden></a>
+
+        <article class="wrap" id="about">
+            <div>
+                <h2>What is Selo?</h2>
+                <p class="lead">Selo is an open-source app that connects your Android phone and Linux computer. You can send files and text between them without an account.</p>
+                <section>
+                    <h3>One-time transfers</h3>
+                    <p>Use a code to send files to a friend or a borrowed laptop. It expires after 10 minutes and works for one transfer. Anyone with the code can send, so keep it private.</p>
+                </section>
+                <section>
+                    <h3>Paired devices</h3>
+                    <p>Pair your own devices once in the apps and files arrive automatically. You can also share your clipboard, see incoming calls and choose which phone notifications appear on your desktop.</p>
+                </section>
+            </div>
+            <div class="devices">
+                <img class="desktop" src="./gnome-extension.png" width="1200" height="720" loading="lazy" alt="Selo in GNOME Quick Settings, receiving vacation photos from a Pixel 9">
+                <img class="phone" src="./android-home.png" width="540" height="1212" loading="lazy" alt="Selo on Android showing paired computers and recent transfers">
+            </div>
+        </article>
+
+        <section class="wrap" id="how">
+            <h2>Send to this browser</h2>
+            <p class="lead">Only the sender needs the app. Both devices need internet access.</p>
+            <div class="instructions">
+                <div>
+                    <h3>From Android</h3>
+                    <p>In Selo, open <strong>One-time transfer</strong> and tap <strong>Scan code</strong>. Point your camera at the code on this page, then tap <strong>Choose files to send</strong>.</p>
+                </div>
+                <div>
+                    <h3>From a computer</h3>
+                    <p>Copy the one-time link above and share it privately with the sender. In Selo on Linux, open <strong>One-time transfer</strong>, paste the link and choose your files.</p>
+                </div>
+            </div>
+            <p>Keep this tab open. When the files arrive, download the ones you want to keep.</p>
+            <a class="link" href="#receive">Back to the receiver</a>
+        </section>
+
+        <div class="network">
+            <div class="wrap">
+                <section id="privacy">
+                    <h2><span>End-to-end</span> encryption</h2>
+                    <p class="lead">Selo encrypts each file and its name before they leave your device. Only the sender and recipient can read them, even when the file travels through a relay.</p>
+                </section>
+                <section id="routes" aria-label="Connection examples">
+                    <fieldset>
+                        <legend class="sr">Compare transfer paths</legend>
+                        <label><input type="radio" name="route" value="browser" checked>To this browser</label>
+                        <label><input type="radio" name="route" value="direct">Between apps</label>
+                    </fieldset>
+                    <div class="route" aria-hidden="true">
+                        <div class="endpoint">Selo app</div>
+                        <div class="line"><svg><use href="#lock"/></svg></div>
+                        <div class="endpoint relay">iroh relay</div>
+                        <div class="line relay"><svg><use href="#lock"/></svg></div>
+                        <div class="endpoint">
+                            <span class="relay">Browser</span><span class="direct">Selo app</span>
+                        </div>
+                    </div>
+                    <div class="explanation" aria-live="polite">
+                        <div class="relay">
+                            <h3>Why the browser uses a relay</h3>
+                            <p>The apps can connect peer to peer. Browsers don’t give Selo the same network access, so a public iroh relay forwards every web transfer as encrypted data. Even on the same Wi-Fi, both devices need internet access and the relay can limit transfer speed.</p>
+                        </div>
+                        <div class="direct">
+                            <h3>How peer-to-peer works</h3>
+                            <p>The Android and Linux apps look for a direct connection. On the same local network they can transfer files without internet. Across networks, a relay helps them find a path. If a firewall blocks the direct path, the relay forwards the encrypted data.</p>
+                        </div>
+                    </div>
+                </section>
+            </div>
+        </div>
+
+        <section id="questions" class="wrap">
+            <h2>Common questions</h2>
+            <div>
+                <details>
+                    <summary>What can a relay see?</summary>
+                    <p>A relay can see connection details such as IP addresses, timing and how much data passes through. It can’t read the file or its name. It forwards encrypted packets without keeping a copy of your file. <a class="link" href="https://docs.iroh.computer/about/faq" target="_blank" rel="noopener">Read about iroh relays</a>.</p>
+                </details>
+                <details>
+                    <summary>Where do my files go?</summary>
+                    <p>Selo saves files in this browser’s storage. Download each one, then choose <strong>Clear files and receive again</strong>, especially on a shared computer. Otherwise Selo clears its copy on your next visit after 24 hours. Your downloads stay on the computer.</p>
+                </details>
+                <details>
+                    <summary>What if the connection drops?</summary>
+                    <p>Leave this tab open or return to this site in the same browser profile within 24 hours. Only the original sender can resume the same transfer. Clearing site data removes your progress.</p>
+                </details>
+                <details>
+                    <summary>Does a one-time transfer pair my devices?</summary>
+                    <p>No. This page can only receive files. The sender gets no access to your other files, clipboard or notifications.</p>
+                </details>
+                <details>
+                    <summary>How do I pair my own devices?</summary>
+                    <p>Choose <strong>Add device</strong> in both apps. On your phone, tap <strong>Scan code</strong> and scan the pairing code in the desktop app. This adds the new device to your whole Selo network, so only pair devices you trust.</p>
+                </details>
+                <details>
+                    <summary>Can I use my own relay?</summary>
+                    <p>The web receiver uses public iroh relays. In the apps you can set a home relay for each device under <strong>Relay server</strong> in Android settings or GNOME preferences. The other device can still use its own relay.</p>
+                </details>
+            </div>
+        </section>
+
+        <section id="get">
+            <div class="wrap">
+                <h2>Get Selo</h2>
+                <p class="lead">Use Selo 0.6.0 or later to send files to this page.</p>
+                <div class="platforms">
+                    <a class="button" href="https://github.com/FarisZR/selo/releases/latest" target="_blank" rel="noopener">Android APK <svg aria-hidden="true"><use href="#out"/></svg></a>
+                    <a class="button" href="https://github.com/FarisZR/selo#install-on-linux" target="_blank" rel="noopener">Linux &amp; GNOME <svg aria-hidden="true"><use href="#out"/></svg></a>
+                    <a class="link" href="https://github.com/FarisZR/selo#headless-servers-cli--service-only" target="_blank" rel="noopener">Command line <svg aria-hidden="true"><use href="#out"/></svg></a>
                 </div>
             </div>
         </section>
-        <section id="transfer" hidden>
-            <svg class="symbol" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M3 15v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4"/></svg>
-            <h1 id="title" role="status"></h1>
-            <p id="detail"></p>
-            <progress aria-label="Transfer progress" max="1"></progress>
-            <div id="downloads"></div>
-            <div class="actions">
-                <button id="retry" class="primary">Try again</button>
-                <button id="clear">Cancel transfer</button>
-            </div>
-        </section>
-        <noscript>Turn on JavaScript to receive files in this browser.</noscript>
     </main>
-    <footer>
-        <svg viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v1"/></svg>
-        End-to-end encrypted<span></span>No pairing required
+    <footer class="wrap">
+        <a class="brand" href="#receive"><img src="./selo.svg" width="36" height="36" alt="">Selo</a>
+        <a href="https://github.com/FarisZR/selo" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/FarisZR/selo/blob/main/LICENSE" target="_blank" rel="noopener">MIT license</a>
+        <a href="#receive">Back to top <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></a>
     </footer>
-    <dialog aria-labelledby="help-title">
-        <button id="close" aria-label="Close help"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
-        <h2 id="help-title">How it works</h2>
-        <h3>Sending from a phone</h3>
-        <p>In Selo, open <strong>One-time transfer</strong> and tap <strong>Scan code</strong>. Scan the code on this screen and choose your files.</p>
-        <h3>Sending from a computer</h3>
-        <p>Copy the one-time link and send it to the other computer. Paste it into <strong>One-time transfer</strong> in Selo and choose files to send.</p>
-        <h3>Receiving here</h3>
-        <p>Keep this tab open, then download your files. Use <strong>Clear files</strong> to remove the browser copy, especially on a shared computer. Otherwise Selo clears it the next time you visit after 24 hours.</p>
-        <p>Anyone with the code can send one transfer. It expires after 10 minutes.</p>
-        <p>Files travel through a relay, even on the same Wi-Fi. Both devices need internet access.</p>
-    </dialog>
 </body>
 </html>
