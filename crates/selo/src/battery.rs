@@ -38,8 +38,8 @@ pub async fn watch(engine: &Engine) -> zbus::Result<()> {
         loop {
             engine.set_battery(read(&display).await?);
             tokio::select! {
-                _ = level.next() => {}
-                _ = state.next() => {}
+                changed = level.next() => if changed.is_none() { break; },
+                changed = state.next() => if changed.is_none() { break; },
                 _ = until_wanted(engine, &mut events, false) => break,
             }
         }
@@ -66,7 +66,7 @@ async fn read(display: &DisplayProxy<'_>) -> zbus::Result<Option<Battery>> {
         return Ok(None);
     }
     Ok(Some(Battery {
-        percent: display.percentage().await?.round() as u8,
+        percent: display.percentage().await?.clamp(0.0, 100.0).round() as u8,
         charging: display.state().await? == CHARGING,
     }))
 }

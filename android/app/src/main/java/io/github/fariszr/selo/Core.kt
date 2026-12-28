@@ -386,10 +386,13 @@ class Core(context: Context) {
                 if (level < 0 || scale <= 0 || !intent.getBooleanExtra(BatteryManager.EXTRA_PRESENT, true)) return
                 val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
                 val battery = Battery(
-                    percent = (level * 100 / scale).toUByte(),
+                    percent = (level * 100 / scale).coerceIn(0, 100).toUByte(),
                     charging = status == BatteryManager.BATTERY_STATUS_CHARGING,
                 )
-                scope.launch(lifecycleDispatcher) { engine?.setBattery(battery) }
+                val self = this
+                scope.launch(lifecycleDispatcher) {
+                    if (batteryReceiver === self) engine?.setBattery(battery)
+                }
             }
         }
         batteryReceiver = receiver

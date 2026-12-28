@@ -72,7 +72,11 @@ public partial class MainWindow : Window
     }
 
     void Quit(object sender, RoutedEventArgs e) => Application.Current.Shutdown();
-    internal void Resume() => Run(async () => await engine.Request(new { op = "resume" }));
+    internal void Resume() => Run(async () =>
+    {
+        await engine.Request(new { op = "resume" });
+        await engine.Request(new { op = "battery", battery = Desktop.Battery() });
+    });
     internal void SendBattery() => Run(async () =>
         await engine.Request(new { op = "battery", battery = Desktop.Battery() }));
     void Refresh(object? sender = null, RoutedEventArgs? e = null) =>

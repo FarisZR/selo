@@ -217,7 +217,7 @@ final class Client: ObservableObject {
     func sendBattery() {
         // Negative while the level is unknown, as in the simulator.
         let level = UIDevice.current.batteryLevel
-        let battery = level < 0 ? nil : Battery(percent: UInt8((level * 100).rounded()),
+        let battery = level < 0 ? nil : Battery(percent: UInt8(min(max(Int((level * 100).rounded()), 0), 100)),
                                                 charging: UIDevice.current.batteryState == .charging)
         Task { try? await session.run { $0.setBattery(battery: battery) } }
     }

@@ -10,6 +10,10 @@ final class BatteryWatch: @unchecked Sendable {
 
     init(_ engine: Selo) { self.engine = engine }
 
+    deinit {
+        if let token { notify_cancel(token) }
+    }
+
     // Call after every change to the devices.
     func update() {
         queue.async { [self] in
@@ -22,9 +26,10 @@ final class BatteryWatch: @unchecked Sendable {
             } else {
                 // Covers the percentage and the charger too. The agent has no run loop for the usual source.
                 var token: Int32 = 0
-                notify_register_dispatch(kIOPSNotifyTimeRemaining, &token, queue) { [weak self] _ in self?.send() }
-                self.token = token
-                send()
+                if notify_register_dispatch(kIOPSNotifyTimeRemaining, &token, queue, { [weak self] _ in self?.send() }) == 0 {
+                    self.token = token
+                    send()
+                }
             }
         }
     }
@@ -43,7 +48,8 @@ final class BatteryWatch: @unchecked Sendable {
                   state[kIOPSTypeKey] as? String == kIOPSInternalBatteryType,
                   let level = state[kIOPSCurrentCapacityKey] as? Int,
                   let full = state[kIOPSMaxCapacityKey] as? Int, full > 0 else { continue }
-            return Battery(percent: UInt8(clamping: level * 100 / full), charging: state[kIOPSIsChargingKey] as? Bool == true)
+            return Battery(percent: UInt8(min(max(level * 100 / full, 0), 100)),
+                           charging: state[kIOPSIsChargingKey] as? Bool == true)
         }
         return nil
     }
