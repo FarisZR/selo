@@ -55,6 +55,13 @@ func canSync(_ text: String) -> Bool {
         && !value.contains("selo://pair/") && !value.contains("selo://receive/")
 }
 
+func clipboardText(_ text: String?, sendingImage: Bool, to devices: [Device]) -> String? {
+    guard let text, canSync(text) else { return nil }
+    // Some apps copy an image and its URL. An image-only device would reject the URL first.
+    if sendingImage && !devices.contains(where: { $0.receives.contains("clipboard") }) { return nil }
+    return text
+}
+
 func isImageAddress(_ text: String) -> Bool {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     let prefixes = ["http://", "https://", "file://", "data:"]

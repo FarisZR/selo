@@ -104,6 +104,7 @@ final class Client: ObservableObject {
                         guard let self, self.connectionID == id, self.ready, !self.stopping else { return }
                         self.ready = false
                         self.engine = nil
+                        self.clipboardSeq += 1
                         self.clipboardTimer?.invalidate()
                         self.clipboardTimer = nil
                         self.alerts.stop()
@@ -225,7 +226,7 @@ final class Client: ObservableObject {
         case .clipboard(let event):
             if allows(event.deviceId, \.clipboard), canSync(event.text) { copy(event.text) }
         case .clipboardImage(let event):
-            if allows(event.deviceId, \.clipboard) { copyImage(path: event.path, mime: event.mime) }
+            if allows(event.deviceId, \.clipboard) { copyImage(event) }
         case .notification(let event):
             if allows(event.deviceId, \.notifications) { alerts.mirror(event) }
         case .dismissed(let device, let id):
@@ -276,17 +277,21 @@ final class Client: ObservableObject {
         lastCopy = board.changeCount
     }
 
-    private func copyImage(path: String, mime: String) {
+    private func copyImage(_ event: ClipboardImageEvent) {
         clipboardSeq += 1
         let seq = clipboardSeq
+        let board = NSPasteboard.general
+        let revision = board.changeCount
+        let mime = event.mime, path = event.path
         Task {
             let prepared = await Task.detached(priority: .userInitiated) { () -> (Data, Data?)? in
                 guard let raw = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return nil }
                 let png = mime == "image/jpeg" ? Self.convertToPNG(raw) : nil
                 return (raw, png)
             }.value
-            guard !stopping, clipboardSeq == seq, let (raw, png) = prepared else { return }
-            let board = NSPasteboard.general
+            // Another app can copy something while a large image is being decoded.
+            guard ready, !stopping, clipboardSeq == seq, board.changeCount == revision,
+                  allows(event.deviceId, \.clipboard), let (raw, png) = prepared else { return }
             board.clearContents()
             if mime == "image/jpeg" {
                 let item = NSPasteboardItem()
@@ -430,7 +435,7 @@ final class Client: ObservableObject {
     private func readClipboard() {
         let board = NSPasteboard.general
         let revision = board.changeCount
-        guard lastCopy != revision else { return }
+        guard let timer = clipboardTimer, lastCopy != revision else { return }
         lastCopy = revision
         let types = board.types ?? []
         let privateTypes = ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType",
@@ -446,12 +451,13 @@ final class Client: ObservableObject {
             return
         }
         guard let raw = readImageData(from: board, types: types), board.changeCount == revision else { return }
+        let seq = clipboardSeq
         Task {
             let fileTask = Task.detached(priority: .utility) {
                 try Self.writeClipboardImageFile(data: raw.0, typeIdentifier: raw.1, maxBytes: Self.autoImageLimit)
             }
             guard let url = try? await fileTask.value else { return }
-            if let engine = self.engine {
+            if let engine = self.engine, clipboardTimer === timer, clipboardSeq == seq, board.changeCount == revision {
                 self.worker.async {
                     defer { try? FileManager.default.removeItem(at: url) }
                     try? engine.perform(.clipboardImage(url.path, nil, explicit: false))
@@ -476,12 +482,12 @@ final class Client: ObservableObject {
         let board = NSPasteboard.general
         let types = board.types ?? []
         let text = board.string(forType: .string)
-        let validText = text.flatMap { canSync($0) ? $0 : nil }
         let targetDevices = ids.map { idList in devices.filter { idList.contains($0.id) } } ?? devices
         let imageTargets = targetDevices.filter { $0.receives.contains("clipboard_image") }
         let image = !types.contains(.fileURL) ? readImageData(from: board, types: types) : nil
         let hasText = text.map { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? false
         let wantsImage = image != nil && (!hasText || isImageAddress(text ?? ""))
+        let validText = clipboardText(text, sendingImage: wantsImage && !imageTargets.isEmpty, to: targetDevices)
         if validText == nil && !wantsImage {
             if imageTargets.isEmpty {
                 error("Copy some text first. Selo skips invitations and text over 256 KB.")

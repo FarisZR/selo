@@ -21,33 +21,33 @@ enum EngineSmoke {
         defer { session.close() }
         let remote = Remote { try session.reply($0) }
         let toPhone = mac.devices()[0].id, toMac = phone.devices()[0].id
-        var expected: [String: Data] = [:]
+        let filename = "Résumé 📎.bin"
+        var expected = Set<Data>()
         for index in 0..<12 {
             let dir = root.appendingPathComponent("source-\(index)")
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let path = dir.appendingPathComponent("Résumé 📎.bin")
+            let path = dir.appendingPathComponent(filename)
             let data = Data(repeating: UInt8(index), count: index * 65_537)
             try data.write(to: path)
-            let ids = try index.isMultiple(of: 2)
-                ? remote.call(.send([toPhone], [path.path], "", nil), as: [String].self)
-                : phone.sendPathsMany(devices: [toMac], paths: [path.path])
-            precondition(ids.count == 1)
-            expected[ids[0]] = data
+            if index.isMultiple(of: 2) {
+                try remote.perform(.send([toPhone], [path.path], "", nil))
+            } else {
+                _ = try phone.sendPathsMany(devices: [toMac], paths: [path.path])
+            }
+            expected.insert(data)
         }
-        precondition(expected.count == 12)
         try wait("bidirectional file burst") {
             [mac, phone].allSatisfy { engine in
-                let done = engine.transfers().filter { $0.phase == .done }.map(\.id)
-                return Set(expected.keys).isSubset(of: done)
+                let batch = engine.transfers().filter { $0.names == [filename] }
+                return batch.count == expected.count && batch.allSatisfy { $0.phase == .done }
             }
         }
-        let incoming = (mac.transfers() + phone.transfers()).filter { $0.incoming && expected[$0.id] != nil }
-        precondition(incoming.count == expected.count)
-        for item in incoming {
+        for item in mac.transfers() + phone.transfers() where item.incoming && item.names == [filename] {
             precondition(item.saved.count == 1)
             let copy = try Data(contentsOf: URL(fileURLWithPath: item.saved[0]))
-            precondition(copy == expected[item.id])
+            precondition(expected.remove(copy) != nil)
         }
+        precondition(expected.isEmpty)
     }
 
     static func main() throws {
@@ -151,6 +151,12 @@ enum EngineSmoke {
         second.close()
         _ = try cli("pair", phone.startPairing())
         let peer = mac.devices()[0]
+        let address = "https://example.com/photo.jpg"
+        var imageOnly = peer
+        imageOnly.receives = ["clipboard_image"]
+        precondition(clipboardText(address, sendingImage: true, to: [imageOnly]) == nil)
+        precondition(clipboardText(address, sendingImage: true, to: [imageOnly, peer]) == address)
+        precondition(clipboardText("selo://pair/secret", sendingImage: false, to: [peer]) == nil)
         let devices = try cli("devices", "--json")
         precondition(devices.contains(peer.id) && devices.contains("Phone"))
         _ = try cli("config", "--notifications", "off")
@@ -240,6 +246,8 @@ enum EngineSmoke {
         let queued = try mac.sendPathsMany(devices: [peer.id], paths: [folder.path])[0]
         mac.stop()
         mac = try start("Mac")
+        // Match the agent. Both ports changed and the Linux host needs a local advertiser.
+        mac.setPeerWatch(enabled: true, persistent: true)
         precondition(mac.transfers().contains { $0.id == queued && !$0.finished })
         let restored = try mac.notificationApps(device: peer.id)
         precondition(restored.blockNew && restored.apps.first?.enabled == true)
