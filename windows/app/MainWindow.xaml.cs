@@ -326,6 +326,12 @@ public partial class MainWindow : Window
             Navigation.SelectedIndex = 2;
         }
         if (!live || previous?.Phase == item.Phase) return;
+        // The engine only sets this for web addresses from paired devices.
+        if (item.Link is { } link) Run(() =>
+        {
+            Process.Start(new ProcessStartInfo(link) { UseShellExecute = true });
+            return Task.CompletedTask;
+        });
         var key = $"transfer/{item.Peer}/{item.Id}";
         toasts.Hide(key);
         if (item.Phase is "done" or "failed" or "waiting")

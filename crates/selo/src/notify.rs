@@ -9,12 +9,14 @@ use selo_engine::{
     Transfer,
 };
 use tokio::sync::Mutex;
-use zbus::{Connection, Variant, object_server::InterfaceRef, proxy};
+use zbus::{Connection, OwnedVariant, Variant, fdo::DBusProxy, object_server::InterfaceRef, proxy};
 
 use crate::{
     audio::CallMuter,
     bus::{Service, title},
 };
+
+const PORTAL: &str = "org.freedesktop.portal.Desktop";
 
 #[proxy(
     interface = "org.freedesktop.Notifications",
@@ -142,6 +144,10 @@ impl Notifier {
     }
 
     pub async fn transfer(&self, t: &Transfer) {
+        // The notification stays, to open it again or copy it.
+        if let Some(link) = t.link() {
+            self.open_link(link);
+        }
         let peer = &t.peer_name;
         let replaces = match t.phase {
             Phase::Connecting | Phase::Active => return,
@@ -349,12 +355,45 @@ impl Notifier {
         Some((key, app))
     }
 
+    /// This service can start before the desktop and not know its display. The
+    /// portal runs inside the session. Without either, as on a server,
+    /// xdg-open could start a text browser that nobody sees.
+    fn open_link(&self, link: String) {
+        let bus = self.proxy.inner().connection().clone();
+        tokio::spawn(async move {
+            if portal_ready(&bus).await {
+                let options = HashMap::<&str, Variant<'_>>::new();
+                let asked = bus
+                    .call_method(
+                        Some(PORTAL),
+                        "/org/freedesktop/portal/desktop",
+                        Some("org.freedesktop.portal.OpenURI"),
+                        "OpenURI",
+                        &("", &link, options),
+                    )
+                    .await;
+                match asked {
+                    Ok(_) => return,
+                    Err(e) => tracing::debug!("the portal did not open a link: {e}"),
+                }
+            }
+            let has_display = ["WAYLAND_DISPLAY", "DISPLAY"]
+                .iter()
+                .any(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty()));
+            if has_display {
+                open(&link);
+            } else {
+                tracing::info!("link not opened, no desktop");
+            }
+        });
+    }
+
     async fn act(&self, subject: Subject, action: &str) {
         match (subject, action) {
             (Subject::Text(text), "copy") => {
                 let _ = Service::copy_requested(self.service.signal_emitter(), &text).await;
             }
-            (Subject::Text(link), _) => open(&link),
+            (Subject::Text(link), _) => self.open_link(link),
             (Subject::Files(paths), "show") => {
                 let uris: Vec<_> = paths.iter().map(|p| to_uri(p)).collect();
                 if self.files.show_items(&uris, "").await.is_err()
@@ -399,6 +438,31 @@ fn call_text(call: &CallAlert, peer: &str) -> String {
         "" | "Phone" => format!("{caller} on {peer}"),
         app => format!("{caller} ({app}) on {peer}"),
     }
+}
+
+/// Calling the portal starts it. If that happens before login, it finds no
+/// desktop and stays broken for every app in the session that follows.
+async fn portal_ready(bus: &Connection) -> bool {
+    let running = async {
+        let dbus = DBusProxy::new(bus).await?;
+        anyhow::Ok(dbus.name_has_owner(PORTAL.try_into()?).await?)
+    };
+    if running.await.unwrap_or(false) {
+        return true;
+    }
+    let session = bus
+        .call_method(
+            Some("org.freedesktop.systemd1"),
+            "/org/freedesktop/systemd1/unit/graphical_2dsession_2etarget",
+            Some("org.freedesktop.DBus.Properties"),
+            "Get",
+            &("org.freedesktop.systemd1.Unit", "ActiveState"),
+        )
+        .await;
+    session.is_ok_and(|reply| {
+        let state = reply.body().deserialize::<OwnedVariant>();
+        state.is_ok_and(|v| <&str>::try_from(&*v).is_ok_and(|s| s == "active"))
+    })
 }
 
 fn open(target: &str) {

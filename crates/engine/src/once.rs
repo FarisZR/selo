@@ -20,6 +20,8 @@ use std::{
 };
 
 const PREFIX: &str = "selo://receive/";
+/// Starts the id of every transfer received from a guest. We assign these ids.
+pub(crate) const GUEST_ID: &str = "once-";
 const LIFETIME: Duration = Duration::from_secs(600);
 const DAY: u64 = 24 * 60 * 60;
 const INVALID: &str = "This code expired or was already used. Ask for a new code.";
@@ -33,7 +35,7 @@ fn now() -> u64 {
 
 fn code_id(secret: &[u8; 16]) -> String {
     format!(
-        "once-{}",
+        "{GUEST_ID}{}",
         HEXLOWER.encode(&digest(&SHA256, secret).as_ref()[..16])
     )
 }

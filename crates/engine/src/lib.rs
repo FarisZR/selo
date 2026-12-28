@@ -106,6 +106,27 @@ pub struct Transfer {
     pub error: Option<String>,
 }
 
+impl Transfer {
+    /// The web address a paired device shared, for desktops to open when it
+    /// arrives. Only for text that is nothing but a link, and never from a
+    /// guest: a one-time code does not let anyone open pages here.
+    pub fn link(&self) -> Option<String> {
+        if self.direction != Direction::Receive
+            || self.phase != Phase::Done
+            || self.id.starts_with(once::GUEST_ID)
+        {
+            return None;
+        }
+        let text = self.text.as_deref()?.trim();
+        // The parser would silently drop line breaks inside the text.
+        if text.contains(|c: char| c.is_whitespace() || c.is_control()) {
+            return None;
+        }
+        let url = reqwest::Url::parse(text).ok()?;
+        matches!(url.scheme(), "http" | "https").then(|| url.into())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClipboardEvent {
     /// Where the text was copied.
@@ -150,4 +171,60 @@ pub enum Event {
     },
     Call(CallEvent),
     FeaturesChanged(Features),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_links_from_paired_devices_open() {
+        let received = |id: &str, text: &str| Transfer {
+            id: id.into(),
+            peer: iroh::SecretKey::from_bytes(&[7; 32]).public(),
+            peer_name: "Phone".into(),
+            direction: Direction::Receive,
+            phase: Phase::Done,
+            names: Vec::new(),
+            file_count: 0,
+            text: Some(text.into()),
+            bytes_done: 0,
+            bytes_total: 0,
+            direct: true,
+            saved: Vec::new(),
+            error: None,
+        };
+        let link = |text| received("a1", text).link();
+        assert_eq!(
+            link(" HTTPS://Example.com/a?b=c#d\n").as_deref(),
+            Some("https://example.com/a?b=c#d")
+        );
+        assert_eq!(
+            link("http://192.168.1.5:8080/\"x\"").as_deref(),
+            Some("http://192.168.1.5:8080/%22x%22")
+        );
+        for text in [
+            "",
+            "example.com",
+            "Look: https://example.com",
+            "https://example.com\nhttps://example.org",
+            "https://",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "ms-settings:privacy",
+            "selo://pair/abc",
+            "--help",
+        ] {
+            assert_eq!(link(text), None, "{text}");
+        }
+
+        let url = "https://example.com";
+        assert_eq!(received("once-a1", url).link(), None, "guest");
+        let mut t = received("a1", url);
+        t.phase = Phase::Active;
+        assert_eq!(t.link(), None, "not finished");
+        t.phase = Phase::Done;
+        t.direction = Direction::Send;
+        assert_eq!(t.link(), None, "ours");
+    }
 }

@@ -71,6 +71,9 @@ pub struct Transfer {
     pub direct: bool,
     pub saved: Vec<String>,
     pub error: Option<String>,
+    /// A web address that a paired device shared and a desktop should open.
+    #[uniffi(default = None)]
+    pub link: Option<String>,
 }
 
 /// An open file. The engine takes ownership of the descriptor.
@@ -665,6 +668,7 @@ impl From<engine::Peer> for Device {
 impl From<engine::Transfer> for Transfer {
     fn from(t: engine::Transfer) -> Self {
         Self {
+            link: t.link(),
             id: t.id,
             device_id: t.peer.to_string(),
             device_name: t.peer_name,
