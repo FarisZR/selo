@@ -32,24 +32,31 @@ pub async fn run() -> Result<()> {
         Ok(url) if !url.is_empty() => vec![url.parse().context("SELO_RELAY is not a URL")?],
         _ => Vec::new(),
     };
+    let bus = bus::session_builder().build().await?;
+    let mut receives: Vec<String> = content::BASIC.map(Into::into).into();
+    let desktop = system::has_desktop() || shows_notifications(&bus).await.unwrap_or(true);
+    if !desktop {
+        receives.retain(|name| !ON_SCREEN.contains(&name.as_str()));
+    }
     let engine = Engine::start(Config {
         data_dir: system::data_dir(),
         download_dir: system::download_dir(),
         default_name: system::device_name(),
         kind: system::device_kind(),
+        receives,
         network: Network::Internet { relays },
         resident: true,
     })
     .await?;
-    let bus = bus::session_builder().build().await?;
-    tokio::spawn({
+    if !desktop {
         let (engine, bus) = (engine.clone(), bus.clone());
-        async move {
-            if let Err(e) = watch_desktop(&engine, &bus).await {
-                warn!("could not look for a desktop: {e}");
+        tokio::spawn(async move {
+            match until_desktop(&bus).await {
+                Ok(()) => engine.set_receivable(&ON_SCREEN, true),
+                Err(e) => warn!("a desktop will not be noticed: {e}"),
             }
-        }
-    });
+        });
+    }
     let muter = Arc::new(CallMuter::with_bus(bus.clone()));
     bus.object_server()
         .at(
@@ -202,27 +209,29 @@ async fn forward(
     }
 }
 
-/// Nobody sees a notification or a call on a server, so phones need not send
-/// any. A desktop keeps them through logins and logouts: a phone that is away
-/// at that moment would only remember the wrong answer.
-async fn watch_desktop(engine: &Engine, bus: &Connection) -> Result<()> {
-    if system::has_desktop() {
-        return Ok(());
-    }
-    let shown = [content::NOTIFICATION, content::CALL];
-    engine.set_receivable(&shown, false);
+/// Nobody sees these on a server, so phones need not send them. A desktop keeps
+/// them through logins and logouts, so that nobody hears about each of those.
+const ON_SCREEN: [&str; 2] = [content::NOTIFICATION, content::CALL];
+const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
+
+async fn shows_notifications(bus: &Connection) -> Result<bool> {
     let dbus = DBusProxy::new(bus).await?;
-    let name = BusName::try_from("org.freedesktop.Notifications")?;
-    let mut appears = dbus
-        .receive_name_owner_changed_with_args(&[(0, name.as_str())])
-        .await?;
     // One that starts on demand has no owner yet.
     let on_demand = dbus.list_activatable_names().await?;
-    if on_demand.iter().any(|n| n.as_str() == name.as_str())
-        || dbus.name_has_owner(name).await?
-        || appears.next().await.is_some()
-    {
-        engine.set_receivable(&shown, true);
+    Ok(on_demand.iter().any(|name| name.as_str() == NOTIFICATIONS)
+        || dbus
+            .name_has_owner(BusName::try_from(NOTIFICATIONS)?)
+            .await?)
+}
+
+/// Waits for a desktop on a machine that seemed to have none.
+async fn until_desktop(bus: &Connection) -> Result<()> {
+    let dbus = DBusProxy::new(bus).await?;
+    let mut appears = dbus
+        .receive_name_owner_changed_with_args(&[(0, NOTIFICATIONS)])
+        .await?;
+    if !shows_notifications(bus).await? {
+        appears.next().await.context("the bus is gone")?;
     }
     Ok(())
 }

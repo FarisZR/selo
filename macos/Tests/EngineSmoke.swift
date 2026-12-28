@@ -27,7 +27,9 @@ enum EngineSmoke {
         func start(_ name: String, _ events: Events = Events { _ in }) throws -> Selo {
             let data = root.appendingPathComponent(name)
             return try Selo.start(dataDir: data.path, downloadDir: data.appendingPathComponent("Downloads").path,
-                                  defaultName: name, kind: .laptop, listener: events)
+                                  defaultName: name, kind: .laptop,
+                                  receives: ["file", "text", "clipboard", "notification", "call", "notification_action"],
+                                  listener: events)
         }
         let notified = DispatchSemaphore(value: 0)
         let called = DispatchSemaphore(value: 0)
@@ -50,7 +52,6 @@ enum EngineSmoke {
             if case .dismissed(_, "message-1") = $0 { dismissed.signal() }
         })
         defer { phone.stop() }
-        phone.setReceivable(names: ["notification_action"], on: true)
         func cli(_ arguments: String...) throws -> String {
             let session = AgentSession(mac) { _ in }
             defer { session.close() }

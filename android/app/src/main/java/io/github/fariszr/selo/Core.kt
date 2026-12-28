@@ -71,7 +71,7 @@ private const val KEY_NOTIFICATIONS = "notifications"
 private const val KEY_CALLS = "calls"
 private const val DEVICE_CACHE_PREFS = "selo_device_cache"
 private const val KEY_DEVICES_JSON = "devices_json"
-private val NOTIFICATION_ACTION = listOf("notification_action")
+private const val NOTIFICATION_ACTION = "notification_action"
 
 class Core(context: Context) {
     private val appContext = context.applicationContext
@@ -318,6 +318,11 @@ class Core(context: Context) {
                 downloadDir = downloads.absolutePath,
                 defaultName = defaultDeviceName(appContext),
                 kind = deviceKind(appContext),
+                receives = if (SeloNotificationListener.isAccessGranted(appContext)) {
+                    CONTENT + NOTIFICATION_ACTION
+                } else {
+                    CONTENT
+                },
                 listener = engineListener,
             )
         } catch (t: Throwable) {
@@ -326,7 +331,6 @@ class Core(context: Context) {
             throw t
         }
         engine = instance
-        instance.setReceivable(NOTIFICATION_ACTION, SeloNotificationListener.isAccessGranted(appContext))
         updatePeerWatch()
 
         val currentDevices = runCatching { instance.devices() }.getOrDefault(emptyList())
@@ -381,7 +385,7 @@ class Core(context: Context) {
 
     // Inline pushes use the same callbacks even when the engine is asleep.
     fun dispatchPush(body: ByteArray): Boolean =
-        dispatchInline(body, cachedDevices().map { it.id }, features.value, engineListener)
+        dispatchInline(body, cachedDevices().map { it.id }, CONTENT, features.value, engineListener)
 
     private val engineListener = object : Listener {
         override fun onRelayWarning(message: String) {
@@ -718,9 +722,9 @@ class Core(context: Context) {
         sendEventBurst("dismiss-remote", onDone = onDone) { it.dismissNotification(deviceId, id) }
     }
 
-    /** Tells the other devices whether they can press buttons of this phone's notifications. */
+    /** For when the user grants or withdraws notification access. */
     fun offerNotificationActions(on: Boolean) {
-        scope.launch(lifecycleDispatcher) { engine?.setReceivable(NOTIFICATION_ACTION, on) }
+        scope.launch(lifecycleDispatcher) { engine?.setReceivable(listOf(NOTIFICATION_ACTION), on) }
     }
 
     /** Presses a button of a notification on the device it came from. */
@@ -1057,6 +1061,9 @@ class Core(context: Context) {
     }
 
     companion object {
+        /** What this app can make use of. Others send only this. */
+        val CONTENT = listOf("file", "text", "clipboard", "notification", "call")
+
         private val nativeInitialized = AtomicBoolean(false)
 
         fun ensureNativeInit(context: Context) {
@@ -1128,7 +1135,7 @@ class Core(context: Context) {
                                     notifications = obj.optBoolean("shareNotifications", true),
                                     calls = obj.optBoolean("shareCalls", true),
                                 ),
-                                receives = obj.optString("receives", Shortcuts.USUAL_CONTENT).split(' '),
+                                receives = obj.optString("receives", CONTENT.joinToString(" ")).split(' '),
                             )
                         )
                     }

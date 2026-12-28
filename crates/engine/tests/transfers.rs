@@ -66,6 +66,7 @@ async fn start(name: &str, home: &Path) -> Engine {
         download_dir: home.join("in"),
         default_name: name.into(),
         kind: DeviceKind::Laptop,
+        receives: selo_engine::content::BASIC.map(Into::into).into(),
         network: Network::Local,
         resident: true,
     })
@@ -499,6 +500,7 @@ async fn direct_transfer_works_with_the_saved_relay_offline() {
             download_dir: home.path().join("in"),
             default_name: "Phone".into(),
             kind: DeviceKind::Phone,
+            receives: selo_engine::content::BASIC.map(Into::into).into(),
             network: Network::Internet { relays: Vec::new() },
             resident: false,
         })

@@ -24,7 +24,9 @@ struct EngineSmoke {
         precondition(opened && !competing)
         let b = try Selo.start(dataDir: root.appendingPathComponent("b").path,
                                downloadDir: root.appendingPathComponent("b/downloads").path,
-                               defaultName: "Desktop", kind: .desktop, listener: Events { update in
+                               defaultName: "Desktop", kind: .desktop,
+                               receives: ["file", "text", "clipboard", "notification", "call"],
+                               listener: Events { update in
             switch update {
             case .transfer(let item) where item.incoming && item.phase == .done: received.signal()
             case .clipboard(let item) where item.text == "clipboard": copied.signal()

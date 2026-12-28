@@ -245,6 +245,9 @@ impl Selo {
         download_dir: String,
         default_name: String,
         kind: DeviceKind,
+        // What this app can make use of: "file", "text", "clipboard",
+        // "notification", "call" or its own, like "org.example.todo".
+        receives: Vec<String>,
         listener: Arc<dyn Listener>,
     ) -> Result<Arc<Self>> {
         init_logging();
@@ -263,6 +266,7 @@ impl Selo {
                 DeviceKind::Laptop => engine::DeviceKind::Laptop,
                 DeviceKind::Desktop => engine::DeviceKind::Desktop,
             },
+            receives,
             network: Network::Internet { relays: Vec::new() },
             resident: cfg!(target_os = "macos"),
         }))?;
@@ -336,9 +340,8 @@ impl Selo {
         self.engine.set_features(features.into());
     }
 
-    /// Says whether this app can make use of `names`. It starts with "file",
-    /// "text", "clipboard", "notification" and "call". Not kept for the next
-    /// start.
+    /// Changes what this app can make use of until it starts again. For
+    /// lasting changes only, because the other devices are told at once.
     pub fn set_receivable(&self, names: Vec<String>, on: bool) {
         let _guard = self.runtime.enter();
         let names: Vec<_> = names.iter().map(String::as_str).collect();
@@ -680,11 +683,13 @@ pub fn wake_is_ready_notice(body: Vec<u8>) -> bool {
 pub fn dispatch_inline(
     body: Vec<u8>,
     paired: Vec<String>,
+    receives: Vec<String>,
     features: Features,
     listener: Arc<dyn Listener>,
 ) -> bool {
     engine::dispatch_inline(
         &body,
+        &receives,
         features.into(),
         |peer| paired.contains(&peer.to_string()),
         |event| dispatch(listener.as_ref(), event),

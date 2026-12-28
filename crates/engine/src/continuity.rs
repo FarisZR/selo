@@ -2,6 +2,7 @@
 //! worth a queue: each device gets one attempt, over whatever costs it least.
 
 use std::{
+    collections::BTreeSet,
     sync::{Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -77,25 +78,23 @@ impl Engine {
             store.save_logged();
         }
         self.inner.emit(Event::FeaturesChanged(features));
-        self.inner.greet_linked();
+        self.inner.announce_list();
     }
 
-    /// Says whether this client can make use of `names`, from [`content`] or
-    /// its own. The others hear about it and send only what is listed.
+    /// Changes what this client can make use of, from [`content`] or its own,
+    /// after [`crate::Config::receives`]. The others hear about it and send
+    /// only what is listed. That can wake a phone, so it is for lasting changes.
     pub fn set_receivable(&self, names: &[&str], on: bool) {
         {
             let mut list = self.inner.receivable.lock().unwrap();
-            let before = list.len();
             if on {
-                list.extend(names.iter().map(|&name| name.to_owned()));
+                let names = names.iter().filter(|name| content::is_name(name));
+                list.extend(names.map(|&name| name.to_owned()));
             } else {
                 list.retain(|name| !names.contains(&name.as_str()));
             }
-            if list.len() == before {
-                return;
-            }
         }
-        self.inner.greet_linked();
+        self.inner.announce_list();
     }
 
     /// What this device shares automatically with `id`.
@@ -435,6 +434,14 @@ impl Inner {
         self.store.lock().unwrap().state.features
     }
 
+    /// What this device takes right now.
+    pub fn receives(&self) -> BTreeSet<String> {
+        let features = self.features();
+        let mut list = self.receivable.lock().unwrap().clone();
+        list.retain(|content| features.allow(content));
+        list
+    }
+
     /// Whether this device takes `content` right now.
     fn takes(&self, content: &str) -> bool {
         self.features().allow(content) && self.receivable.lock().unwrap().contains(content)
@@ -540,7 +547,7 @@ impl Inner {
             send.finish()?;
             match proto::read_msg(&mut recv).await? {
                 Msg::Ack => Ok(()),
-                Msg::Reject { reason } => Err(Refused(reason).into()),
+                Msg::Reject { reason, .. } => Err(Refused(reason).into()),
                 _ => bail!("unexpected message"),
             }
         };
@@ -590,6 +597,10 @@ impl Inner {
     // Receiving
 
     pub fn on_payload(&self, from: EndpointId, payload: WakePayload) {
+        if payload.content().is_some_and(|c| !self.takes(c)) {
+            debug!(peer = %from.fmt_short(), "ignored a push that we do not take");
+            return;
+        }
         match payload {
             WakePayload::Clipboard { item, .. } => self.on_clipboard(from, item, false),
             WakePayload::Notification { notification, .. } => {
@@ -597,7 +608,7 @@ impl Inner {
             }
             WakePayload::NotificationDismiss { id } => self.on_dismiss(from, id),
             WakePayload::Call { call, .. } => self.on_call(from, call),
-            WakePayload::Unknown => debug!(peer = %from.fmt_short(), "push from a newer version"),
+            WakePayload::Unknown => {}
         }
     }
 
@@ -648,9 +659,6 @@ impl Inner {
     }
 
     pub fn on_notification(&self, from: EndpointId, notification: RemoteNotification) {
-        if !self.takes(content::NOTIFICATION) {
-            return;
-        }
         let mut notification = notification.clamped();
         let mut store = self.store.lock().unwrap();
         let Some(peer) = store.peer_mut(&from) else {
@@ -723,9 +731,6 @@ impl Inner {
     }
 
     pub fn on_call(&self, from: EndpointId, call: CallAlert) {
-        if !self.takes(content::CALL) {
-            return;
-        }
         {
             // A short call can end before the news of it arrives. Ringing
             // after that would never stop.
@@ -771,9 +776,10 @@ impl Inner {
             if !peer.takes(content) {
                 let what = match content {
                     content::FILE => "files",
+                    content::TEXT => "text",
                     content::CLIPBOARD => "copied text",
                     content::NOTIFICATION_ACTION => "replies to notifications",
-                    _ => "text",
+                    _ => "this",
                 };
                 bail!("{} doesn’t accept {what} right now", peer.name);
             }
@@ -783,15 +789,18 @@ impl Inner {
 }
 
 pub(crate) async fn refuse(send: &mut SendStream) -> Result<()> {
-    let reason = proto::NOT_TAKEN.into();
-    reply(send, &Msg::Reject { reason }).await
+    let (reason, code) = (proto::NOT_TAKEN.into(), Some(proto::CODE_NOT_TAKEN.into()));
+    reply(send, &Msg::Reject { reason, code }).await
 }
 
 /// Delivers a small push through the same event API as a running engine.
 /// Returns false only when there was no inline payload. A blocked event is
 /// consumed so it cannot start a service or bypass the receiver's settings.
+///
+/// `receives` is what the client started with, as in [`crate::Config`].
 pub fn dispatch_inline(
     body: &[u8],
+    receives: &[String],
     features: Features,
     paired: impl FnOnce(EndpointId) -> bool,
     deliver: impl FnOnce(Event),
@@ -805,12 +814,13 @@ pub fn dispatch_inline(
         return false;
     };
     let peer = from.id;
-    if !paired(peer) {
+    let takes = |c: &str| features.allow(c) && receives.iter().any(|name| name == c);
+    if !paired(peer) || payload.content().is_some_and(|c| !takes(c)) {
         return true;
     }
     let event = match payload {
         WakePayload::Clipboard { from_name, item } => {
-            if !features.clipboard || !is_shareable(&item.text) {
+            if !is_shareable(&item.text) {
                 return true;
             }
             Event::Clipboard(ClipboardEvent {
@@ -823,28 +833,18 @@ pub fn dispatch_inline(
         WakePayload::Notification {
             from_name,
             notification,
-        } => {
-            if !features.notifications {
-                return true;
-            }
-            Event::Notification(NotificationEvent {
-                peer,
-                peer_name: from_name,
-                notification: notification.clamped(),
-            })
-        }
+        } => Event::Notification(NotificationEvent {
+            peer,
+            peer_name: from_name,
+            notification: notification.clamped(),
+        }),
         WakePayload::NotificationDismiss { id } => Event::NotificationDismissed { peer, id },
         WakePayload::Unknown => return true,
-        WakePayload::Call { from_name, call } => {
-            if !features.calls {
-                return true;
-            }
-            Event::Call(CallEvent {
-                peer,
-                peer_name: from_name,
-                call: call.clamped(),
-            })
-        }
+        WakePayload::Call { from_name, call } => Event::Call(CallEvent {
+            peer,
+            peer_name: from_name,
+            call: call.clamped(),
+        }),
     };
     deliver(event);
     true
@@ -891,6 +891,7 @@ mod tests {
             download_dir: home.path().join("in"),
             default_name: "Ana".into(),
             kind: DeviceKind::Laptop,
+            receives: crate::content::BASIC.map(Into::into).into(),
             network: Network::Local,
             resident: true,
         })
@@ -997,6 +998,7 @@ mod tests {
             download_dir: a_dir.path().join("in"),
             default_name: "Ana".into(),
             kind: DeviceKind::Phone,
+            receives: crate::content::BASIC.map(Into::into).into(),
             network: Network::Local,
             resident: false,
         })
@@ -1007,6 +1009,7 @@ mod tests {
             download_dir: b_dir.path().join("in"),
             default_name: "Ben".into(),
             kind: DeviceKind::Laptop,
+            receives: crate::content::BASIC.map(Into::into).into(),
             network: Network::Local,
             resident: true,
         })

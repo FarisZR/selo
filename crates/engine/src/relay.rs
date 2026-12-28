@@ -221,6 +221,7 @@ mod tests {
             download_dir: dir.path().join("in"),
             default_name: "Phone".into(),
             kind: DeviceKind::Phone,
+            receives: crate::content::BASIC.map(Into::into).into(),
             network: Network::Internet {
                 relays: vec!["https://127.0.0.1:1/".parse().unwrap()],
             },
