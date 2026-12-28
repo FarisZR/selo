@@ -1,10 +1,12 @@
 //! Wire messages. Every exchange is one bidirectional QUIC stream that starts
-//! with a length-prefixed JSON message; file bytes follow raw. QUIC already
-//! encrypts and authenticates, so there is no second layer of hashing.
+//! with a length-prefixed JSON message; the bytes of files and images follow
+//! raw. QUIC already encrypts and authenticates, so there is no second layer
+//! of hashing.
 
 use std::collections::BTreeSet;
 
 use anyhow::{Result, bail};
+use bytes::Bytes;
 use iroh::{
     EndpointAddr, EndpointId,
     endpoint::{
@@ -79,6 +81,9 @@ pub mod content {
     pub const FILE: &str = "file";
     pub const TEXT: &str = "text";
     pub const CLIPBOARD: &str = "clipboard";
+    /// Under the same switch as copied text, but only for clients that turn
+    /// it on: they need a clipboard that takes images.
+    pub const CLIPBOARD_IMAGE: &str = "clipboard_image";
     pub const NOTIFICATION: &str = "notification";
     pub const CALL: &str = "call";
     /// What a device takes that sends no list. Those versions are out there,
@@ -248,7 +253,7 @@ impl Features {
     pub(crate) fn allow(self, content: &str) -> bool {
         match content {
             content::FILE | content::TEXT => true,
-            content::CLIPBOARD => self.clipboard,
+            content::CLIPBOARD | content::CLIPBOARD_IMAGE => self.clipboard,
             content::NOTIFICATION => self.notifications,
             content::CALL => self.calls,
             // Another client's own. A name of ours needs a line above: without
@@ -265,6 +270,17 @@ pub struct Clipboard {
     pub timestamp_ms: u64,
     /// Where it was copied, which may not be who passed it on.
     pub origin: EndpointId,
+}
+
+/// Announces a copied image. The bytes follow once the peer has accepted it,
+/// so one that does not want it is not sent megabytes.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClipboardImage {
+    pub mime: String,
+    pub size: u64,
+    pub timestamp_ms: u64,
+    #[serde(skip)]
+    pub bytes: Bytes,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -378,6 +394,7 @@ pub enum Msg {
     },
     Ack,
     Clipboard(Clipboard),
+    ClipboardImage(ClipboardImage),
     Notification(RemoteNotification),
     NotificationDismiss {
         id: String,
@@ -399,6 +416,7 @@ impl Msg {
         match self {
             Self::Offer(offer) => Some(offer.content()),
             Self::Clipboard(_) => Some(content::CLIPBOARD),
+            Self::ClipboardImage(_) => Some(content::CLIPBOARD_IMAGE),
             Self::Notification(_) => Some(content::NOTIFICATION),
             Self::Call(_) => Some(content::CALL),
             Self::Unknown => Some(content::UNKNOWN),

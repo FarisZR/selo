@@ -3,45 +3,94 @@
 
 use std::{
     collections::BTreeSet,
+    io::Read,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Context, Result, bail};
+use bytes::Bytes;
 use iroh::{
     EndpointId,
-    endpoint::{Connection, SendStream},
+    endpoint::{Connection, RecvStream, SendStream},
 };
 use ring::digest::{SHA256, digest};
 use tracing::{debug, info, warn};
 
 use crate::{
-    CallEvent, ClipboardEvent, Engine, Event, NotificationApps, NotificationEvent,
+    CallEvent, ClipboardEvent, ClipboardImageEvent, Engine, Event, NotificationApps,
+    NotificationEvent,
     engine::{Inner, NotPaired, REPLY_TIMEOUT, new_id},
     proto::{
-        self, CallAlert, CallPhase, Clipboard, Features, Msg, RemoteNotification, Wake,
-        WakePayload, clamp, content,
+        self, CallAlert, CallPhase, Clipboard, ClipboardImage, Features, Msg, RemoteNotification,
+        Wake, WakePayload, clamp, content,
     },
+    store::write_private,
     transfer::reply,
     wake::{PushResult, Urgency},
 };
 
 const MAX_CLIPBOARD: usize = 256 * 1024;
+/// Copying a large photo should not fill a mobile data plan by itself.
+const MAX_IMAGE: usize = 16 * 1024 * 1024;
+/// When the user asked for it. Devices hold the whole image in memory.
+pub const MAX_CLIPBOARD_IMAGE: usize = 64 * 1024 * 1024;
+/// An image that takes longer would replace what the user copied since.
+const IMAGE_TIMEOUT: Duration = Duration::from_secs(120);
 /// Push services take 4096 bytes, and encryption and headers need some.
 const MAX_INLINE: usize = 3200;
 
 #[derive(Default)]
 pub(crate) struct Continuity {
-    clipboard: Mutex<Option<LastClipboard>>,
+    clipboard: Mutex<LastClipboard>,
+    /// Two images at once would remove each other's file.
+    saving_image: Mutex<()>,
     ended_call: Mutex<Option<String>>,
 }
 
+#[derive(Default)]
 struct LastClipboard {
+    /// What greetings offer. An image is not kept for them.
+    text: Option<LastText>,
+    /// Setting the system clipboard reports it as a new copy. Recognising the
+    /// content is what keeps two devices from sending it back and forth.
+    hash: Option<[u8; 32]>,
+    timestamp_ms: u64,
+    /// Where it was copied, and when by the clock there.
+    origin: Option<(EndpointId, u64)>,
+    /// When this arrived or was copied here.
+    at: Option<Instant>,
+}
+
+struct LastText {
     event: ClipboardEvent,
     recipients: Option<Vec<EndpointId>>,
-    /// Setting the system clipboard reports it as a new copy. Recognising the
-    /// text is what keeps two devices from sending it back and forth.
-    hash: [u8; 32],
+}
+
+impl LastClipboard {
+    /// Notes something copied here and returns its time, or None if it only
+    /// is what another device had copied.
+    fn copied(&mut self, by: EndpointId, hash: [u8; 32], explicit: bool) -> Option<u64> {
+        if !explicit && self.hash == Some(hash) {
+            return None;
+        }
+        self.hash = Some(hash);
+        // Later than what it replaces, even if another clock is ahead.
+        self.timestamp_ms = now_ms().max(self.timestamp_ms.saturating_add(1));
+        self.origin = Some((by, self.timestamp_ms));
+        self.at = Some(Instant::now());
+        Some(self.timestamp_ms)
+    }
+
+    /// Whether something newer took the place of an image from `origin`
+    /// while that was on its way since `started`.
+    fn overtook(&self, origin: (EndpointId, u64), started: Instant) -> bool {
+        // The address of a picture is often copied along with it, and only
+        // arrives sooner.
+        let before = |(id, sent)| id == origin.0 && sent < origin.1;
+        self.at.is_some_and(|at| at > started) && !self.origin.is_some_and(before)
+    }
 }
 
 /// The peer answered that it does not take this.
@@ -54,10 +103,14 @@ impl std::fmt::Display for Refused {
 }
 impl std::error::Error for Refused {}
 
+/// Who gets a copy, what they get, and its size.
+type Copied = (Vec<EndpointId>, Parcel, usize);
+
 /// The same news in both forms it can travel in.
 struct Parcel {
     msg: Msg,
-    push: WakePayload,
+    /// None if it never fits in one.
+    push: Option<WakePayload>,
     urgency: Urgency,
     /// Worth waking a phone and connecting to it if a push cannot hold it.
     insist: bool,
@@ -122,14 +175,29 @@ impl Engine {
         targets: Option<Vec<EndpointId>>,
         explicit: bool,
     ) -> Result<()> {
-        let Some((targets, parcel, bytes)) = self.prepare_clipboard(text, targets, explicit)?
-        else {
-            return Ok(());
+        self.send_copy(self.prepare_clipboard(text, targets, explicit)?);
+        Ok(())
+    }
+
+    /// Like [`Engine::set_clipboard`], for a PNG or JPEG image.
+    pub fn set_clipboard_image(
+        &self,
+        image: Vec<u8>,
+        targets: Option<Vec<EndpointId>>,
+        explicit: bool,
+    ) -> Result<()> {
+        self.send_copy(self.prepare_image(image, targets, explicit)?);
+        Ok(())
+    }
+
+    fn send_copy(&self, copy: Option<Copied>) {
+        let Some((targets, parcel, bytes)) = copy else {
+            return;
         };
+        let explicit = parcel.insist;
         let target_count = targets.len();
         self.inner.fan_out(targets, parcel);
         info!(targets = target_count, bytes, explicit, "clipboard sent");
-        Ok(())
     }
 
     /// Shares copied text and waits for each peer's delivery result, returning
@@ -140,10 +208,26 @@ impl Engine {
         targets: Option<Vec<EndpointId>>,
         explicit: bool,
     ) -> Result<usize> {
-        let Some((targets, parcel, bytes)) = self.prepare_clipboard(text, targets, explicit)?
-        else {
-            return Ok(0);
+        let copy = self.prepare_clipboard(text, targets, explicit)?;
+        Ok(self.deliver_copy(copy).await)
+    }
+
+    /// Like [`Engine::send_clipboard_now`], for a PNG or JPEG image.
+    pub async fn send_clipboard_image_now(
+        &self,
+        image: Vec<u8>,
+        targets: Option<Vec<EndpointId>>,
+        explicit: bool,
+    ) -> Result<usize> {
+        let copy = self.prepare_image(image, targets, explicit)?;
+        Ok(self.deliver_copy(copy).await)
+    }
+
+    async fn deliver_copy(&self, copy: Option<Copied>) -> usize {
+        let Some((targets, parcel, bytes)) = copy else {
+            return 0;
         };
+        let explicit = parcel.insist;
         let target_count = targets.len();
         let parcel = Arc::new(parcel);
         let mut set = tokio::task::JoinSet::new();
@@ -171,7 +255,7 @@ impl Engine {
             targets = target_count,
             delivered, bytes, explicit, "clipboard sent"
         );
-        Ok(delivered)
+        delivered
     }
 
     fn prepare_clipboard(
@@ -179,7 +263,7 @@ impl Engine {
         text: String,
         targets: Option<Vec<EndpointId>>,
         explicit: bool,
-    ) -> Result<Option<(Vec<EndpointId>, Parcel, usize)>> {
+    ) -> Result<Option<Copied>> {
         if !is_shareable(&text) || (!explicit && !self.features().clipboard) {
             return Ok(None);
         }
@@ -206,21 +290,18 @@ impl Engine {
             return Ok(None);
         }
         let from_name = self.name();
-        let hash = hash(&text);
         let item = {
             let mut last = self.inner.continuity.clipboard.lock().unwrap();
-            if !explicit && last.as_ref().is_some_and(|l| l.hash == hash) {
+            let Some(timestamp_ms) = last.copied(self.id(), hash(text.as_bytes()), explicit) else {
                 return Ok(None);
-            }
-            // Later than what it replaces, even if another clock is ahead.
-            let after = last.as_ref().map_or(0, |l| l.event.item.timestamp_ms);
+            };
             let item = Clipboard {
                 id: new_id(),
                 text,
-                timestamp_ms: now_ms().max(after.saturating_add(1)),
+                timestamp_ms,
                 origin: self.id(),
             };
-            *last = Some(LastClipboard {
+            last.text = Some(LastText {
                 recipients,
                 event: ClipboardEvent {
                     peer: self.id(),
@@ -228,7 +309,6 @@ impl Engine {
                     item: item.clone(),
                     from_greeting: false,
                 },
-                hash,
             });
             item
         };
@@ -237,7 +317,58 @@ impl Engine {
             targets,
             Parcel {
                 msg: Msg::Clipboard(item.clone()),
-                push: WakePayload::Clipboard { from_name, item },
+                push: Some(WakePayload::Clipboard { from_name, item }),
+                urgency: Urgency::High,
+                insist: explicit,
+            },
+            bytes,
+        )))
+    }
+
+    fn prepare_image(
+        &self,
+        image: Vec<u8>,
+        targets: Option<Vec<EndpointId>>,
+        explicit: bool,
+    ) -> Result<Option<Copied>> {
+        if !explicit && (image.len() > MAX_IMAGE || !self.features().clipboard) {
+            return Ok(None);
+        }
+        let Some(mime) = image_type(&image) else {
+            bail!("only PNG and JPEG images can be copied to other devices");
+        };
+        if image.len() > MAX_CLIPBOARD_IMAGE {
+            bail!("This image is too large for the clipboard. Send it as a file.");
+        }
+        let targets = match targets {
+            Some(ids) => {
+                self.inner.check_takes(&ids, content::CLIPBOARD_IMAGE)?;
+                ids
+            }
+            None => self.inner.targets_for(content::CLIPBOARD_IMAGE, explicit),
+        };
+        if targets.is_empty() {
+            if explicit {
+                bail!("None of your devices can receive copied images right now");
+            }
+            return Ok(None);
+        }
+        let hash = hash(&image);
+        let mut last = self.inner.continuity.clipboard.lock().unwrap();
+        let Some(timestamp_ms) = last.copied(self.id(), hash, explicit) else {
+            return Ok(None);
+        };
+        let bytes = image.len();
+        Ok(Some((
+            targets,
+            Parcel {
+                msg: Msg::ClipboardImage(ClipboardImage {
+                    mime: mime.into(),
+                    size: bytes as u64,
+                    timestamp_ms,
+                    bytes: image.into(),
+                }),
+                push: None,
                 urgency: Urgency::High,
                 insist: explicit,
             },
@@ -276,10 +407,10 @@ impl Engine {
             targets,
             Parcel {
                 msg: Msg::Notification(notification.clone()),
-                push: WakePayload::Notification {
+                push: Some(WakePayload::Notification {
                     from_name: self.name(),
                     notification,
-                },
+                }),
                 urgency: Urgency::Normal,
                 insist: false,
             },
@@ -324,7 +455,7 @@ impl Engine {
             vec![peer],
             Parcel {
                 msg: Msg::NotificationDismiss { id: id.clone() },
-                push: WakePayload::NotificationDismiss { id },
+                push: Some(WakePayload::NotificationDismiss { id }),
                 urgency: Urgency::Normal,
                 insist: false,
             },
@@ -368,10 +499,10 @@ impl Engine {
             targets,
             Parcel {
                 msg: Msg::Call(call.clone()),
-                push: WakePayload::Call {
+                push: Some(WakePayload::Call {
                     from_name: self.name(),
                     call,
-                },
+                }),
                 urgency: Urgency::High,
                 insist: false,
             },
@@ -406,12 +537,12 @@ impl Inner {
 
     fn latest_clipboard(&self) -> Option<ClipboardEvent> {
         let last = self.continuity.clipboard.lock().unwrap();
-        last.as_ref().map(|l| l.event.clone())
+        last.text.as_ref().map(|l| l.event.clone())
     }
 
     /// What a greeting carries for a device that was away.
     pub fn clipboard_for_greeting(&self, peer: &EndpointId) -> Option<Clipboard> {
-        let private = {
+        let (private, takes_images) = {
             let store = self.store.lock().unwrap();
             let record = store.peer(peer)?;
             if !store.state.features.clipboard
@@ -420,11 +551,21 @@ impl Inner {
             {
                 return None;
             }
-            record.private_clipboard
+            (
+                record.private_clipboard,
+                record.takes(content::CLIPBOARD_IMAGE),
+            )
         };
         // Only the origin knows which devices were selected for this copy.
         let last = self.continuity.clipboard.lock().unwrap();
-        let last = last.as_ref()?;
+        let newest = last.timestamp_ms;
+        let last = last.text.as_ref()?;
+        // Images are left out: a greeting is one message, repeated on every
+        // connection. The text from before one would replace it on a device
+        // that has it.
+        if takes_images && last.event.item.timestamp_ms < newest {
+            return None;
+        }
         (last.event.item.origin == self.id()
             && last
                 .recipients
@@ -476,8 +617,11 @@ impl Inner {
             }
         }
         let mut wake = false;
-        if can_wake && let Some(body) = self.inline(&parcel.push).await {
-            let topic = parcel.push.topic();
+        if can_wake
+            && let Some(push) = &parcel.push
+            && let Some(body) = self.inline(push).await
+        {
+            let topic = push.topic();
             if self.push_body(id, &body, parcel.urgency, topic).await == Some(PushResult::Sent) {
                 return Ok(());
             }
@@ -487,6 +631,12 @@ impl Inner {
         // Push may be down on a working LAN. A large automatic copy also
         // needs a real connection before we can count it as delivered.
         let fresh = self.link(id, wake).await?;
+        if let Msg::ClipboardImage(image) = &parcel.msg
+            && !parcel.insist
+            && image.timestamp_ms < self.continuity.clipboard.lock().unwrap().timestamp_ms
+        {
+            bail!("something newer was copied");
+        }
         self.request(&fresh, &parcel.msg).await
     }
 
@@ -495,15 +645,24 @@ impl Inner {
         let work = async {
             let (mut send, mut recv) = conn.open_bi().await?;
             proto::write_msg(&mut send, msg).await?;
-            send.finish()?;
-            match proto::read_msg(&mut recv).await? {
-                Msg::Ack => Ok(()),
-                Msg::Reject { reason, .. } => Err(Refused(reason).into()),
-                _ => bail!("unexpected message"),
+            if !matches!(msg, Msg::ClipboardImage(_)) {
+                send.finish()?;
             }
+            let answer = proto::read_msg(&mut recv).await?;
+            anyhow::Ok((send, recv, answer))
         };
-        match tokio::time::timeout(REPLY_TIMEOUT, work).await {
-            Ok(result) => result,
+        let answer = match tokio::time::timeout(REPLY_TIMEOUT, work).await {
+            Ok(result) => match (result?, msg) {
+                ((send, recv, Msg::Accept { .. }), Msg::ClipboardImage(image)) => {
+                    let sent = send_image(send, recv, image.bytes.clone());
+                    // Too late to be of use, so not worth another attempt.
+                    let late = || Refused("the connection is too slow".into());
+                    tokio::time::timeout(IMAGE_TIMEOUT, sent)
+                        .await
+                        .map_err(|_| late())??
+                }
+                ((_, _, answer), _) => answer,
+            },
             Err(_) => {
                 // A busy link may just be slow, and dropping it would interrupt
                 // a file.
@@ -512,6 +671,11 @@ impl Inner {
                 }
                 bail!("no answer")
             }
+        };
+        match answer {
+            Msg::Ack => Ok(()),
+            Msg::Reject { reason, .. } => Err(Refused(reason).into()),
+            _ => bail!("unexpected message"),
         }
     }
 
@@ -567,7 +731,8 @@ impl Inner {
         let origin = self.peer_name(&item.origin).map(|name| (item.origin, name));
         let (peer, peer_name) =
             origin.unwrap_or_else(|| (from, self.peer_name(&from).unwrap_or_default()));
-        let hash = hash(&item.text);
+        let hash = hash(item.text.as_bytes());
+        let sent = (item.origin, item.timestamp_ms);
         let mut event = ClipboardEvent {
             peer,
             peer_name,
@@ -576,24 +741,25 @@ impl Inner {
         };
         {
             let mut last = self.continuity.clipboard.lock().unwrap();
-            if let Some(prev) = last.as_ref() {
-                if prev.hash == hash {
-                    return;
-                }
-                if from_greeting && event.item.timestamp_ms < prev.event.item.timestamp_ms {
-                    return;
-                }
-                if !from_greeting {
-                    // Never regress the stored timestamp on clock skew, so future greetings stay ordered.
-                    event.item.timestamp_ms =
-                        event.item.timestamp_ms.max(prev.event.item.timestamp_ms);
-                }
+            if last.hash == Some(hash) {
+                return;
             }
-            *last = Some(LastClipboard {
-                event: event.clone(),
-                recipients: None,
-                hash,
-            });
+            if from_greeting && event.item.timestamp_ms < last.timestamp_ms {
+                return;
+            }
+            // Never regress the stored timestamp on clock skew, so future greetings stay ordered.
+            event.item.timestamp_ms = event.item.timestamp_ms.max(last.timestamp_ms);
+            *last = LastClipboard {
+                hash: Some(hash),
+                timestamp_ms: event.item.timestamp_ms,
+                origin: Some(sent),
+                at: Some(Instant::now()),
+                text: Some(LastText {
+                    event: event.clone(),
+                    recipients: None,
+                }),
+            };
+            self.discard_images(None);
         }
         info!(
             peer = %from.fmt_short(),
@@ -602,6 +768,123 @@ impl Inner {
             "clipboard received"
         );
         self.emit(Event::Clipboard(event));
+    }
+
+    pub async fn receive_image(
+        self: &Arc<Self>,
+        from: EndpointId,
+        mut send: SendStream,
+        mut recv: RecvStream,
+        image: ClipboardImage,
+    ) -> Result<()> {
+        // A phone may otherwise stop the engine in between.
+        let _pending = self.pending();
+        let started = Instant::now();
+        if image.size == 0
+            || image.size > MAX_CLIPBOARD_IMAGE as u64
+            || extension(&image.mime).is_none()
+        {
+            return refuse(&mut send).await;
+        }
+        proto::write_msg(&mut send, &Msg::Accept { offsets: vec![0] }).await?;
+        let mut bytes = vec![0; image.size as usize];
+        tokio::time::timeout(IMAGE_TIMEOUT, recv.read_exact(&mut bytes)).await??;
+        let this = self.clone();
+        let saved = tokio::task::spawn_blocking(move || {
+            this.on_image(from, bytes, image.timestamp_ms, started)
+        });
+        if let Err(e) = saved.await? {
+            return reply(&mut send, &Msg::reject(format!("{e:#}"))).await;
+        }
+        reply(&mut send, &Msg::Ack).await
+    }
+
+    fn on_image(
+        &self,
+        from: EndpointId,
+        bytes: Vec<u8>,
+        timestamp_ms: u64,
+        started: Instant,
+    ) -> Result<()> {
+        // Every client gives this to an image decoder or another app.
+        let _saving = self.continuity.saving_image.lock().unwrap();
+        let mime = image_type(&bytes).context("this is not a PNG or JPEG image")?;
+        let hash = hash(&bytes);
+        let stamp = timestamp_ms.max(
+            self.continuity
+                .clipboard
+                .lock()
+                .unwrap()
+                .timestamp_ms
+                .saturating_add(1),
+        );
+        let name = format!(
+            "{stamp}-{}.{}",
+            new_id(),
+            extension(mime).expect("a type we know")
+        );
+        let path = self.images_dir().join(name);
+        std::fs::create_dir_all(self.images_dir())?;
+        write_private(&path, &bytes)?;
+        {
+            let mut last = self.continuity.clipboard.lock().unwrap();
+            if last.hash == Some(hash) || last.overtook((from, timestamp_ms), started) {
+                let _ = std::fs::remove_file(&path);
+                return Ok(());
+            }
+            last.hash = Some(hash);
+            last.timestamp_ms = stamp.max(last.timestamp_ms.saturating_add(1));
+            last.origin = Some((from, timestamp_ms));
+            last.at = Some(started);
+            self.discard_images(Some(&path));
+        }
+        info!(peer = %from.fmt_short(), bytes = bytes.len(), mime, "clipboard image received");
+        self.emit(Event::ClipboardImage(ClipboardImageEvent {
+            peer: from,
+            peer_name: self.peer_name(&from).unwrap_or_default(),
+            path,
+            mime,
+        }));
+        Ok(())
+    }
+
+    pub fn images_dir(&self) -> PathBuf {
+        self.config.data_dir.join("clipboard")
+    }
+
+    /// The phone's clipboard may still hold the last image. After a restart
+    /// older text must not replace it either.
+    pub fn remember_image(&self) {
+        let stamp = std::fs::read_dir(self.images_dir())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name();
+                let stamped = name
+                    .to_str()
+                    .and_then(|s| s.split_once('-'))
+                    .and_then(|(ms, _)| ms.parse::<u64>().ok());
+                stamped.or_else(|| entry.metadata().ok()?.modified().ok().map(unix_ms))
+            })
+            .max();
+        if let Some(stamp) = stamp {
+            self.continuity.clipboard.lock().unwrap().timestamp_ms = stamp;
+        }
+    }
+
+    /// Android's clipboard only refers to the file of the last image, so that
+    /// one stays until something else arrives.
+    pub fn discard_images(&self, except: Option<&Path>) {
+        for entry in std::fs::read_dir(self.images_dir())
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            if Some(entry.path().as_path()) != except {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
     }
 
     pub fn on_notification(&self, from: EndpointId, notification: RemoteNotification) {
@@ -687,6 +970,7 @@ impl Inner {
                     content::FILE => "files",
                     content::TEXT => "text",
                     content::CLIPBOARD => "copied text",
+                    content::CLIPBOARD_IMAGE => "copied images",
                     _ => "this",
                 };
                 bail!("{} doesn’t accept {what} right now", peer.name);
@@ -694,6 +978,12 @@ impl Inner {
         }
         Ok(())
     }
+}
+
+async fn send_image(mut send: SendStream, mut recv: RecvStream, bytes: Bytes) -> Result<Msg> {
+    send.write_chunk(bytes).await?;
+    send.finish()?;
+    proto::read_msg(&mut recv).await
 }
 
 pub(crate) async fn refuse(send: &mut SendStream) -> Result<()> {
@@ -773,16 +1063,48 @@ fn is_shareable(text: &str) -> bool {
     !text.is_empty() && text.len() <= MAX_CLIPBOARD
 }
 
-fn hash(text: &str) -> [u8; 32] {
-    digest(&SHA256, text.as_bytes())
+/// The two types that every platform can show and paste. The content decides:
+/// what a clipboard claims about it can be wrong.
+fn image_type(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.starts_with(b"\xff\xd8\xff") {
+        Some("image/jpeg")
+    } else {
+        None
+    }
+}
+
+fn extension(mime: &str) -> Option<&'static str> {
+    match mime {
+        "image/png" => Some("png"),
+        "image/jpeg" => Some("jpg"),
+        _ => None,
+    }
+}
+
+/// Reads an image to copy, but no more of it than the engine would take.
+pub fn read_clipboard_image(path: &Path) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(MAX_CLIPBOARD_IMAGE as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+fn hash(bytes: &[u8]) -> [u8; 32] {
+    digest(&SHA256, bytes)
         .as_ref()
         .try_into()
         .expect("SHA-256 is 32 bytes")
 }
 
 fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
+    unix_ms(SystemTime::now())
+}
+
+fn unix_ms(time: SystemTime) -> u64 {
+    time.duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)
 }
 
@@ -818,20 +1140,7 @@ mod tests {
         let whole = engine.inner.inline(&copied(2500)).await.unwrap();
         assert_eq!(decode_wake_payload(&whole), Some(copied(2500)));
         assert_eq!(engine.inner.inline(&copied(MAX_INLINE)).await, None);
-        let target = crate::proto::WakeTarget {
-            url: "https://push.example/x".into(),
-            p256dh: data_encoding::BASE64URL_NOPAD.encode(&{
-                use p256::elliptic_curve::sec1::ToSec1Point;
-                p256::SecretKey::from_slice(&[7u8; 32])
-                    .unwrap()
-                    .public_key()
-                    .to_sec1_point(false)
-                    .as_bytes()
-                    .to_vec()
-            }),
-            auth: data_encoding::BASE64URL_NOPAD.encode(&[9u8; 16]),
-            vapid_pkcs8: crate::wake::generate_vapid().unwrap(),
-        };
+        let target = crate::wake::target_for_test("https://push.example/x".into());
         assert!(crate::wake::encrypt_for_test(&target, &whole).is_ok());
 
         let long = WakePayload::Notification {

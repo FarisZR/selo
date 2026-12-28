@@ -11,9 +11,9 @@ use iroh::{
     endpoint::{Connection, ConnectionError, presets},
 };
 use selo_engine::{
-    CallAlert, CallPhase, Clipboard, Config, DeviceKind, EndpointId, Engine, Event, Features,
-    Network, Phase, RemoteNotification, Transfer, WakePayload, content, decode_wake_payload,
-    dispatch_inline, needs_sync, wake_is_ready_notice, wake_sender,
+    CallAlert, CallPhase, Clipboard, ClipboardImageEvent, Config, DeviceKind, EndpointId, Engine,
+    Event, Features, Network, Phase, RemoteNotification, Transfer, WakePayload, content,
+    decode_wake_payload, dispatch_inline, needs_sync, wake_is_ready_notice, wake_sender,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -103,10 +103,10 @@ fn basic() -> Vec<String> {
 }
 
 async fn start(name: &str, home: &Path) -> Engine {
-    start_with(name, home, basic()).await
+    start_with(name, home, DeviceKind::Laptop, basic()).await
 }
 
-async fn start_with(name: &str, home: &Path, receives: Vec<String>) -> Engine {
+async fn start_with(name: &str, home: &Path, kind: DeviceKind, receives: Vec<String>) -> Engine {
     let _ = tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .with_test_writer()
@@ -115,7 +115,7 @@ async fn start_with(name: &str, home: &Path, receives: Vec<String>) -> Engine {
         data_dir: home.join("data"),
         download_dir: home.join("in"),
         default_name: name.into(),
-        kind: DeviceKind::Laptop,
+        kind,
         receives,
         network: Network::Local,
         resident: true,
@@ -924,7 +924,7 @@ async fn a_server_only_gets_what_it_has_a_use_for() {
     let home = tempfile::tempdir().unwrap();
     let mut list = basic();
     list.retain(|name| name != content::NOTIFICATION && name != content::CALL);
-    let engine = start_with("Server", home.path(), list).await;
+    let engine = start_with("Server", home.path(), DeviceKind::Laptop, list).await;
     let server = Device { engine, home };
     pair(&phone, &server).await;
     let takes = |name: &str| phone.engine.peers()[0].receives.contains(name);
@@ -973,7 +973,7 @@ async fn a_device_that_was_away_hears_what_changed() {
     eventually("it is away", || away(&laptop)).await;
     let mut list = basic();
     list.push("org.example.todo".into());
-    laptop.engine = start_with("Laptop", laptop.home.path(), list).await;
+    laptop.engine = start_with("Laptop", laptop.home.path(), DeviceKind::Laptop, list).await;
     eventually("it takes more", || takes("org.example.todo")).await;
     laptop.engine.set_features(Features::default());
     eventually("it is on again", || takes(content::NOTIFICATION)).await;
@@ -1263,4 +1263,165 @@ async fn a_targeted_clipboard_stays_private_on_reconnect() {
     .await;
     stays_quiet(&mut events, is_clipboard).await;
     assert!(c.engine.latest_clipboard().is_none());
+}
+
+/// Looks like a PNG to the engine, which does not decode images.
+fn png(len: usize) -> Vec<u8> {
+    let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+    bytes.extend((bytes.len()..len).map(|i| (i % 251) as u8));
+    bytes
+}
+
+fn image(event: Event) -> Option<ClipboardImageEvent> {
+    match event {
+        Event::ClipboardImage(image) => Some(image),
+        _ => None,
+    }
+}
+
+fn is_copied(event: &Event) -> bool {
+    matches!(event, Event::Clipboard(_) | Event::ClipboardImage(_))
+}
+
+const IMAGE: &[&str] = &[content::CLIPBOARD_IMAGE];
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copied_image_reaches_the_devices_that_take_it() {
+    let [a, b, c] = mesh().await;
+    a.engine.set_receivable(IMAGE, true);
+    b.engine.set_receivable(IMAGE, true);
+    let ben_takes = |on| {
+        let ben = a.engine.peers().into_iter().find(|p| p.id == b.id());
+        ben.unwrap().receives.contains(content::CLIPBOARD_IMAGE) == on
+    };
+    eventually("Ana knows that Ben takes images", || ben_takes(true)).await;
+    let [mut at_a, mut at_b, mut at_c] = [&a, &b, &c].map(|d| d.engine.events());
+
+    let copied = png(3_000_000);
+    let send = |bytes: &[u8]| a.engine.set_clipboard_image(bytes.into(), None, false);
+    send(&copied).unwrap();
+    let got = until(&mut at_b, image).await;
+    assert_eq!((got.peer, got.peer_name.as_str()), (a.id(), "Ana"));
+    assert_eq!(got.mime, "image/png");
+    assert_eq!(std::fs::read(&got.path).unwrap(), copied);
+    // Its own clipboard watcher now reports the same image.
+    let echo = b.engine.set_clipboard_image(copied.clone(), None, false);
+    echo.unwrap();
+    // Too large to send unasked.
+    send(&png(16 * 1024 * 1024 + 1)).unwrap();
+    for events in [&mut at_a, &mut at_b, &mut at_c] {
+        stays_quiet(events, is_copied).await;
+    }
+
+    // Only the newest one stays on disk, and none after a text.
+    let jpeg = b"\xff\xd8\xff\xe0 and so on";
+    send(jpeg).unwrap();
+    let next = until(&mut at_b, image).await;
+    assert_eq!(next.mime, "image/jpeg");
+    assert!(next.path.exists() && !got.path.exists());
+    a.engine.set_clipboard("text".into(), None, false).unwrap();
+    until(&mut at_b, |e| is_clipboard(&e).then_some(())).await;
+    until(&mut at_c, |e| is_clipboard(&e).then_some(())).await;
+    assert!(!next.path.exists());
+
+    let ask = |bytes: &[u8], to: Option<&Device>| {
+        let to = to.map(|device| vec![device.id()]);
+        let sent = a.engine.set_clipboard_image(bytes.into(), to, true);
+        sent.map_err(|e| e.to_string())
+    };
+    let error = ask(&copied, Some(&c)).unwrap_err();
+    assert_eq!(error, "Cleo doesn’t accept copied images right now");
+    assert!(ask(b"GIF89a", None).is_err());
+    let error = ask(&png(64 * 1024 * 1024 + 1), None).unwrap_err();
+    assert!(error.contains("Send it as a file"), "{error}");
+    // Again, because the user asks for it.
+    ask(&copied, None).unwrap();
+    until(&mut at_b, image).await;
+
+    // The switch for copied text also covers images.
+    b.engine.set_features(Features {
+        clipboard: false,
+        ..Features::default()
+    });
+    eventually("Ana hears that it is off", || ben_takes(false)).await;
+    let error = ask(&copied, None).unwrap_err();
+    assert!(error.contains("None of your devices"), "{error}");
+    send(&png(100)).unwrap();
+    b.engine.set_features(Features::default());
+    eventually("Ana hears that it is on", || ben_takes(true)).await;
+    let private = Features {
+        clipboard: false,
+        ..Features::default()
+    };
+    a.engine.set_peer_features(b.id(), private).unwrap();
+    send(&png(200)).unwrap();
+    for events in [&mut at_a, &mut at_b, &mut at_c] {
+        stays_quiet(events, |e| matches!(e, Event::ClipboardImage(_))).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_greeting_does_not_replace_an_image_with_older_text() {
+    let [a, mut b, c] = mesh().await;
+    b.engine.set_receivable(IMAGE, true);
+    eventually("Ana knows that Ben takes images", || {
+        let peers = a.engine.peers();
+        let ben = peers.iter().find(|p| p.id == b.id());
+        ben.unwrap().receives.contains(content::CLIPBOARD_IMAGE)
+    })
+    .await;
+    let sent = a.engine.send_clipboard_now("before".into(), None, false);
+    assert_eq!(sent.await.unwrap(), 2);
+    let sent = a.engine.send_clipboard_image_now(png(1000), None, true);
+    assert_eq!(sent.await.unwrap(), 1);
+    b.engine.shutdown().await;
+    let takes = [&content::BASIC[..], IMAGE].concat();
+    let takes = takes.into_iter().map(Into::into).collect();
+    b.engine = start_with("Ben", b.home.path(), DeviceKind::Laptop, takes).await;
+    let mut at_b = b.engine.events();
+    b.engine.probe();
+    eventually("Ben is back", || {
+        b.engine.peers().iter().all(|p| p.connected)
+    })
+    .await;
+    stays_quiet(&mut at_b, is_copied).await;
+    // Cleo has no image to lose.
+    c.engine.shutdown().await;
+    let c = start("Cleo", c.home.path()).await;
+    c.probe();
+    eventually("Cleo catches up", || {
+        c.latest_clipboard()
+            .is_some_and(|c| c.item.text == "before")
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restarted_phone_keeps_its_image_against_older_text() {
+    let [a, mut b, c] = mesh().await;
+    b.engine.set_receivable(IMAGE, true);
+    eventually("Ana knows that Ben takes images", || {
+        let peers = a.engine.peers();
+        let ben = peers.iter().find(|p| p.id == b.id());
+        ben.unwrap().receives.contains(content::CLIPBOARD_IMAGE)
+    })
+    .await;
+    // Cleo does not take images and still holds its own older text for greetings.
+    let sent = c
+        .engine
+        .send_clipboard_now("long before".into(), None, false);
+    assert_eq!(sent.await.unwrap(), 2);
+    let sent = a.engine.send_clipboard_image_now(png(1000), None, true);
+    assert_eq!(sent.await.unwrap(), 1);
+    b.engine.shutdown().await;
+    let takes = [&content::BASIC[..], IMAGE].concat();
+    let takes = takes.into_iter().map(Into::into).collect();
+    b.engine = start_with("Ben", b.home.path(), DeviceKind::Phone, takes).await;
+    let mut at_b = b.engine.events();
+    b.engine.probe();
+    eventually("Ben is back", || {
+        b.engine.peers().iter().all(|p| p.connected)
+    })
+    .await;
+    stays_quiet(&mut at_b, is_copied).await;
 }
