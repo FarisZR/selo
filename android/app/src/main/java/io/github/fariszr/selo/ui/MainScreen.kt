@@ -348,6 +348,9 @@ fun MainScreen(
             sharingTargetId = null
         } else {
             val share = target.share
+            val note = { content: String ->
+                "${target.name} doesn’t accept this right now".takeIf { content !in target.receives }
+            }
             AlertDialog(
                 onDismissRequest = { sharingTargetId = null },
                 title = { Text("Share with ${target.name}") },
@@ -358,6 +361,7 @@ fun MainScreen(
                     ) {
                         SharingSwitchRow(
                             title = "Shared clipboard",
+                            note = note("clipboard"),
                             checked = share.clipboard,
                             onCheckedChange = {
                                 onDeviceFeaturesChange(target, share.copy(clipboard = it))
@@ -365,6 +369,7 @@ fun MainScreen(
                         )
                         SharingSwitchRow(
                             title = "Send notifications",
+                            note = note("notification"),
                             checked = share.notifications,
                             onCheckedChange = {
                                 onDeviceFeaturesChange(target, share.copy(notifications = it))
@@ -376,6 +381,7 @@ fun MainScreen(
                         }) { Text("Choose notification apps") }
                         SharingSwitchRow(
                             title = "Call alerts",
+                            note = note("call"),
                             checked = share.calls,
                             onCheckedChange = {
                                 onDeviceFeaturesChange(target, share.copy(calls = it))
@@ -846,6 +852,7 @@ private fun segmentedItemShape(index: Int, count: Int): RoundedCornerShape {
 @Composable
 private fun SharingSwitchRow(
     title: String,
+    note: String?,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
@@ -857,11 +864,10 @@ private fun SharingSwitchRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyLarge,
-            modifier = Modifier.weight(1f),
-        )
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            if (note != null) Text(note, style = MaterialTheme.typography.bodySmall)
+        }
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,

@@ -204,6 +204,14 @@ impl Service {
             .collect()
     }
 
+    /// What each device takes right now, such as "clipboard" or "call".
+    fn device_receives(&self) -> HashMap<String, Vec<String>> {
+        let peers = self.engine.peers().into_iter();
+        peers
+            .map(|p| (p.id.to_string(), p.receives.into_iter().collect()))
+            .collect()
+    }
+
     fn list_transfers(&self) -> Vec<Dict> {
         self.engine
             .transfers()

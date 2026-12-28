@@ -213,6 +213,7 @@ fn transfer(t: &Transfer) -> Value {
 fn peers(engine: &Engine) -> Value {
     Value::Array(engine.peers().iter().map(|p| json!({
         "id":p.id, "name":p.name, "kind":p.kind, "connected":p.connected, "share":p.share,
+        "receives":p.receives,
     })).collect())
 }
 

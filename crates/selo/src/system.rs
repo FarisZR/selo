@@ -72,6 +72,17 @@ pub fn download_dir() -> PathBuf {
         .unwrap_or_else(|| home().join("Downloads"))
 }
 
+/// Whether someone can log in to a desktop here, going by what is installed:
+/// this service can start long before the desktop does.
+pub fn has_desktop() -> bool {
+    let dirs = env::var("XDG_DATA_DIRS").unwrap_or_default();
+    dirs.split(':')
+        .chain(["/usr/local/share", "/usr/share"])
+        .filter(|dir| !dir.is_empty())
+        .flat_map(|dir| ["wayland-sessions", "xsessions"].map(|kind| Path::new(dir).join(kind)))
+        .any(|dir| fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_some()))
+}
+
 pub fn device_name() -> String {
     let pretty = fs::read_to_string("/etc/machine-info")
         .ok()

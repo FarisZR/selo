@@ -201,23 +201,26 @@ export class SeloClient {
             new GLib.VariantType('(a(sssb))')
         );
         const [rows] = reply.deepUnpack();
-        let notes = {};
-        try {
-            const versions = await this._call(
-                IFACE_NAME, 'DeviceVersionNotes', null, new GLib.VariantType('(a{ss})')
-            );
-            [notes] = versions.deepUnpack();
-        } catch (err) {
-            // The window may have upgraded before the running service.
-            if (!err.matches(Gio.DBusError, Gio.DBusError.UNKNOWN_METHOD))
-                throw err;
-        }
+        const optional = async (method, type) => {
+            try {
+                const found = await this._call(IFACE_NAME, method, null, new GLib.VariantType(type));
+                return found.deepUnpack()[0];
+            } catch (err) {
+                // The window may have upgraded before the running service.
+                if (!err.matches(Gio.DBusError, Gio.DBusError.UNKNOWN_METHOD))
+                    throw err;
+                return {};
+            }
+        };
+        const notes = await optional('DeviceVersionNotes', '(a{ss})');
+        const receives = await optional('DeviceReceives', '(a{sas})');
         return rows.map(([id, name, kind, connected]) => ({
             id,
             name,
             kind,
             connected,
             versionNote: notes[id] ?? '',
+            receives: receives[id],
         }));
     }
 

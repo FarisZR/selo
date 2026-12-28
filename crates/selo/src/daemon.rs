@@ -2,13 +2,13 @@ use std::{collections::HashSet, sync::Arc};
 
 use anyhow::{Context, Result};
 use futures_util::StreamExt;
-use selo_engine::{Config, Engine, Event, Network, Phase};
+use selo_engine::{Config, Engine, Event, Network, Phase, content};
 use tokio::{
     signal::unix::{SignalKind, signal},
     sync::broadcast::error::RecvError,
 };
 use tracing::{info, warn};
-use zbus::{Connection, object_server::InterfaceRef, proxy};
+use zbus::{Connection, fdo::DBusProxy, names::BusName, object_server::InterfaceRef, proxy};
 
 use crate::{
     audio::CallMuter,
@@ -42,6 +42,14 @@ pub async fn run() -> Result<()> {
     })
     .await?;
     let bus = bus::session_builder().build().await?;
+    tokio::spawn({
+        let (engine, bus) = (engine.clone(), bus.clone());
+        async move {
+            if let Err(e) = watch_desktop(&engine, &bus).await {
+                warn!("could not look for a desktop: {e}");
+            }
+        }
+    });
     let muter = Arc::new(CallMuter::with_bus(bus.clone()));
     bus.object_server()
         .at(
@@ -187,6 +195,31 @@ async fn forward(
             Err(RecvError::Closed) => return Ok(()),
         }
     }
+}
+
+/// Nobody sees a notification or a call on a server, so phones need not send
+/// any. A desktop keeps them through logins and logouts: a phone that is away
+/// at that moment would only remember the wrong answer.
+async fn watch_desktop(engine: &Engine, bus: &Connection) -> Result<()> {
+    if system::has_desktop() {
+        return Ok(());
+    }
+    let shown = [content::NOTIFICATION, content::CALL];
+    engine.set_receivable(&shown, false);
+    let dbus = DBusProxy::new(bus).await?;
+    let name = BusName::try_from("org.freedesktop.Notifications")?;
+    let mut appears = dbus
+        .receive_name_owner_changed_with_args(&[(0, name.as_str())])
+        .await?;
+    // One that starts on demand has no owner yet.
+    let on_demand = dbus.list_activatable_names().await?;
+    if on_demand.iter().any(|n| n.as_str() == name.as_str())
+        || dbus.name_has_owner(name).await?
+        || appears.next().await.is_some()
+    {
+        engine.set_receivable(&shown, true);
+    }
+    Ok(())
 }
 
 /// After a suspend every connection is stale and phones may be holding files

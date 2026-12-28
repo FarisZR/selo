@@ -2,6 +2,8 @@
 //! with a length-prefixed JSON message; file bytes follow raw. QUIC already
 //! encrypts and authenticates, so there is no second layer of hashing.
 
+use std::collections::BTreeSet;
+
 use anyhow::{Context, Result, bail};
 use iroh::{
     EndpointAddr, EndpointId,
@@ -59,6 +61,28 @@ pub const RESET_CANCELLED: VarInt = VarInt::from_u32(1);
 
 const MAX_MESSAGE: usize = 8 * 1024 * 1024;
 
+/// The answer to content that is turned off, or newer than this version.
+pub const NOT_TAKEN: &str = "The other device doesn’t accept this. It may need a newer Selo.";
+
+/// Names for what one device can send another. Each device lists the ones it
+/// takes right now and is sent nothing else, so a client can leave out what
+/// it has no use for.
+///
+/// New content needs a new name and a message of its own. A device that does
+/// not know an extra field on an existing message drops it and still reports
+/// success.
+pub mod content {
+    pub const FILE: &str = "file";
+    pub const TEXT: &str = "text";
+    pub const CLIPBOARD: &str = "clipboard";
+    pub const NOTIFICATION: &str = "notification";
+    pub const CALL: &str = "call";
+    /// What a client starts with, and what a device takes that sends no list.
+    pub(crate) const BASIC: [&str; 5] = [FILE, TEXT, CLIPBOARD, NOTIFICATION, CALL];
+    /// Something newer than this version. Nobody takes it.
+    pub(crate) const UNKNOWN: &str = "";
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeviceKind {
@@ -109,6 +133,10 @@ pub struct DeviceInfo {
     /// Absent from older devices, which means everything is accepted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accepts: Option<Features>,
+    /// Everything this device takes, by the names in [`content`] and any that
+    /// only its client knows. Devices without it go by `accepts`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receives: Option<BTreeSet<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -132,6 +160,18 @@ pub struct Offer {
     pub text: Option<String>,
 }
 
+impl Offer {
+    pub fn content(&self) -> &'static str {
+        if !self.files.is_empty() {
+            content::FILE
+        } else if self.text.is_some() {
+            content::TEXT
+        } else {
+            content::UNKNOWN
+        }
+    }
+}
+
 /// What this device shares with the others, and shows from them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Features {
@@ -149,10 +189,26 @@ fn default_true() -> bool {
 
 impl Default for Features {
     fn default() -> Self {
+        Self::of(|_| true)
+    }
+}
+
+impl Features {
+    pub(crate) fn of(allowed: impl Fn(&str) -> bool) -> Self {
         Self {
-            clipboard: true,
-            notifications: true,
-            calls: true,
+            clipboard: allowed(content::CLIPBOARD),
+            notifications: allowed(content::NOTIFICATION),
+            calls: allowed(content::CALL),
+        }
+    }
+
+    /// Content without a switch is always allowed.
+    pub(crate) fn allow(self, content: &str) -> bool {
+        match content {
+            content::CLIPBOARD => self.clipboard,
+            content::NOTIFICATION => self.notifications,
+            content::CALL => self.calls,
+            _ => true,
         }
     }
 }
@@ -279,6 +335,23 @@ pub enum Msg {
         id: String,
     },
     Call(CallAlert),
+    /// From a newer version, which should hear that we do not take it.
+    #[serde(other)]
+    Unknown,
+}
+
+impl Msg {
+    /// What this delivers to the user, unless it only concerns the engines.
+    pub fn content(&self) -> Option<&'static str> {
+        match self {
+            Self::Offer(offer) => Some(offer.content()),
+            Self::Clipboard(_) => Some(content::CLIPBOARD),
+            Self::Notification(_) => Some(content::NOTIFICATION),
+            Self::Call(_) => Some(content::CALL),
+            Self::Unknown => Some(content::UNKNOWN),
+            _ => None,
+        }
+    }
 }
 
 /// Body of a wake-up push.
@@ -312,6 +385,9 @@ pub enum WakePayload {
         from_name: String,
         call: CallAlert,
     },
+    /// From a newer version. A push has no reply, so it is only ignored.
+    #[serde(other)]
+    Unknown,
 }
 
 impl WakePayload {
@@ -323,6 +399,7 @@ impl WakePayload {
             Self::Notification { .. } => "selo-note",
             Self::NotificationDismiss { .. } => "selo-dismiss",
             Self::Call { .. } => TOPIC_CALL,
+            Self::Unknown => TOPIC_WAKE,
         }
     }
 }

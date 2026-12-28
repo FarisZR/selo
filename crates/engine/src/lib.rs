@@ -21,14 +21,14 @@ mod store;
 mod transfer;
 mod wake;
 
-use std::{path::PathBuf, sync::Arc};
+use std::{collections::BTreeSet, path::PathBuf, sync::Arc};
 
 pub use continuity::{decode_wake_payload, dispatch_inline, wake_sender};
 pub use engine::{Engine, needs_sync, queued_for_anyone, wake_is_ready_notice};
 pub use files::{Source, spool};
 pub use iroh::{EndpointId, RelayUrl};
 pub use proto::{
-    CallAlert, CallPhase, Clipboard, DeviceKind, Features, RemoteNotification, WakePayload,
+    CallAlert, CallPhase, Clipboard, DeviceKind, Features, RemoteNotification, WakePayload, content,
 };
 pub use store::NotificationApps;
 
@@ -60,7 +60,10 @@ pub struct Peer {
     pub connected: bool,
     /// Empty until direct contact, or when both versions match.
     pub version_note: String,
+    /// What the user lets us send it.
     pub share: Features,
+    /// What it takes right now, by the names in [`content`] or its own.
+    pub receives: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

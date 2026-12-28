@@ -44,6 +44,8 @@ pub struct Device {
     pub connected: bool,
     pub version_note: String,
     pub share: Features,
+    /// Names of what it takes right now, such as "clipboard" or "call".
+    pub receives: Vec<String>,
 }
 
 #[derive(Clone, Copy, uniffi::Enum)]
@@ -299,6 +301,15 @@ impl Selo {
     pub fn set_features(&self, features: Features) {
         let _guard = self.runtime.enter();
         self.engine.set_features(features.into());
+    }
+
+    /// Says whether this app can make use of `names`. It starts with "file",
+    /// "text", "clipboard", "notification" and "call". Not kept for the next
+    /// start.
+    pub fn set_receivable(&self, names: Vec<String>, on: bool) {
+        let _guard = self.runtime.enter();
+        let names: Vec<_> = names.iter().map(String::as_str).collect();
+        self.engine.set_receivable(&names, on);
     }
 
     pub fn set_device_features(&self, device: String, features: Features) -> Result<()> {
@@ -661,6 +672,7 @@ impl From<engine::Peer> for Device {
             connected: p.connected,
             version_note: p.version_note,
             share: p.share.into(),
+            receives: p.receives.into_iter().collect(),
         }
     }
 }

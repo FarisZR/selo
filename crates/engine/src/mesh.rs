@@ -568,6 +568,7 @@ mod tests {
                 addr: self.id().into(),
                 wake: None,
                 accepts: None,
+                receives: None,
             }
         }
 

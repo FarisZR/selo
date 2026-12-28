@@ -1105,6 +1105,7 @@ class Core(context: Context) {
                                     notifications = obj.optBoolean("shareNotifications", true),
                                     calls = obj.optBoolean("shareCalls", true),
                                 ),
+                                receives = obj.optString("receives", Shortcuts.USUAL_CONTENT).split(' '),
                             )
                         )
                     }
@@ -1124,6 +1125,7 @@ class Core(context: Context) {
                         put("shareClipboard", device.share.clipboard)
                         put("shareNotifications", device.share.notifications)
                         put("shareCalls", device.share.calls)
+                        put("receives", device.receives.joinToString(" "))
                     }
                 )
             }

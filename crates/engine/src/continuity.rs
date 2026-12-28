@@ -7,7 +7,10 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
-use iroh::{EndpointId, endpoint::Connection};
+use iroh::{
+    EndpointId,
+    endpoint::{Connection, SendStream},
+};
 use ring::digest::{SHA256, digest};
 use tracing::{debug, info, warn};
 
@@ -16,8 +19,9 @@ use crate::{
     engine::{Inner, NotPaired, REPLY_TIMEOUT, new_id},
     proto::{
         self, CallAlert, CallPhase, Clipboard, Features, Msg, RemoteNotification, Wake,
-        WakePayload, clamp,
+        WakePayload, clamp, content,
     },
+    transfer::reply,
     wake::{PushResult, Urgency},
 };
 
@@ -38,6 +42,16 @@ struct LastClipboard {
     /// text is what keeps two devices from sending it back and forth.
     hash: [u8; 32],
 }
+
+/// The peer answered that it does not take this.
+#[derive(Debug)]
+struct Refused(String);
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for Refused {}
 
 /// The same news in both forms it can travel in.
 struct Parcel {
@@ -60,6 +74,24 @@ impl Engine {
             store.save_logged();
         }
         self.inner.emit(Event::FeaturesChanged(features));
+        self.inner.greet_linked();
+    }
+
+    /// Says whether this client can make use of `names`, from [`content`] or
+    /// its own. The others hear about it and send only what is listed.
+    pub fn set_receivable(&self, names: &[&str], on: bool) {
+        {
+            let mut list = self.inner.receivable.lock().unwrap();
+            let before = list.len();
+            if on {
+                list.extend(names.iter().map(|&name| name.to_owned()));
+            } else {
+                list.retain(|name| !names.contains(&name.as_str()));
+            }
+            if list.len() == before {
+                return;
+            }
+        }
         self.inner.greet_linked();
     }
 
@@ -155,6 +187,7 @@ impl Engine {
         let recipients = targets.clone();
         let targets = match targets {
             Some(ids) => {
+                self.inner.check_takes(&ids, content::CLIPBOARD)?;
                 // Older recipients can forward this text to a third device on reconnect.
                 let store = self.inner.store.lock().unwrap();
                 for id in &ids {
@@ -168,8 +201,7 @@ impl Engine {
                 }
                 ids
             }
-            None if explicit => self.inner.peer_ids(),
-            None => self.inner.targets_for(|f| f.clipboard),
+            None => self.inner.targets_for(content::CLIPBOARD, explicit),
         };
         if targets.is_empty() && !explicit {
             return Ok(None);
@@ -233,7 +265,7 @@ impl Engine {
         if !self.features().notifications {
             return;
         }
-        let mut targets = self.inner.targets_for(|f| f.notifications);
+        let mut targets = self.inner.targets_for(content::NOTIFICATION, false);
         if let Some(ids) = devices {
             targets.retain(|id| ids.contains(id));
         }
@@ -323,7 +355,7 @@ impl Engine {
         if !self.features().calls {
             return;
         }
-        let mut targets = self.inner.targets_for(|f| f.calls);
+        let mut targets = self.inner.targets_for(content::CALL, false);
         if let Some(peer) = only {
             targets.retain(|id| *id == peer);
         }
@@ -350,8 +382,19 @@ impl Engine {
 }
 
 impl Inner {
-    fn features(&self) -> Features {
+    pub fn features(&self) -> Features {
         self.store.lock().unwrap().state.features
+    }
+
+    /// Whether this device takes `content` right now.
+    fn takes(&self, content: &str) -> bool {
+        self.features().allow(content) && self.receivable.lock().unwrap().contains(content)
+    }
+
+    /// Everything gets an answer. Silence looks like a broken link, and the
+    /// sender would try again.
+    pub fn refuses(&self, msg: &Msg) -> bool {
+        msg.content().is_some_and(|content| !self.takes(content))
     }
 
     fn latest_clipboard(&self) -> Option<ClipboardEvent> {
@@ -366,7 +409,7 @@ impl Inner {
             let record = store.peer(peer)?;
             if !store.state.features.clipboard
                 || !record.share.clipboard
-                || !record.accepts.clipboard
+                || !record.takes(content::CLIPBOARD)
             {
                 return None;
             }
@@ -411,6 +454,7 @@ impl Inner {
         if let Some(conn) = conn {
             match self.request(&conn, &parcel.msg).await {
                 Ok(()) => return Ok(()),
+                Err(e) if e.is::<Refused>() => return Err(e),
                 Err(e) => {
                     if crate::engine::is_not_paired(&conn) {
                         return Err(NotPaired.into());
@@ -447,6 +491,7 @@ impl Inner {
             send.finish()?;
             match proto::read_msg(&mut recv).await? {
                 Msg::Ack => Ok(()),
+                Msg::Reject { reason } => Err(Refused(reason).into()),
                 _ => bail!("unexpected message"),
             }
         };
@@ -498,11 +543,13 @@ impl Inner {
             }
             WakePayload::NotificationDismiss { id } => self.on_dismiss(from, id),
             WakePayload::Call { call, .. } => self.on_call(from, call),
+            WakePayload::Unknown => debug!(peer = %from.fmt_short(), "push from a newer version"),
         }
     }
 
     pub fn on_clipboard(&self, from: EndpointId, item: Clipboard, from_greeting: bool) {
-        if !self.features().clipboard || item.origin == self.id() || !is_shareable(&item.text) {
+        if !self.takes(content::CLIPBOARD) || item.origin == self.id() || !is_shareable(&item.text)
+        {
             return;
         }
         // Name the device it was copied on, unless we do not know that one.
@@ -547,11 +594,11 @@ impl Inner {
     }
 
     pub fn on_notification(&self, from: EndpointId, notification: RemoteNotification) {
-        let notification = notification.clamped();
-        let mut store = self.store.lock().unwrap();
-        if !store.state.features.notifications {
+        if !self.takes(content::NOTIFICATION) {
             return;
         }
+        let notification = notification.clamped();
+        let mut store = self.store.lock().unwrap();
         let Some(peer) = store.peer_mut(&from) else {
             return;
         };
@@ -585,7 +632,7 @@ impl Inner {
     }
 
     pub fn on_call(&self, from: EndpointId, call: CallAlert) {
-        if !self.features().calls {
+        if !self.takes(content::CALL) {
             return;
         }
         {
@@ -608,34 +655,44 @@ impl Inner {
         }));
     }
 
-    fn peer_name(&self, id: &EndpointId) -> Option<String> {
+    pub fn peer_name(&self, id: &EndpointId) -> Option<String> {
         let store = self.store.lock().unwrap();
         store.peer(id).map(|p| p.name.clone())
     }
 
-    fn peer_ids(&self) -> Vec<EndpointId> {
-        let store = self.store.lock().unwrap();
-        store.state.peers.iter().map(|p| p.id).collect()
-    }
-
-    fn targets_for(&self, allowed: impl Fn(Features) -> bool) -> Vec<EndpointId> {
+    /// Peers to send `content` to. `explicit` ones were asked for by the user,
+    /// whatever is shared automatically.
+    fn targets_for(&self, content: &str, explicit: bool) -> Vec<EndpointId> {
         let store = self.store.lock().unwrap();
         store
             .state
             .peers
             .iter()
-            .filter(|p| allowed(p.share) && allowed(p.accepts))
+            .filter(|p| (explicit || p.share.allow(content)) && p.takes(content))
             .map(|p| p.id)
             .collect()
     }
 
-    pub fn check_paired(&self, ids: &[EndpointId]) -> Result<()> {
+    pub fn check_takes(&self, ids: &[EndpointId], content: &str) -> Result<()> {
         let store = self.store.lock().unwrap();
         for id in ids {
-            store.peer(id).context("this device is not paired")?;
+            let peer = store.peer(id).context("this device is not paired")?;
+            if !peer.takes(content) {
+                let what = match content {
+                    content::FILE => "files",
+                    content::CLIPBOARD => "copied text",
+                    _ => "text",
+                };
+                bail!("{} doesn’t accept {what} right now", peer.name);
+            }
         }
         Ok(())
     }
+}
+
+pub(crate) async fn refuse(send: &mut SendStream) -> Result<()> {
+    let reason = proto::NOT_TAKEN.into();
+    reply(send, &Msg::Reject { reason }).await
 }
 
 /// Delivers a small push through the same event API as a running engine.
@@ -685,6 +742,7 @@ pub fn dispatch_inline(
             })
         }
         WakePayload::NotificationDismiss { id } => Event::NotificationDismissed { peer, id },
+        WakePayload::Unknown => return true,
         WakePayload::Call { from_name, call } => {
             if !features.calls {
                 return true;

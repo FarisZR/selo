@@ -1,7 +1,7 @@
 //! What a device remembers: its key, its peers, and transfers still to deliver.
 
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     io::Write,
     path::{Path, PathBuf},
 };
@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Peer,
     mesh::{Revocation, Vouch},
-    proto::{DeviceInfo, DeviceKind, Features, WakeTarget},
+    proto::{DeviceInfo, DeviceKind, Features, WakeTarget, content},
     wake,
 };
 
@@ -89,6 +89,9 @@ pub struct PeerRecord {
     /// What this peer told us it wants to receive.
     #[serde(default)]
     pub accepts: Features,
+    /// The same in full. Absent if it runs an older version.
+    #[serde(default)]
+    pub receives: Option<BTreeSet<String>>,
     #[serde(default)]
     pub notification_apps: NotificationApps,
 }
@@ -116,8 +119,21 @@ impl PeerRecord {
             mesh_synced: false,
             share: Features::default(),
             accepts: device.accepts.unwrap_or_default(),
+            receives: device.receives,
             notification_apps: NotificationApps::default(),
         }
+    }
+
+    pub fn takes_all(&self) -> BTreeSet<String> {
+        self.receives.clone().unwrap_or_else(|| {
+            let basic = content::BASIC.iter().filter(|c| self.accepts.allow(c));
+            basic.map(|&c| c.to_owned()).collect()
+        })
+    }
+
+    /// Whether this peer takes `content` right now, as far as we know.
+    pub fn takes(&self, content: &str) -> bool {
+        self.takes_all().contains(content)
     }
 
     pub fn device(&self) -> DeviceInfo {
@@ -129,6 +145,7 @@ impl PeerRecord {
             addr: self.addr.clone(),
             wake: self.wake.clone(),
             accepts: Some(self.accepts),
+            receives: self.receives.clone(),
         }
     }
 }
@@ -288,6 +305,7 @@ impl Store {
             connected: false,
             version_note: record.version.note(),
             share: record.share,
+            receives: record.takes_all(),
         };
         self.state.peers.retain(|p| p.id != id);
         self.state.peers.push(record);

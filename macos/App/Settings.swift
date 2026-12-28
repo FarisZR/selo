@@ -145,12 +145,24 @@ struct Preferences: View {
 
 struct FeatureToggles: View {
     @Binding var features: Features
+    var device: Device?
     var save: (Features) -> Void
 
     var body: some View {
-        Toggle(isOn: toggle(\.clipboard)) { Label("Shared clipboard", systemImage: "doc.on.clipboard") }
-        Toggle(isOn: toggle(\.notifications)) { Label("Mirrored notifications", systemImage: "bell") }
-        Toggle(isOn: toggle(\.calls)) { Label("Call alerts", systemImage: "phone") }
+        Toggle(isOn: toggle(\.clipboard)) { label("Shared clipboard", "doc.on.clipboard", "clipboard") }
+        Toggle(isOn: toggle(\.notifications)) { label("Mirrored notifications", "bell", "notification") }
+        Toggle(isOn: toggle(\.calls)) { label("Call alerts", "phone", "call") }
+    }
+
+    private func label(_ title: String, _ image: String, _ content: String) -> some View {
+        Label {
+            VStack(alignment: .leading) {
+                Text(title)
+                if let device, !device.receives.contains(content) {
+                    Text("\(device.name) doesn’t accept this right now").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        } icon: { Image(systemName: image) }
     }
 
     private func toggle(_ key: WritableKeyPath<Features, Bool>) -> Binding<Bool> {
@@ -180,7 +192,7 @@ struct Sharing: View {
             Label(device.name, systemImage: device.icon).font(.title2.bold()).padding(.top, 20)
             Form {
                 Section("Sharing") {
-                    FeatureToggles(features: $features) { client.save($0, device: device.id) }
+                    FeatureToggles(features: $features, device: device) { client.save($0, device: device.id) }
                 }
                 Section {
                     HStack {

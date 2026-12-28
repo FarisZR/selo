@@ -99,6 +99,9 @@ object Shortcuts {
             ?.toString()
     }
 
+    // Assumed until the engine says what a device takes.
+    const val USUAL_CONTENT = "file text clipboard notification call"
+
     fun cachedDevices(context: Context): List<Device> {
         return ShortcutManagerCompat.getDynamicShortcuts(context.applicationContext).map { sc ->
             Device(
@@ -108,6 +111,7 @@ object Shortcuts {
                 connected = false,
                 versionNote = "",
                 share = Features(clipboard = true, notifications = true, calls = true),
+                receives = USUAL_CONTENT.split(' '),
             )
         }
     }

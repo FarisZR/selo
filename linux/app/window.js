@@ -82,7 +82,7 @@ function isFinalPhase(phase) {
 }
 
 function devicesKey(devices) {
-    return JSON.stringify(devices.map(d => [d.id, d.name, d.kind, d.connected, d.versionNote]));
+    return JSON.stringify(devices.map(d => [d.id, d.name, d.kind, d.connected, d.versionNote, d.receives]));
 }
 
 function devicesLabel(devices) {
@@ -1407,16 +1407,17 @@ class SeloWindow extends Adw.ApplicationWindow {
         });
         const current = {clipboard: true, notifications: true, calls: true};
         const items = [
-            {key: 'clipboard', title: 'Shared clipboard', subtitle: 'Send copied text to this device'},
-            {key: 'notifications', title: 'Notifications', subtitle: 'Send notifications to this device'},
-            {key: 'calls', title: 'Call alerts', subtitle: 'Send incoming call alerts to this device'},
+            {key: 'clipboard', content: 'clipboard', title: 'Shared clipboard', subtitle: 'Send copied text to this device'},
+            {key: 'notifications', content: 'notification', title: 'Notifications', subtitle: 'Send notifications to this device'},
+            {key: 'calls', content: 'call', title: 'Call alerts', subtitle: 'Send incoming call alerts to this device'},
         ];
         const rows = new Map();
         let syncing = true;
         for (const item of items) {
             const row = new Adw.SwitchRow({
                 title: item.title,
-                subtitle: item.subtitle,
+                subtitle: device.receives?.includes(item.content) === false
+                    ? `${device.name} doesn’t accept this right now` : item.subtitle,
                 active: current[item.key],
                 sensitive: false,
             });
