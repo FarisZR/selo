@@ -21,7 +21,7 @@ record Notice(string Id, [property: JsonPropertyName("app_id")] string AppId, st
     [property: JsonPropertyName("dismiss_id")] string? DismissId);
 record Call(string Id, string Caller, string App, string Phase);
 record Transfer(string Id, string Peer, string Name, bool Incoming, string Phase, string[] Names,
-    int Count, string? Text, ulong Done, ulong Total, bool Direct, string[] Saved, string? Error)
+    int Count, string? Text, ulong Done, ulong Total, bool Direct, string[] Saved, string? Error, string? Link)
 {
     public bool Finished => Phase is "done" or "failed" or "cancelled";
     public bool CanCopy => Incoming && Phase == "done" && Text != null;

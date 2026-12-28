@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 private final class Session: NSObject, AgentProtocol {
     let session: AgentSession
@@ -27,7 +27,13 @@ final class Agent: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
                 dataDir: URL.applicationSupportDirectory.appending(path: "Selo").path,
                 downloadDir: URL.downloadsDirectory.appending(path: "Selo").path,
                 defaultName: Host.current().localizedName ?? "Mac", kind: .laptop,
-                listener: Events { [weak service] in service?.publish($0) })
+                listener: Events { [weak service] event in
+                    // Here and not in the app, which may have been quit.
+                    if case .transfer(let item) = event, let link = item.link.flatMap({ URL(string: $0) }) {
+                        DispatchQueue.main.async { NSWorkspace.shared.open(link) }
+                    }
+                    service?.publish(event)
+                })
         } catch {
             NSLog("Selo failed to start: %@", message(error))
             exit(1)

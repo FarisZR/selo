@@ -64,13 +64,15 @@ if (child)
         var saved = state.GetProperty("peers")[0].Deserialize<Peer>(json)!;
         Check(saved.Name == "PC" && !saved.Share.Calls, "Lost peer preferences at restart");
         await engine.Request(new { op = "probe" });
-        Check((await Received()).Text == "offline", "Queued text not delivered");
+        var queued = await Received();
+        Check(queued.Text == "https://example.com/👋" && queued.Link == "https://example.com/%F0%9F%91%8B", "Queued link not delivered");
         return;
     }
     var code = await MakeCode("receive");
     Console.WriteLine(code.Link);
     var incoming = await Received();
-    Check(incoming.CanCopy && incoming.Id == code.Id && incoming.Text == "hello 👋", "One-time text");
+    Check(incoming.CanCopy && incoming.Id == code.Id && incoming.Text == "https://example.com/guest", "One-time text");
+    Check(incoming.Link == null, "A guest must not open links");
     var link = await Console.In.ReadLineAsync(token);
     await engine.Request(new { op = "pair", link });
     var pc = await Paired();
@@ -100,7 +102,7 @@ try
     using var phone = Child(false);
     var link = await phone.StandardOutput.ReadLineAsync(token);
     Check(link?.StartsWith("selo://receive/") == true, "Expected one-time link");
-    await engine.Request(new { op = "send", link, peers = Array.Empty<string>(), paths = Array.Empty<string>(), text = "hello 👋" });
+    await engine.Request(new { op = "send", link, peers = Array.Empty<string>(), paths = Array.Empty<string>(), text = "https://example.com/guest" });
     await Expect("transfer", e => e.GetProperty("transfer").GetProperty("phase").GetString() == "done");
     var pair = await MakeCode("pairCode");
     await phone.StandardInput.WriteLineAsync(pair.Link);
@@ -113,7 +115,7 @@ try
     Check(file.CanReveal && file.Count == 1 && File.ReadAllText(Path.Combine(file.Saved.Single(), "file ١.txt")) == "contents", "Received folder");
     await phone.WaitForExitAsync(token);
     Check(phone.ExitCode == 0, "Phone failed");
-    await engine.Request(new { op = "send", peers = new[] { peer.Id }, paths = Array.Empty<string>(), text = "offline" });
+    await engine.Request(new { op = "send", peers = new[] { peer.Id }, paths = Array.Empty<string>(), text = "https://example.com/👋" });
     using var again = Child(true);
     await again.WaitForExitAsync(token);
     Check(again.ExitCode == 0, "Restart failed");

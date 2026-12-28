@@ -145,10 +145,13 @@ enum EngineSmoke {
         let text = try mac.startReceiving()
         let guest = AgentSession(phone) { _ in }
         let guestClient = CLI { (Remote { try guest.reply($0) }, phoneEvents) }
-        let output = try runCli(arguments: ["send-once", text.link, "--text", "Guest", "--json"], client: guestClient)
+        let output = try runCli(arguments: ["send-once", text.link, "--text", "https://example.com/guest", "--json"], client: guestClient)
         precondition(output.contains("done"))
         guest.close()
-        try wait("guest text") { mac.transfers().contains { $0.id == text.id && $0.text == "Guest" && $0.phase == .done } }
+        try wait("guest text") { mac.transfers().contains { $0.id == text.id && $0.text == "https://example.com/guest" && $0.phase == .done } }
+        precondition(mac.transfers().allSatisfy { $0.link == nil })
+        _ = try phone.sendText(device: id, text: "https://example.com")
+        try wait("shared link") { mac.transfers().contains { $0.link == "https://example.com/" } }
         mac.clearFinished()
         try wait("finished transfers") { mac.transfers().isEmpty }
 

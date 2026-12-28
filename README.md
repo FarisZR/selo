@@ -178,6 +178,17 @@ The Linux service’s `SELO_RELAY` environment variable overrides this setting.
 Selo reports relay connection failures and rate limits in the app, desktop
 notifications and CLI. Direct local transfers can still work during an outage.
 
+## Shared links
+
+Share a link from your phone’s browser, or run `selo text "https://…"`, and it
+opens in the default browser on a paired Linux, macOS or Windows computer. The
+text must be only an `http` or `https` link. Anything else arrives as text.
+On Linux the notification lets you open or copy the link again. A computer
+without a desktop session only keeps the text.
+
+Copying a link never opens it on your other devices, and neither does a link
+from a guest with a one-time code.
+
 ## Continuity
 
 - **Shared clipboard** syncs text on Windows and through the GNOME Shell extension or the

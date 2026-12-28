@@ -29,10 +29,22 @@ def process(*args, env):
 def device(root, name):
     home = root / name
     home.mkdir(mode=0o700)
+    # Records links instead of opening them. Only the phone has a display.
+    browser = home / "bin/xdg-open"
+    browser.parent.mkdir()
+    browser.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" >> "{home}/opened"\n')
+    browser.chmod(0o755)
+    # Without service files, the bus cannot start the portal of a real desktop.
+    config = home / "bus.conf"
+    config.write_text("""<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen>
+        <policy context="default"><allow send_destination="*" eavesdrop="true"/>
+        <allow eavesdrop="true"/><allow own="*"/></policy></busconfig>""")
     env = dict(os.environ, HOME=str(home), XDG_RUNTIME_DIR=str(home),
                XDG_DATA_HOME=str(home / "data"), XDG_CONFIG_HOME=str(home / "config"),
-               SELO_DOWNLOAD_DIR=str(home / "received"))
-    with process("dbus-daemon", "--session", "--nofork", "--print-address=1", env=env) as bus:
+               SELO_DOWNLOAD_DIR=str(home / "received"), WAYLAND_DISPLAY="",
+               DISPLAY=":selo-test" if name == "Phone" else "",
+               PATH=f"{browser.parent}:{os.environ['PATH']}")
+    with process("dbus-daemon", f"--config-file={config}", "--nofork", "--print-address=1", env=env) as bus:
         env["DBUS_SESSION_BUS_ADDRESS"] = bus.stdout.readline().decode().strip()
         with process(BINARY, "daemon", env=env) as daemon:
             def cli(*args, data=None):
@@ -86,10 +98,24 @@ def check(root):
             assert "Sent to Phone" in send("send", "--all", report)
             assert (root / "Phone/received/report.txt").read_text() == "Contents"
             with process(BINARY, "receive", env=env) as invite:
-                receipt = json.loads(send("send-once", link(invite), "--text", "Once", "--json"))
+                receipt = json.loads(send("send-once", link(invite), "--text", "https://example.com/guest", "--json"))
                 assert receipt["status"] == "done"
                 assert invite.wait(timeout=30) == 0
-                assert invite.stdout.read().strip() == b"Once"
+                assert invite.stdout.read().strip() == b"https://example.com/guest"
+
+            # A shared link opens once. Copied links, other text and guests do not open anything.
+            send("clip", "-d", "Phone", "https://example.com/copied")
+            send("text", "-d", "Phone", "See https://example.com/quoted")
+            send("text", "-d", "Phone", "https://example.com/shared")
+            phone("text", "-d", "Laptop", "https://example.com/no-display")
+            opened = root / "Phone/opened"
+            for _ in range(100):
+                if opened.exists():
+                    break
+                time.sleep(0.1)
+            time.sleep(1)
+            assert opened.read_text() == "https://example.com/shared\n"
+            assert not (root / "Laptop/opened").exists()
 
         queued = json.loads(send("text", "--background", "--json", "Offline"))
         assert queued["status"] == "queued"

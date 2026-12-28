@@ -206,7 +206,7 @@ fn transfer(t: &Transfer) -> Value {
         "id":t.id, "peer":t.peer, "name":t.peer_name, "incoming":t.direction == Direction::Receive,
         "phase":phase, "names":t.names, "count":t.file_count, "text":t.text,
         "done":t.bytes_done, "total":t.bytes_total, "direct":t.direct,
-        "saved":t.saved, "error":t.error,
+        "saved":t.saved, "error":t.error, "link":t.link(),
     })
 }
 
