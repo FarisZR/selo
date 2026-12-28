@@ -170,7 +170,12 @@ public partial class MainWindow : Window
         NoDevices.Visibility = Visible(list.Length == 0);
         AllButton.Visibility = Visible(list.Length > 1);
         SendHint.Visibility = Visible(list.Length > 0);
-        if (sharing != null && !list.Any(p => p.Id == sharing.Id)) Navigation.SelectedIndex = 0;
+        if (list.FirstOrDefault(p => p.Id == sharing?.Id) is { } peer)
+        {
+            sharing = peer;
+            LabelSharing();
+        }
+        else if (sharing != null) Navigation.SelectedIndex = 0;
         PrunePhoneEvents();
     }
 

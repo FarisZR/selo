@@ -26,9 +26,7 @@ class ClipboardAccess : AccessibilityService() {
         ) return
         if (indicator != null || getSystemService(KeyguardManager::class.java).isDeviceLocked) return
         val core = seloCore
-        if (core.isForeground() || !core.features.value.clipboard ||
-            core.cachedDevices().none { it.share.clipboard }
-        ) return
+        if (core.isForeground() || !core.isWanted("clipboard") { it.clipboard }) return
 
         val wm = getSystemService(WindowManager::class.java)
         val density = resources.displayMetrics.density

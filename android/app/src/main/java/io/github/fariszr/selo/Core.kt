@@ -941,6 +941,10 @@ class Core(context: Context) {
         return readDeviceCache(appContext)
     }
 
+    /** Whether anyone wants our calls or clipboard, without starting the engine to find out. */
+    fun isWanted(content: String, shared: (Features) -> Boolean): Boolean =
+        shared(features.value) && cachedDevices().any { shared(it.share) && content in it.receives }
+
     fun cachedDeviceName(deviceId: String): String {
         _devices.value.firstOrNull { it.id == deviceId }?.name?.let { return it }
         readDeviceCache(appContext).firstOrNull { it.id == deviceId }?.name?.let { return it }

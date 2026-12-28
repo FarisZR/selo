@@ -5,7 +5,7 @@ use futures_util::StreamExt;
 use selo_engine::{Config, Engine, Event, Network, Phase, content};
 use tokio::{
     signal::unix::{SignalKind, signal},
-    sync::broadcast::error::RecvError,
+    sync::broadcast::{self, error::RecvError},
 };
 use tracing::{info, warn};
 use zbus::{Connection, fdo::DBusProxy, names::BusName, object_server::InterfaceRef, proxy};
@@ -48,6 +48,7 @@ pub async fn run() -> Result<()> {
         resident: true,
     })
     .await?;
+    let events = engine.events();
     if !desktop {
         let (engine, bus) = (engine.clone(), bus.clone());
         tokio::spawn(async move {
@@ -74,7 +75,7 @@ pub async fn run() -> Result<()> {
         .context("Selo is already running")?;
     info!("{} is ready", engine.name());
 
-    let events = tokio::spawn(forward(engine.clone(), bus, service, muter.clone()));
+    let events = tokio::spawn(forward(engine.clone(), events, bus, service, muter.clone()));
     tokio::spawn({
         let engine = engine.clone();
         async move {
@@ -101,11 +102,11 @@ pub async fn run() -> Result<()> {
 /// Turns engine events into D-Bus signals and notifications.
 async fn forward(
     engine: Engine,
+    mut events: broadcast::Receiver<Event>,
     bus: Connection,
     service: InterfaceRef<Service>,
     muter: Arc<CallMuter>,
 ) -> Result<()> {
-    let mut events = engine.events();
     let notifier = Arc::new(Notifier::new(&bus, service.clone(), engine, muter).await?);
     bus.object_server()
         .at(bus::PATH, Replies(notifier.clone()))

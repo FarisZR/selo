@@ -268,7 +268,7 @@ final class Client: ObservableObject {
     }
 
     func updateClipboard() {
-        let shouldRead = features.clipboard && devices.contains { $0.share.clipboard }
+        let shouldRead = features.clipboard && devices.contains { $0.share.clipboard && $0.receives.contains("clipboard") }
             && UserDefaults.standard.bool(forKey: "autoCopy")
         guard shouldRead else {
             clipboardTimer?.invalidate()

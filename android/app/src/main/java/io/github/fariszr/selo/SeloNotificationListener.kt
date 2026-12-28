@@ -81,7 +81,7 @@ class SeloNotificationListener : NotificationListenerService() {
         val isCall = sbn.notification.category == Notification.CATEGORY_CALL ||
             sbn.notification.extras.getString(Notification.EXTRA_TEMPLATE) == CALL_STYLE_TEMPLATE
         if (isCall) {
-            if (features.calls) onCallNotification(core, sbn)
+            if (core.isWanted("call") { it.calls }) onCallNotification(core, sbn)
         } else if (features.notifications) {
             mirror(core, sbn)
         }
@@ -141,7 +141,7 @@ class SeloNotificationListener : NotificationListenerService() {
         val devices = core.cachedDevices().filter { device ->
             val apps = NotificationApps(this, device.id, sending = true)
             apps.remember(appId, label)
-            device.share.notifications && apps.allows(appId)
+            device.share.notifications && "notification" in device.receives && apps.allows(appId)
         }.map { it.id }
         if (devices.isEmpty()) return
         val buttons = PhoneButton.of(notification)
