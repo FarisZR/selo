@@ -11,8 +11,8 @@ Send files between your own paired devices. The rules that shape everything:
 - **Nothing is lost.** Every transfer resumes where it stopped, and one for an
   unreachable device waits in a queue that survives restarts.
 - **Send only what is taken.** Every device lists what it takes, and a client
-  leaves out what it has no use for. New content gets a new name and message
-  (`proto::content`), never an extra field that older devices would drop.
+  leaves out what it has no use for. New content gets a new name and message,
+  never an extra field that older devices would drop. See `docs/extending.md`.
 - **No server of ours.** Pairing is a QR code or link, addresses come from
   iroh's discovery, wake-ups go through the platform's push service.
 

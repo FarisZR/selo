@@ -212,6 +212,9 @@ impl Engine {
             .timeout(Duration::from_secs(8))
             .build()?;
 
+        let mut receivable: BTreeSet<_> = config.receives.iter().cloned().collect();
+        receivable.retain(|name| content::is_name(name));
+
         let queue = std::mem::take(&mut store.state.queue);
         let failures = store.state.failed_sends.clone();
         let inner = Arc::new(Inner {
@@ -235,7 +238,7 @@ impl Engine {
             pairing_secret: Default::default(),
             continuity: Default::default(),
             batteries: Default::default(),
-            receivable: Mutex::new(content::BASIC.map(Into::into).into()),
+            receivable: Mutex::new(receivable),
             pending: AtomicUsize::new(0),
             last_activity: Mutex::new(Instant::now()),
             started: tokio::time::Instant::now(),
@@ -253,6 +256,8 @@ impl Engine {
             }
         }
         tokio::spawn(inner.clone().accept_loop());
+        // An update can bring something that the others should start to send.
+        inner.announce_list();
         if matches!(inner.config.network, Network::Internet { .. }) {
             tokio::spawn(inner.clone().watch_relay());
         }
@@ -816,9 +821,7 @@ impl Inner {
 
     fn device_info(&self, addr: EndpointAddr) -> DeviceInfo {
         let wake = self.store.lock().unwrap().state.wake.clone();
-        let mut receives = self.receivable.lock().unwrap().clone();
-        let features = self.features();
-        receives.retain(|content| features.allow(content));
+        let receives = self.receives();
         DeviceInfo {
             name: self.name(),
             kind: self.config.kind,
@@ -1880,6 +1883,27 @@ impl Inner {
         }
     }
 
+    /// Tells everyone what we take, if that changed. One that is away would go
+    /// by the old list until something else connects us, so try that once.
+    pub(crate) fn announce_list(self: &Arc<Self>) {
+        let receives = Some(self.receives());
+        let peers: Vec<_> = {
+            let mut store = self.store.lock().unwrap();
+            if store.state.receives == receives {
+                return;
+            }
+            store.state.receives = receives;
+            store.save_logged();
+            store.state.peers.iter().map(|p| p.id).collect()
+        };
+        self.greet_linked();
+        for id in peers {
+            if self.live(&id).is_none() {
+                self.clone().spawn_link(id, true);
+            }
+        }
+    }
+
     fn spawn_link(self: Arc<Self>, id: EndpointId, wake: bool) {
         let pending = self.pending();
         tokio::spawn(async move {
@@ -2586,6 +2610,7 @@ mod tests {
             download_dir: dir.path().join(name).join("in"),
             default_name: name.into(),
             kind,
+            receives: content::BASIC.map(Into::into).into(),
             network: Network::Local,
             resident,
         };
@@ -2818,6 +2843,7 @@ mod tests {
             download_dir: a_dir.path().join("in"),
             default_name: "Ana".into(),
             kind: crate::DeviceKind::Laptop,
+            receives: content::BASIC.map(Into::into).into(),
             network: Network::Local,
             resident: false,
         })
@@ -2828,6 +2854,7 @@ mod tests {
             download_dir: b_dir.path().join("in"),
             default_name: "Ben".into(),
             kind: crate::DeviceKind::Laptop,
+            receives: content::BASIC.map(Into::into).into(),
             network: Network::Local,
             resident: true,
         })
@@ -2875,6 +2902,13 @@ mod tests {
         b.shutdown().await;
     }
 
+    fn is_refusal(msg: &Msg) -> bool {
+        let Msg::Reject { reason, code } = msg else {
+            return false;
+        };
+        reason == proto::NOT_TAKEN && code.as_deref() == Some(proto::CODE_NOT_TAKEN)
+    }
+
     /// Sends a message as another version or client would.
     async fn raw(conn: &Connection, msg: serde_json::Value) -> Msg {
         let (mut send, mut recv) = conn.open_bi().await.unwrap();
@@ -2895,9 +2929,12 @@ mod tests {
             serde_json::json!({"type": "media", "title": "Song"}),
             // Known message, but nothing in it that we could show or save.
             serde_json::json!({"type": "offer", "id": "new-1", "contact": {"name": "Dana"}}),
+            // Known message with a value that did not exist yet.
+            serde_json::json!({"type": "call", "id": "1", "caller": "Dana", "app": "Phone",
+                "phase": "on_hold", "timestamp_ms": 1}),
         ] {
             let reply = raw(&conn, msg).await;
-            assert!(matches!(reply, Msg::Reject { .. }), "{reply:?}");
+            assert!(is_refusal(&reply), "{reply:?}");
         }
         assert!(b.transfers().is_empty(), "nothing arrived");
         assert!(conn.close_reason().is_none(), "the link still works");
@@ -2916,7 +2953,7 @@ mod tests {
             .unwrap();
         send.write_all(body).await.unwrap();
         let reply = proto::read_msg(&mut recv).await.unwrap();
-        assert!(matches!(&reply, Msg::Reject { reason } if reason == proto::NOT_TAKEN));
+        assert!(is_refusal(&reply), "{reply:?}");
         assert!(b.inner.invitation.lock().unwrap().is_some());
 
         let from = serde_json::to_value(b.inner.endpoint.addr()).unwrap();
@@ -2924,6 +2961,49 @@ mod tests {
         a.handle_wake(push.to_string().as_bytes()).unwrap();
         a.shutdown().await;
         b.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn an_unusual_greeting_still_connects() {
+        let (a, b, _home) = paired_engines(crate::DeviceKind::Laptop).await;
+        let conn = a.inner.link(b.id(), false).await.unwrap();
+        let mut device = serde_json::to_value(a.inner.device_info_now()).unwrap();
+        // The form of the list is a promise to every other version and client.
+        assert_eq!(
+            device["receives"],
+            serde_json::json!({"call": {}, "clipboard": {}, "file": {}, "notification": {}, "text": {}})
+        );
+        device["kind"] = "tv".into();
+        device["surround_sound"] = true.into();
+        let mut greet = async |receives: serde_json::Value| {
+            device["receives"] = receives;
+            let hello = serde_json::json!({"type": "hello", "device": device, "news": [1]});
+            assert!(matches!(raw(&conn, hello).await, Msg::Hello { .. }));
+            let names = || b.peers()[0].receives.iter().cloned().collect::<Vec<_>>();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            names()
+        };
+        let odd = serde_json::json!({
+            "file": {"largest": 1000}, "org.example.todo": {}, "text": null, "No name": {}, "": {},
+        });
+        assert_eq!(greet(odd).await, ["file", "org.example.todo"]);
+        let many: serde_json::Map<_, _> = (0..5000)
+            .map(|i| (format!("x{i}"), serde_json::json!({})))
+            .collect();
+        assert_eq!(greet(many.into()).await.len(), 64);
+        // Anything but a list counts as an older version.
+        assert_eq!(greet("all".into()).await.len(), 5);
+        assert_eq!(b.peers()[0].kind, crate::DeviceKind::Desktop);
+        a.shutdown().await;
+        b.shutdown().await;
+    }
+
+    #[test]
+    fn new_content_is_held_back_until_a_switch_covers_it() {
+        let on = Features::default();
+        assert!(content::BASIC.iter().all(|name| on.allow(name)));
+        assert!(on.allow("org.example.todo"));
+        assert!(!on.allow("made_up"), "needs a line in Features::allow");
     }
 
     #[tokio::test]
@@ -2961,7 +3041,7 @@ mod tests {
             ["clipboard", "file", "notification", "text"]
         );
         // Names that only its client knows are kept.
-        old["receives"] = serde_json::json!(["file", "org.example.todo"]);
+        old["receives"] = serde_json::json!({"file": {}, "org.example.todo": {}});
         assert_eq!(greet(old), ["file", "org.example.todo"]);
         let error = a.send_text(id, "hi".into()).unwrap_err().to_string();
         assert!(error.contains("doesn’t accept text"), "{error}");

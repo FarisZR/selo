@@ -260,6 +260,9 @@ async fn run(options: Options, callback: Emit) -> Result<()> {
         download_dir: options.downloads,
         default_name: options.name,
         kind: options.kind,
+        receives: (content::BASIC.into_iter().chain([content::BATTERY]))
+            .map(Into::into)
+            .collect(),
         resident: true,
         network: if options.local {
             Network::Local
@@ -268,7 +271,6 @@ async fn run(options: Options, callback: Emit) -> Result<()> {
         },
     })
     .await?;
-    engine.set_receivable(&[content::BATTERY], true);
     let mut events = engine.events();
     emit(callback, 0, snapshot(&engine));
     engine.announce_ready();
@@ -359,6 +361,7 @@ mod tests {
                 DeviceKind::Phone
             },
             resident: true,
+            receives: content::BASIC.map(Into::into).into(),
             network: Network::Local,
         })
         .await

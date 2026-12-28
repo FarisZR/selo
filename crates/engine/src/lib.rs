@@ -41,6 +41,9 @@ pub struct Config {
     /// Used until the user picks a name.
     pub default_name: String,
     pub kind: DeviceKind,
+    /// What this client can make use of, by the names in [`content`] or its
+    /// own. The others hear this first, so it has to be right from the start.
+    pub receives: Vec<String>,
     pub network: Network,
     /// Desktop daemons advertise on the LAN and expire idle desktop links.
     /// Mobile clients manage connections through `watch_peers` and may park.
