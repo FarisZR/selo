@@ -77,6 +77,8 @@ if (child)
     await engine.Request(new { op = "pair", link });
     var pc = await Paired();
     Check(pc.Name == "PC", "Pairing failed");
+    await engine.Request(new { op = "battery", battery = new Battery(42, true) });
+    await engine.Request(new { op = "probe" });
     var clip = await Expect("clipboard");
     Check(clip.GetProperty("text").GetString() == "pc copy", "Automatic clipboard");
     await engine.Request(new { op = "clipboard", text = "phone copy", manual = true, peer = pc.Id });
@@ -108,6 +110,8 @@ try
     await phone.StandardInput.WriteLineAsync(pair.Link);
     var peer = await Paired();
     Check(peer.Kind == "phone" && peer.Share.Clipboard, "Missing phone features");
+    await Expect("peers", m => m.GetProperty("peers")[0].Deserialize<Peer>(json)!.Status
+        == "Connected · Battery 42%, charging");
     await engine.Request(new { op = "clipboard", text = "pc copy", manual = false });
     var clip = await Expect("clipboard");
     Check(clip.GetProperty("text").GetString() == "phone copy", "Explicit clipboard");

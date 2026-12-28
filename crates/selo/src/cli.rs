@@ -5,8 +5,8 @@ use crate::{
 use anyhow::{Result, bail};
 use futures_util::StreamExt;
 use selo_commands::{
-    Args, CliApp, CliApps, CliChanges, CliClient, CliDevice, CliError, CliEvent, CliFeatures,
-    CliSettings, CliTransfer, Command, Invitation, Parser,
+    Args, CliApp, CliApps, CliBattery, CliChanges, CliClient, CliDevice, CliError, CliEvent,
+    CliFeatures, CliSettings, CliTransfer, Command, Invitation, Parser,
 };
 use std::collections::HashMap;
 use std::{cell::RefCell, process::ExitCode, time::Duration};
@@ -22,6 +22,7 @@ trait Selo {
     fn list_devices(&self) -> zbus::Result<Vec<DeviceRow>>;
     fn list_transfers(&self) -> zbus::Result<Vec<Dict>>;
     fn device_version_notes(&self) -> zbus::Result<HashMap<String, String>>;
+    fn device_batteries(&self) -> zbus::Result<HashMap<String, (u8, bool)>>;
     fn send_many(&self, devices: &[&str], files: &[String]) -> zbus::Result<Vec<String>>;
     fn send_text_many(&self, devices: &[&str], text: &str) -> zbus::Result<Vec<String>>;
     fn push_clipboard(&self, text: &str, explicit: bool) -> zbus::Result<()>;
@@ -240,14 +241,18 @@ impl Linux<'_> {
 impl CliClient for Linux<'_> {
     fn devices(&self) -> Result<Vec<CliDevice>, CliError> {
         let devices = self.call(self.proxy.list_devices())?;
-        // Services before 0.7 only implement ListDevices.
+        // Older services do not implement all of these.
         let mut notes = self
             .call(self.proxy.device_version_notes())
             .unwrap_or_default();
+        let mut batteries = self.call(self.proxy.device_batteries()).unwrap_or_default();
         Ok(devices
             .into_iter()
             .map(|(id, name, kind, connected)| CliDevice {
                 version_note: notes.remove(&id).unwrap_or_default(),
+                battery: batteries
+                    .remove(&id)
+                    .map(|(percent, charging)| CliBattery { percent, charging }),
                 id,
                 name,
                 kind,

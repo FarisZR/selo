@@ -619,8 +619,11 @@ internal fun DeviceTile(
                 )
                 if (device.connected) {
                     Spacer(Modifier.height(2.dp))
+                    val battery = device.battery?.let {
+                        " · Battery ${it.percent}%" + if (it.charging) ", charging" else ""
+                    }
                     Text(
-                        text = "Connected",
+                        text = "Connected" + battery.orEmpty(),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary,
                     )

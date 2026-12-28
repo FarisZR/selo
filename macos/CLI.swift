@@ -73,7 +73,8 @@ final class CLI: CliClient, @unchecked Sendable {
 
     func devices() throws -> [CliDevice] {
         try request { try $0.call(.devices, as: [Device].self) }.map {
-            CliDevice(id: $0.id, name: $0.name, kind: $0.kind.rawValue, connected: $0.connected, versionNote: $0.versionNote)
+            CliDevice(id: $0.id, name: $0.name, kind: $0.kind.rawValue, connected: $0.connected, versionNote: $0.versionNote,
+                      battery: $0.battery.map { CliBattery(percent: $0.percent, charging: $0.charging) })
         }
     }
 

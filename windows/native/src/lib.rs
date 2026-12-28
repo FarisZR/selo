@@ -10,6 +10,7 @@ use anyhow::{Result, ensure};
 use qrcode::{Color, QrCode};
 use selo_engine::{
     Config, DeviceKind, Direction, EndpointId, Engine, Event, Features, Network, Phase, Transfer,
+    content,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -32,6 +33,9 @@ struct Options {
 #[serde(tag = "op", rename_all = "camelCase")]
 enum Command {
     CanRestart,
+    Battery {
+        battery: Option<selo_engine::Battery>,
+    },
     Probe,
     Resume,
     Name {
@@ -107,6 +111,7 @@ async fn command(engine: &Engine, body: &[u8]) -> Result<Value> {
                     .any(|t| matches!(t.phase, Phase::Connecting | Phase::Active));
             return Ok(json!(!busy));
         }
+        Battery { battery } => engine.set_battery(battery),
         Probe => {
             engine.sync();
             engine.probe();
@@ -213,7 +218,7 @@ fn transfer(t: &Transfer) -> Value {
 fn peers(engine: &Engine) -> Value {
     Value::Array(engine.peers().iter().map(|p| json!({
         "id":p.id, "name":p.name, "kind":p.kind, "connected":p.connected, "share":p.share,
-        "receives":p.receives,
+        "receives":p.receives, "battery":p.battery,
     })).collect())
 }
 
@@ -263,6 +268,7 @@ async fn run(options: Options, callback: Emit) -> Result<()> {
         },
     })
     .await?;
+    engine.set_receivable(&[content::BATTERY], true);
     let mut events = engine.events();
     emit(callback, 0, snapshot(&engine));
     engine.announce_ready();

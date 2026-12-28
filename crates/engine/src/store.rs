@@ -306,6 +306,7 @@ impl Store {
             version_note: record.version.note(),
             share: record.share,
             receives: record.takes_all(),
+            battery: None,
         };
         self.state.peers.retain(|p| p.id != id);
         self.state.peers.push(record);

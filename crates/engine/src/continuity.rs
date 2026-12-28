@@ -387,7 +387,7 @@ impl Inner {
     }
 
     /// Whether this device takes `content` right now.
-    fn takes(&self, content: &str) -> bool {
+    pub fn takes(&self, content: &str) -> bool {
         self.features().allow(content) && self.receivable.lock().unwrap().contains(content)
     }
 
@@ -485,17 +485,7 @@ impl Inner {
 
     /// Sends one message and waits until the peer has handled it.
     pub async fn request(&self, conn: &Connection, msg: &Msg) -> Result<()> {
-        let work = async {
-            let (mut send, mut recv) = conn.open_bi().await?;
-            proto::write_msg(&mut send, msg).await?;
-            send.finish()?;
-            match proto::read_msg(&mut recv).await? {
-                Msg::Ack => Ok(()),
-                Msg::Reject { reason } => Err(Refused(reason).into()),
-                _ => bail!("unexpected message"),
-            }
-        };
-        match tokio::time::timeout(REPLY_TIMEOUT, work).await {
+        match tokio::time::timeout(REPLY_TIMEOUT, exchange(conn, msg)).await {
             Ok(result) => result,
             Err(_) => {
                 // A busy link may just be slow, and dropping it would interrupt
@@ -662,7 +652,7 @@ impl Inner {
 
     /// Peers to send `content` to. `explicit` ones were asked for by the user,
     /// whatever is shared automatically.
-    fn targets_for(&self, content: &str, explicit: bool) -> Vec<EndpointId> {
+    pub fn targets_for(&self, content: &str, explicit: bool) -> Vec<EndpointId> {
         let store = self.store.lock().unwrap();
         store
             .state
@@ -687,6 +677,17 @@ impl Inner {
             }
         }
         Ok(())
+    }
+}
+
+pub(crate) async fn exchange(conn: &Connection, msg: &Msg) -> Result<()> {
+    let (mut send, mut recv) = conn.open_bi().await?;
+    proto::write_msg(&mut send, msg).await?;
+    send.finish()?;
+    match proto::read_msg(&mut recv).await? {
+        Msg::Ack => Ok(()),
+        Msg::Reject { reason } => Err(Refused(reason).into()),
+        _ => bail!("unexpected message"),
     }
 }
 

@@ -81,8 +81,12 @@ pub fn run(args: Args, client: &dyn CliClient) -> Result<String> {
             Ok(devices
                 .iter()
                 .map(|d| {
+                    let battery = d.battery.as_ref().map_or(String::new(), |b| {
+                        let charging = if b.charging { ", charging" } else { "" };
+                        format!(", battery {}%{charging}", b.percent)
+                    });
                     format!(
-                        "{}  ({}{}){}",
+                        "{}  ({}{}{battery}){}",
                         d.name,
                         d.kind,
                         if d.connected { ", connected" } else { "" },
@@ -436,6 +440,7 @@ mod tests {
             kind: "phone".into(),
             connected: false,
             version_note: String::new(),
+            battery: None,
         }
     }
 

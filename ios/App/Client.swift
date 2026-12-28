@@ -186,6 +186,7 @@ final class Client: ObservableObject {
         opening = nil
         ready = false
         calls.observe(false)
+        followBattery(false)
         if await session.stop() { Storage.scheduleRetry() }
         else { BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Storage.retryID) }
         endBackgroundTime()
@@ -206,10 +207,26 @@ final class Client: ObservableObject {
         job.expirationHandler = { work.cancel() }
     }
 
+    // iOS only reports the level while this is on.
+    private func followBattery(_ wanted: Bool) {
+        guard UIDevice.current.isBatteryMonitoringEnabled != wanted else { return }
+        UIDevice.current.isBatteryMonitoringEnabled = wanted
+        sendBattery()
+    }
+
+    func sendBattery() {
+        // Negative while the level is unknown, as in the simulator.
+        let level = UIDevice.current.batteryLevel
+        let battery = level < 0 ? nil : Battery(percent: UInt8((level * 100).rounded()),
+                                                charging: UIDevice.current.batteryState == .charging)
+        Task { try? await session.run { $0.setBattery(battery: battery) } }
+    }
+
     func refresh() async throws {
         let snapshot = try await session.snapshot()
         try Task.checkCancellation()
         state = snapshot
+        followBattery(snapshot.batteryWanted)
         let paired = Set(snapshot.devices.map(\.id))
         for id in incomingApps.keys where !paired.contains(id) { incomingApps.removeValue(forKey: id) }
         UIApplication.shared.shortcutItems = snapshot.devices.prefix(4).map {

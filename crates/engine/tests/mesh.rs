@@ -11,9 +11,9 @@ use iroh::{
     endpoint::{Connection, ConnectionError, presets},
 };
 use selo_engine::{
-    CallAlert, CallPhase, Clipboard, Config, DeviceKind, EndpointId, Engine, Event, Features,
-    Network, Phase, RemoteNotification, Transfer, WakePayload, content, decode_wake_payload,
-    dispatch_inline, needs_sync, wake_is_ready_notice, wake_sender,
+    Battery, CallAlert, CallPhase, Clipboard, Config, DeviceKind, EndpointId, Engine, Event,
+    Features, Network, Phase, RemoteNotification, Transfer, WakePayload, content,
+    decode_wake_payload, dispatch_inline, needs_sync, wake_is_ready_notice, wake_sender,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -931,6 +931,117 @@ async fn a_server_only_gets_what_it_has_a_use_for() {
         matches!(e, Event::Notification(n) if n.notification.id == "n2").then_some(())
     })
     .await;
+}
+
+fn battery(percent: u8, charging: bool) -> Option<Battery> {
+    Some(Battery { percent, charging })
+}
+
+/// What `device` shows for the only device it is paired with.
+fn shown(device: &Device) -> Option<Battery> {
+    device.engine.peers()[0].battery
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn batteries_show_while_connected() {
+    let [mut phone, laptop] = devices(["Phone", "Laptop"]).await;
+    for device in [&phone, &laptop] {
+        device.engine.set_receivable(&[content::BATTERY], true);
+    }
+    pair(&phone, &laptop).await;
+
+    // A level is no reason to connect, and without a connection nobody asks.
+    phone.engine.set_battery(battery(80, false));
+    tokio::time::sleep(QUIET).await;
+    assert!(!laptop.engine.peers()[0].connected);
+    assert!(!phone.engine.battery_wanted());
+
+    phone.reaches(&laptop, "hello").await;
+    assert!(phone.engine.battery_wanted() && laptop.engine.battery_wanted());
+    eventually("on connecting", || shown(&laptop) == battery(80, false)).await;
+    laptop.engine.set_battery(battery(50, true));
+    eventually("the other way", || shown(&phone) == battery(50, true)).await;
+
+    let mut events = laptop.engine.events();
+    phone.engine.set_battery(battery(79, false));
+    phone.engine.set_battery(battery(78, false));
+    stays_quiet(&mut events, |_| true).await;
+    phone.engine.set_battery(battery(77, false));
+    eventually("a few percent", || shown(&laptop) == battery(77, false)).await;
+    phone.engine.set_battery(battery(77, true));
+    eventually("a charger", || shown(&laptop) == battery(77, true)).await;
+
+    phone.engine.shutdown().await;
+    eventually("no old level", || shown(&laptop).is_none()).await;
+    phone.engine = start("Phone", phone.home.path()).await;
+    phone.reaches(&laptop, "back").await;
+    assert_eq!(shown(&laptop), None, "it has not said anything yet");
+    phone.engine.set_battery(battery(30, false));
+    eventually("after a restart", || shown(&laptop) == battery(30, false)).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_battery_goes_only_to_devices_that_show_it() {
+    let [phone, server] = devices(["Phone", "Server"]).await;
+    pair(&phone, &server).await;
+    phone.engine.set_battery(battery(80, false));
+    phone.reaches(&server, "hello").await;
+    assert!(!phone.engine.battery_wanted());
+
+    // It got a desktop.
+    let mut events = server.engine.events();
+    server.engine.set_receivable(&[content::BATTERY], true);
+    eventually("shown", || shown(&server) == battery(80, false)).await;
+    assert!(phone.engine.battery_wanted());
+
+    server.engine.set_receivable(&[content::BATTERY], false);
+    assert_eq!(
+        shown(&server),
+        None,
+        "it would no longer be kept up to date"
+    );
+    eventually("no longer wanted", || !phone.engine.battery_wanted()).await;
+    while events.try_recv().is_ok() {}
+    phone.engine.set_battery(battery(50, false));
+    stays_quiet(&mut events, |_| true).await;
+
+    server.engine.set_receivable(&[content::BATTERY], true);
+    eventually("caught up", || shown(&server) == battery(50, false)).await;
+}
+
+/// Devices update one by one, so the wire format has to stay.
+#[tokio::test(flavor = "multi_thread")]
+async fn older_devices_get_no_battery() {
+    let [laptop, old] = devices(["Laptop", "Old phone"]).await;
+    pair(&laptop, &old).await;
+    old.engine.shutdown().await;
+    laptop.engine.set_battery(battery(85, true));
+
+    let old = Impostor::new(old.key()).await;
+    let conn = old.0.connect(address(&laptop).await, b"selo-link/1").await;
+    let conn = conn.unwrap();
+    let hello = |extra: Value| {
+        let mut device = json!({ "name": "Old phone", "kind": "phone", "addr": old.0.addr() });
+        device
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        json!({ "type": "hello", "device": device })
+    };
+    exchange(&conn, &hello(json!({}))).await.unwrap();
+    assert!(!laptop.engine.battery_wanted());
+    let offered = tokio::time::timeout(QUIET, conn.accept_bi()).await;
+    assert!(offered.is_err(), "it would not know what to do with it");
+
+    // After its update.
+    exchange(&conn, &hello(json!({ "receives": ["battery"] }))).await;
+    let (_send, mut recv) = conn.accept_bi().await.unwrap();
+    let sent = recv.read_to_end(1000).await.unwrap();
+    let sent: Value = serde_json::from_slice(&sent[4..]).unwrap();
+    assert_eq!(
+        sent,
+        json!({ "type": "battery", "percent": 85, "charging": true })
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

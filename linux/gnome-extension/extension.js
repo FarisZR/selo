@@ -47,6 +47,16 @@ function deviceIconName(kind) {
     }
 }
 
+// Named like the ones in the panel.
+function batteryIconName(percent, charging) {
+    const level = Math.floor(percent / 10) * 10;
+    if (!charging)
+        return `battery-level-${level}-symbolic`;
+    return level === 100
+        ? 'battery-level-100-charged-symbolic'
+        : `battery-level-${level}-charging-symbolic`;
+}
+
 function isRunningPhase(phase) {
     return phase === 'connecting' || phase === 'waiting' || phase === 'active';
 }
@@ -206,6 +216,8 @@ class SeloQuickToggle extends QuickSettings.QuickMenuToggle {
         this._callbacks = callbacks;
         this._devices = [];
         this._devicesKey = null;
+        this._batteries = {};
+        this._connectedRows = [];
         this._runningTransfers = [];
         this._transferItems = new Map();
 
@@ -254,6 +266,8 @@ class SeloQuickToggle extends QuickSettings.QuickMenuToggle {
             this.subtitle = null;
             this._devices = [];
             this._devicesKey = null;
+            this._batteries = {};
+            this._connectedRows = [];
             this._runningTransfers = [];
             this._clearTransfers();
             this._deviceSection.removeAll();
@@ -268,8 +282,29 @@ class SeloQuickToggle extends QuickSettings.QuickMenuToggle {
         if (key !== this._devicesKey) {
             this._devicesKey = key;
             this._rebuildDevices(devices);
+            this.updateBatteries(this._batteries);
         }
         this._syncSubtitle();
+    }
+
+    // By device: percent, and whether it is charging. Apart from the devices,
+    // so that a new level does not replace the row under the pointer.
+    updateBatteries(batteries) {
+        this._batteries = batteries;
+        for (const {device, item, icon, level} of this._connectedRows) {
+            const battery = batteries[device.id];
+            icon.visible = level.visible = Boolean(battery);
+            const status = [device.name, 'connected'];
+            if (battery) {
+                const [percent, charging] = battery;
+                icon.icon_name = batteryIconName(percent, charging);
+                level.text = `${percent}%`;
+                status.push(`battery ${percent}%`);
+                if (charging)
+                    status.push('charging');
+            }
+            item.accessible_name = status.join(', ');
+        }
     }
 
     updateTransfers(runningTransfers) {
@@ -297,6 +332,7 @@ class SeloQuickToggle extends QuickSettings.QuickMenuToggle {
 
     _rebuildDevices(devices) {
         this._deviceSection.removeAll();
+        this._connectedRows = [];
 
         if (devices.length === 0) {
             const empty = new PopupMenu.PopupMenuItem('No devices paired', {
@@ -319,7 +355,17 @@ class SeloQuickToggle extends QuickSettings.QuickMenuToggle {
                     style_class: 'selo-device-status',
                     y_align: Clutter.ActorAlign.CENTER,
                 });
+                const icon = new St.Icon({style_class: 'popup-menu-icon'});
+                const level = new St.Label({
+                    style_class: 'selo-device-status',
+                    y_align: Clutter.ActorAlign.CENTER,
+                });
                 item.add_child(status);
+                item.add_child(icon);
+                item.add_child(level);
+                // Its label is only the name.
+                item.label_actor = null;
+                this._connectedRows.push({device, item, icon, level});
             }
             item.connect('activate', () => {
                 Main.panel.statusArea.quickSettings?.menu.close();
@@ -743,7 +789,9 @@ export default class SeloExtension extends Extension {
                     if (onSuccess && !cancellable?.is_cancelled())
                         onSuccess(reply);
                 } catch (err) {
-                    if (!err.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
+                    // The running service can be older than this extension.
+                    if (!err.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED) &&
+                        !err.matches(Gio.DBusError, Gio.DBusError.UNKNOWN_METHOD))
                         console.error(`Selo: ${method} failed: ${err.message}`);
                 }
             }
@@ -764,6 +812,15 @@ export default class SeloExtension extends Extension {
                     connected,
                 }));
                 this._syncDevices();
+            }
+        );
+        this._callDaemon(
+            'DeviceBatteries',
+            null,
+            new GLib.VariantType('(a{s(yb)})'),
+            reply => {
+                const [batteries] = reply.deepUnpack();
+                this._indicator?.toggle?.updateBatteries(batteries);
             }
         );
     }

@@ -16,6 +16,7 @@ final class Agent: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
     private let queue = DispatchQueue(label: "Selo.events")
     private let invitations = Invitations()
     private var engine: Selo!
+    private var battery: BatteryWatch?
 
     static func main() {
         let service = Agent()
@@ -32,12 +33,16 @@ final class Agent: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
                     if case .transfer(let item) = event, let link = item.link.flatMap({ URL(string: $0) }) {
                         DispatchQueue.main.async { NSWorkspace.shared.open(link) }
                     }
+                    if case .devices = event { service?.battery?.update() }
                     service?.publish(event)
                 })
         } catch {
             NSLog("Selo failed to start: %@", message(error))
             exit(1)
         }
+        service.engine.setReceivable(names: ["battery"], on: true)
+        service.battery = BatteryWatch(service.engine)
+        service.battery?.update()
         listener.resume()
         service.engine.announceReady()
         service.engine.setPeerWatch(enabled: true, persistent: true)

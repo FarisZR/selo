@@ -73,6 +73,8 @@ public partial class MainWindow : Window
 
     void Quit(object sender, RoutedEventArgs e) => Application.Current.Shutdown();
     internal void Resume() => Run(async () => await engine.Request(new { op = "resume" }));
+    internal void SendBattery() => Run(async () =>
+        await engine.Request(new { op = "battery", battery = Desktop.Battery() }));
     void Refresh(object? sender = null, RoutedEventArgs? e = null) =>
         Run(async () => await engine.Request(new { op = "probe" }));
 
@@ -135,6 +137,7 @@ public partial class MainWindow : Window
                 transfers.Clear();
                 foreach (var t in Get<Transfer[]>("transfers")) ShowTransfer(t, false);
                 NoHistory.Visibility = Visible(transfers.Count == 0);
+                SendBattery();
                 if (IsVisible) Refresh();
                 break;
             case "peers": SetPeers(Get<Peer[]>("peers")); break;

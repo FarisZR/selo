@@ -92,7 +92,8 @@
                                             <Button DockPanel.Dock="Right" Content="Clipboard" Click="SendClipboard" ToolTip="Send clipboard text now"/>
                                             <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Margin="0,0,8,0"
                                                     Background="Transparent" BorderThickness="0" Click="SendToDevice"
-                                                    AutomationProperties.Name="{Binding Name, StringFormat=Send to {0}}">
+                                                    AutomationProperties.Name="{Binding Name, StringFormat=Send to {0}}"
+                                                    AutomationProperties.HelpText="{Binding Status}">
                                                 <DockPanel>
                                                     <TextBlock Text="{Binding Icon}" Style="{StaticResource Glyph}" FontSize="24"/>
                                                     <TextBlock DockPanel.Dock="Right" Text="&#xE724;" Style="{StaticResource Glyph}" Margin="4,0"/>

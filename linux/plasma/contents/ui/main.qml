@@ -142,12 +142,19 @@ PlasmoidItem {
                     delegate: RowLayout {
                         id: row
                         required property var modelData
+                        readonly property var battery: modelData.connected ? selo.batteries[modelData.id] : undefined
+                        readonly property int percent: battery ? Number(battery[0]) : 0
+                        readonly property bool charging: battery ? battery[1] : false
                         Layout.fillWidth: true
                         PC.ItemDelegate {
                             Layout.fillWidth: true
                             highlighted: drop.containsDrag
                             onClicked: root.choose([row.modelData.id], row.modelData.name)
                             Accessible.name: i18n("Send files to %1", row.modelData.name)
+                            Accessible.description: !row.modelData.connected ? ""
+                                : !row.battery ? i18n("Connected")
+                                : row.charging ? i18n("Connected, battery %1%, charging", row.percent)
+                                : i18n("Connected, battery %1%", row.percent)
                             contentItem: RowLayout {
                                 Kirigami.Icon {
                                     source: ({"phone": "smartphone", "tablet": "tablet", "laptop": "computer-laptop"})[row.modelData.kind] || "computer"
@@ -163,6 +170,17 @@ PlasmoidItem {
                                 PlasmaExtras.DescriptiveLabel {
                                     visible: row.modelData.connected
                                     text: i18n("Connected")
+                                }
+                                Kirigami.Icon {
+                                    visible: !!row.battery
+                                    source: "battery-" + String(Math.floor(row.percent / 10) * 10).padStart(3, "0")
+                                        + (row.charging ? "-charging" : "")
+                                    implicitWidth: Kirigami.Units.iconSizes.smallMedium
+                                    implicitHeight: implicitWidth
+                                }
+                                PlasmaExtras.DescriptiveLabel {
+                                    visible: !!row.battery
+                                    text: i18n("%1%", row.percent)
                                 }
                             }
                             DropArea {

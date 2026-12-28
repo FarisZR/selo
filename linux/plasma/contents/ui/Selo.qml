@@ -13,10 +13,12 @@ Item {
     readonly property bool syncClipboard: online && settings.properties.ClipboardSync === true
     onSyncClipboardChanged: lastRemote = ""
     property var devices: []
+    // By device: percent, and whether it is charging.
+    property var batteries: ({})
     readonly property alias transfers: running
     property string error: ""
 
-    function call(member, signature, args, done) {
+    function call(member, signature, args, done, failed) {
         if (!online)
             return;
         DBus.SessionBus.asyncCall({
@@ -24,15 +26,20 @@ Item {
         }, reply => {
             if (online && done)
                 done(reply.value);
-        }, reply => root.error = reply.error.message);
+        }, failed ?? (reply => root.error = reply.error.message));
     }
 
     function refreshDevices() {
         call("ListDevices", "()", [], rows => {
-            devices = rows.map(row => ({
+            const next = rows.map(row => ({
                 id: String(row[0]), name: String(row[1]), kind: String(row[2]), connected: row[3]
             }));
+            // A new list replaces the row under the pointer, and a battery is no reason to.
+            if (JSON.stringify(next) !== JSON.stringify(devices))
+                devices = next;
         });
+        // An older service does not know this one.
+        call("DeviceBatteries", "()", [], found => batteries = found, () => batteries = {});
     }
 
     function send(ids, urls) {
@@ -71,6 +78,7 @@ Item {
         onRegisteredChanged: {
             running.clear();
             root.devices = [];
+            root.batteries = {};
             root.error = "";
             if (registered) {
                 root.refreshDevices();

@@ -212,6 +212,15 @@ impl Service {
             .collect()
     }
 
+    /// Percent, and whether it is charging, of connected devices that told.
+    fn device_batteries(&self) -> HashMap<String, (u8, bool)> {
+        let peers = self.engine.peers().into_iter();
+        peers
+            .filter_map(|p| Some((p.id.to_string(), p.battery?)))
+            .map(|(id, battery)| (id, (battery.percent, battery.charging)))
+            .collect()
+    }
+
     fn list_transfers(&self) -> Vec<Dict> {
         self.engine
             .transfers()

@@ -77,6 +77,7 @@ pub mod content {
     pub const CLIPBOARD: &str = "clipboard";
     pub const NOTIFICATION: &str = "notification";
     pub const CALL: &str = "call";
+    pub const BATTERY: &str = "battery";
     /// What a client starts with, and what a device takes that sends no list.
     pub(crate) const BASIC: [&str; 5] = [FILE, TEXT, CLIPBOARD, NOTIFICATION, CALL];
     /// Something newer than this version. Nobody takes it.
@@ -283,6 +284,13 @@ impl CallAlert {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Battery {
+    pub percent: u8,
+    /// False on a charger that is no longer charging, as when it is full.
+    pub charging: bool,
+}
+
 pub fn clamp(text: &mut String, max_chars: usize) {
     if let Some((end, _)) = text.char_indices().nth(max_chars) {
         text.truncate(end);
@@ -335,6 +343,7 @@ pub enum Msg {
         id: String,
     },
     Call(CallAlert),
+    Battery(Battery),
     /// From a newer version, which should hear that we do not take it.
     #[serde(other)]
     Unknown,
@@ -348,6 +357,7 @@ impl Msg {
             Self::Clipboard(_) => Some(content::CLIPBOARD),
             Self::Notification(_) => Some(content::NOTIFICATION),
             Self::Call(_) => Some(content::CALL),
+            Self::Battery(_) => Some(content::BATTERY),
             Self::Unknown => Some(content::UNKNOWN),
             _ => None,
         }

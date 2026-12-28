@@ -9,6 +9,7 @@
 //! Devices paired with one another form a mesh: each vouches for the ones it
 //! paired with, so a new device is known to all after scanning one code.
 
+mod battery;
 mod continuity;
 mod engine;
 mod files;
@@ -28,7 +29,8 @@ pub use engine::{Engine, needs_sync, queued_for_anyone, wake_is_ready_notice};
 pub use files::{Source, spool};
 pub use iroh::{EndpointId, RelayUrl};
 pub use proto::{
-    CallAlert, CallPhase, Clipboard, DeviceKind, Features, RemoteNotification, WakePayload, content,
+    Battery, CallAlert, CallPhase, Clipboard, DeviceKind, Features, RemoteNotification,
+    WakePayload, content,
 };
 pub use store::NotificationApps;
 
@@ -64,6 +66,8 @@ pub struct Peer {
     pub share: Features,
     /// What it takes right now, by the names in [`content`] or its own.
     pub receives: BTreeSet<String>,
+    /// Only while connected, and only if it has one.
+    pub battery: Option<Battery>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -26,6 +26,7 @@ use tracing::{debug, info, warn};
 
 use crate::{
     Config, Event, Network, Peer, Source, Transfer,
+    battery::Batteries,
     continuity::{Continuity, refuse},
     files,
     mesh::{Applied, MeshSync},
@@ -126,6 +127,7 @@ pub(crate) struct Inner {
     pub events: broadcast::Sender<Event>,
     pairing_secret: Mutex<Option<[u8; 16]>>,
     pub continuity: Continuity,
+    pub batteries: Batteries,
     /// What this client can make use of, whatever the user switched off.
     pub receivable: Mutex<BTreeSet<String>>,
     pending: AtomicUsize,
@@ -232,6 +234,7 @@ impl Engine {
             events: broadcast::channel(1024).0,
             pairing_secret: Default::default(),
             continuity: Default::default(),
+            batteries: Default::default(),
             receivable: Mutex::new(content::BASIC.map(Into::into).into()),
             pending: AtomicUsize::new(0),
             last_activity: Mutex::new(Instant::now()),
@@ -295,20 +298,26 @@ impl Engine {
     }
 
     pub fn peers(&self) -> Vec<Peer> {
+        let shows_battery = self.inner.takes(content::BATTERY);
         let links = self.inner.links.lock().unwrap();
         let store = self.inner.store.lock().unwrap();
         store
             .state
             .peers
             .iter()
-            .map(|p| Peer {
-                id: p.id,
-                name: p.name.clone(),
-                kind: p.kind,
-                connected: links.get(&p.id).is_some_and(|c| c.close_reason().is_none()),
-                version_note: p.version.note(),
-                share: p.share,
-                receives: p.takes_all(),
+            .map(|p| {
+                let connected = links.get(&p.id).is_some_and(|c| c.close_reason().is_none());
+                Peer {
+                    id: p.id,
+                    name: p.name.clone(),
+                    kind: p.kind,
+                    connected,
+                    version_note: p.version.note(),
+                    share: p.share,
+                    receives: p.takes_all(),
+                    battery: (self.inner.batteries.of(&p.id))
+                        .filter(|_| connected && shows_battery),
+                }
             })
             .collect()
     }
@@ -1146,6 +1155,7 @@ impl Inner {
             visible_change
         };
         if visible_change {
+            self.batteries.recheck();
             self.emit(Event::PeersChanged);
         }
     }
@@ -1329,6 +1339,7 @@ impl Inner {
         let id = conn.remote_id();
         let expire_idle = self.expire_idle(id);
         debug!(peer = %id.fmt_short(), "linked");
+        self.batteries.forget(&id);
         self.links.lock().unwrap().insert(id, conn.clone());
         self.wakes.lock().unwrap().remove(&id);
         self.touch();
@@ -1338,9 +1349,11 @@ impl Inner {
         let this = self.clone();
         tokio::spawn(async move {
             let mut idle_since = Instant::now();
+            let mut battery = std::pin::pin!(this.share_battery(&conn));
             loop {
                 tokio::select! {
                     _ = this.shutdown.cancelled() => break,
+                    _ = &mut battery => break,
                     stream = conn.accept_bi() => match stream {
                         Ok((send, recv)) => {
                             idle_since = Instant::now();
@@ -1454,6 +1467,10 @@ impl Inner {
             }
             Msg::Call(call) => {
                 self.on_call(id, call);
+                acknowledge(&mut send).await?;
+            }
+            Msg::Battery(battery) => {
+                self.on_battery(id, battery);
                 acknowledge(&mut send).await?;
             }
             Msg::Offer(offer) => self.receive(conn, send, recv, offer).await?,

@@ -192,6 +192,7 @@ struct HomeView: View {
                             if let one {
                                 Circle().fill(one.connected ? Color.green : Color.secondary).frame(width: 7, height: 7)
                                 Text(one.connected ? "Connected" : "Offline")
+                                if let battery = one.battery { BatteryLevel(battery: battery) }
                             } else { Text("\(targets.count) devices") }
                         }
                         .font(.subheadline).foregroundStyle(.secondary)
@@ -235,6 +236,21 @@ struct HomeView: View {
             }
         }
         client.sheet = .detail(item)
+    }
+}
+
+struct BatteryLevel: View {
+    let battery: Battery
+
+    var body: some View {
+        let symbol = battery.charging ? "battery.100percent.bolt"
+            : "battery.\((Int(battery.percent) + 12) / 25 * 25)percent"
+        HStack(spacing: 3) {
+            Image(systemName: symbol)
+            Text(verbatim: "\(battery.percent)%")
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Battery \(battery.percent)%" + (battery.charging ? ", charging" : ""))
     }
 }
 

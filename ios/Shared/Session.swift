@@ -7,6 +7,7 @@ struct Snapshot {
     var transfers: [Transfer] = []
     var features = Features(clipboard: true, notifications: true, calls: true)
     var pendingShare = false
+    var batteryWanted = false
 }
 
 // UniFFI calls block. One actor serializes them off the main thread, and a
@@ -38,6 +39,7 @@ actor Session {
             lock = fd
             engine = client
             history = log
+            client.setReceivable(names: ["battery"], on: true)
             client.sync()
             return true
         } catch {
@@ -59,7 +61,7 @@ actor Session {
         if (try? Data(contentsOf: cache)) != data { try data.write(to: cache, options: .atomic) }
         let unaddressed = try Outbox.pending(in: root).contains { $0.1.devices.isEmpty }
         return Snapshot(name: engine.name(), relay: engine.relayUrl(), devices: devices, transfers: try transfers(),
-                        features: engine.features(), pendingShare: unaddressed)
+                        features: engine.features(), pendingShare: unaddressed, batteryWanted: engine.batteryWanted())
     }
 
     func transfers() throws -> [Transfer] {

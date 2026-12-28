@@ -90,6 +90,8 @@ There is no push provider server. Android Web Push subscriptions cannot wake
 a suspended native iOS app. A send can continue with system-granted background
 time. The queue retries when iOS schedules processing or when Selo reopens.
 
+Your other devices see the battery of this one only while Selo is connected.
+
 While running, Selo receives mirrored peer notifications, sends dismissals
 back and shows incoming call alerts. CallKit supplies active call state,
 without caller information. Selo cannot read ordinary notifications posted

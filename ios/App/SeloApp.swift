@@ -30,6 +30,12 @@ struct SeloApp: App {
                 .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
                     if phase == .active { client.shareOnFocus() }
                 }
+                .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryLevelDidChangeNotification)) { _ in
+                    client.sendBattery()
+                }
+                .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification)) { _ in
+                    client.sendBattery()
+                }
         }
         .onChange(of: phase, initial: true) {
             if phase == .active { client.activate() }

@@ -85,6 +85,15 @@ function devicesKey(devices) {
     return JSON.stringify(devices.map(d => [d.id, d.name, d.kind, d.connected, d.versionNote, d.receives]));
 }
 
+function deviceStatus({connected, battery, versionNote}) {
+    const [percent, charging] = battery ?? [];
+    return [
+        connected && 'Connected',
+        battery && `Battery ${percent}%${charging ? ', charging' : ''}`,
+        versionNote,
+    ].filter(Boolean).join(' · ');
+}
+
 function devicesLabel(devices) {
     return devices.length === 1 ? devices[0].name : 'all devices';
 }
@@ -833,8 +842,11 @@ class SeloWindow extends Adw.ApplicationWindow {
 
     _rebuildDevicesGroup() {
         const key = devicesKey(this._devices);
-        if (key === this._devicesKey)
+        if (key === this._devicesKey) {
+            // New rows would lose the keyboard focus with every few percent.
+            this._deviceRows.forEach((row, i) => (row.subtitle = deviceStatus(this._devices[i])));
             return;
+        }
         this._devicesKey = key;
 
         for (const row of this._deviceRows)
@@ -847,7 +859,7 @@ class SeloWindow extends Adw.ApplicationWindow {
         for (const device of this._devices) {
             const row = new Adw.ActionRow({
                 title: device.name,
-                subtitle: [device.connected && 'Connected', device.versionNote].filter(Boolean).join(' · '),
+                subtitle: deviceStatus(device),
                 activatable: true,
                 use_markup: false,
             });

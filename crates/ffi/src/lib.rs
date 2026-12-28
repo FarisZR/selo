@@ -46,6 +46,16 @@ pub struct Device {
     pub share: Features,
     /// Names of what it takes right now, such as "clipboard" or "call".
     pub receives: Vec<String>,
+    /// Only while connected, and only if it has one.
+    #[uniffi(default = None)]
+    pub battery: Option<Battery>,
+}
+
+#[derive(Clone, Copy, uniffi::Record)]
+pub struct Battery {
+    pub percent: u8,
+    /// False on a charger that is no longer charging, as when it is full.
+    pub charging: bool,
 }
 
 #[derive(Clone, Copy, uniffi::Enum)]
@@ -304,12 +314,26 @@ impl Selo {
     }
 
     /// Says whether this app can make use of `names`. It starts with "file",
-    /// "text", "clipboard", "notification" and "call". Not kept for the next
-    /// start.
+    /// "text", "clipboard", "notification" and "call", and "battery" is there
+    /// to add. Not kept for the next start.
     pub fn set_receivable(&self, names: Vec<String>, on: bool) {
         let _guard = self.runtime.enter();
         let names: Vec<_> = names.iter().map(String::as_str).collect();
         self.engine.set_receivable(&names, on);
+    }
+
+    /// Whether a connected device shows the battery of this one. Follow it
+    /// only while this is true, and ask again whenever the devices changed.
+    pub fn battery_wanted(&self) -> bool {
+        self.engine.battery_wanted()
+    }
+
+    /// The level of this device, or nothing once it is no longer followed.
+    pub fn set_battery(&self, battery: Option<Battery>) {
+        self.engine.set_battery(battery.map(|b| engine::Battery {
+            percent: b.percent,
+            charging: b.charging,
+        }));
     }
 
     pub fn set_device_features(&self, device: String, features: Features) -> Result<()> {
@@ -673,6 +697,10 @@ impl From<engine::Peer> for Device {
             version_note: p.version_note,
             share: p.share.into(),
             receives: p.receives.into_iter().collect(),
+            battery: p.battery.map(|b| Battery {
+                percent: b.percent,
+                charging: b.charging,
+            }),
         }
     }
 }

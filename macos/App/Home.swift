@@ -191,6 +191,21 @@ struct ClipboardActions: View {
     }
 }
 
+struct BatteryLevel: View {
+    let battery: Battery
+
+    var body: some View {
+        let symbol = battery.charging ? "battery.100percent.bolt"
+            : "battery.\((Int(battery.percent) + 12) / 25 * 25)percent"
+        HStack(spacing: 3) {
+            Image(systemName: symbol)
+            Text(verbatim: "\(battery.percent)%")
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Battery \(battery.percent)%" + (battery.charging ? ", charging" : ""))
+    }
+}
+
 struct DeviceRow: View {
     @ObservedObject var client: Client
     let device: Device
@@ -204,6 +219,7 @@ struct DeviceRow: View {
                     HStack(spacing: 4) {
                         Circle().fill(device.connected ? Color.green : Color.secondary).frame(width: 6, height: 6)
                         Text(device.connected ? "Connected" : "Offline")
+                        if let battery = device.battery { BatteryLevel(battery: battery) }
                     }.font(.caption).foregroundStyle(.secondary)
                     if !device.versionNote.isEmpty {
                         Text(device.versionNote).font(.caption).foregroundStyle(.secondary)

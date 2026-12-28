@@ -214,6 +214,7 @@ export class SeloClient {
         };
         const notes = await optional('DeviceVersionNotes', '(a{ss})');
         const receives = await optional('DeviceReceives', '(a{sas})');
+        const batteries = await optional('DeviceBatteries', '(a{s(yb)})');
         return rows.map(([id, name, kind, connected]) => ({
             id,
             name,
@@ -221,6 +222,7 @@ export class SeloClient {
             connected,
             versionNote: notes[id] ?? '',
             receives: receives[id],
+            battery: batteries[id],
         }));
     }
 

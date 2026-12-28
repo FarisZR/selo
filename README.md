@@ -209,6 +209,10 @@ from a guest with a one-time code.
   devices. Dismissing a notification dismisses it on the other side, and
   answering or ending a call clears the ringing alert. No call-log or contacts
   permissions are used.
+- **Battery:** the device lists and `selo devices` show the battery of each
+  connected device and whether it is charging. The level only travels over a
+  connection that is open anyway and goes away with it. Servers do not get it.
+  Linux computers need UPower to share theirs.
 - **Per-device toggles and call muting:** turn clipboard sync, notification
   mirroring, or call alerts on or off for this device or per paired device in
   Settings (Android), the device row's sharing settings (Linux), or

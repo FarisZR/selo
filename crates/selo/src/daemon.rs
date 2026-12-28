@@ -12,6 +12,7 @@ use zbus::{Connection, fdo::DBusProxy, names::BusName, object_server::InterfaceR
 
 use crate::{
     audio::CallMuter,
+    battery,
     bus::{self, Service},
     notify::Notifier,
     system,
@@ -46,8 +47,13 @@ pub async fn run() -> Result<()> {
         let (engine, bus) = (engine.clone(), bus.clone());
         async move {
             if let Err(e) = watch_desktop(&engine, &bus).await {
-                warn!("could not look for a desktop: {e}");
+                return warn!("could not look for a desktop: {e}");
             }
+            // Only from here on. A server has no reason to run UPower.
+            if let Err(e) = battery::watch(&engine).await {
+                info!("the battery is not shown on other devices: {e}");
+            }
+            engine.set_battery(None);
         }
     });
     let muter = Arc::new(CallMuter::with_bus(bus.clone()));
@@ -199,13 +205,15 @@ async fn forward(
 
 /// Nobody sees a notification or a call on a server, so phones need not send
 /// any. A desktop keeps them through logins and logouts: a phone that is away
-/// at that moment would only remember the wrong answer.
+/// at that moment would only remember the wrong answer. Returns once there is
+/// a desktop.
 async fn watch_desktop(engine: &Engine, bus: &Connection) -> Result<()> {
-    if system::has_desktop() {
+    let desktop = system::has_desktop();
+    let shown = [content::NOTIFICATION, content::CALL, content::BATTERY];
+    engine.set_receivable(&shown, desktop);
+    if desktop {
         return Ok(());
     }
-    let shown = [content::NOTIFICATION, content::CALL];
-    engine.set_receivable(&shown, false);
     let dbus = DBusProxy::new(bus).await?;
     let name = BusName::try_from("org.freedesktop.Notifications")?;
     let mut appears = dbus

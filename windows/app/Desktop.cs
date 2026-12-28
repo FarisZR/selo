@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Interop;
 using Microsoft.Win32;
+using BatteryChargeStatus = System.Windows.Forms.BatteryChargeStatus;
 
 namespace Selo;
 
@@ -24,6 +25,15 @@ static class Desktop
         var downloads = new Guid("374DE290-123F-4565-9164-39C4925E467B");
         return SHGetKnownFolderPath(downloads, 0, IntPtr.Zero, out var path) == 0
             ? path : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+    }
+
+    /// Nothing without a battery, or if Windows cannot tell.
+    public static Battery? Battery()
+    {
+        var power = System.Windows.Forms.SystemInformation.PowerStatus;
+        var state = power.BatteryChargeStatus;
+        if (state == BatteryChargeStatus.Unknown || state.HasFlag(BatteryChargeStatus.NoSystemBattery)) return null;
+        return new((int)Math.Round(power.BatteryLifePercent * 100), state.HasFlag(BatteryChargeStatus.Charging));
     }
 
     public static bool Startup

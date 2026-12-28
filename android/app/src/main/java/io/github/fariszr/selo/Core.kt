@@ -1,12 +1,16 @@
 package io.github.fariszr.selo
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.media.MediaScannerConnection
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
 import android.net.Uri
 import android.net.wifi.WifiManager
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Environment
 import android.os.ParcelFileDescriptor
@@ -16,6 +20,7 @@ import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.Log
 import android.webkit.MimeTypeMap
+import io.github.fariszr.selo.engine.Battery
 import io.github.fariszr.selo.engine.CallAlert
 import io.github.fariszr.selo.engine.CallEvent
 import io.github.fariszr.selo.engine.ClipboardEvent
@@ -90,6 +95,7 @@ class Core(context: Context) {
     private var multicastReleaseJob: Job? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var networkNotifyJob: Job? = null
+    private var batteryReceiver: BroadcastReceiver? = null
     private var reconnectJob: Job? = null
     private var restartJob: Job? = null
     @Volatile
@@ -324,6 +330,7 @@ class Core(context: Context) {
             throw t
         }
         engine = instance
+        instance.setReceivable(listOf("battery"), true)
         updatePeerWatch()
 
         val currentDevices = runCatching { instance.devices() }.getOrDefault(emptyList())
@@ -346,6 +353,7 @@ class Core(context: Context) {
             return
         }
         engine = null
+        followBattery(false)
         networkNotifyJob?.cancel()
         networkNotifyJob = null
         unregisterNetworkCallback()
@@ -359,7 +367,35 @@ class Core(context: Context) {
             .onFailure { Log.w(TAG, "close failed", it) }
         releaseBurstWakeLock()
 
-        _devices.value = _devices.value.map { it.copy(connected = false) }
+        _devices.value = _devices.value.map { it.copy(connected = false, battery = null) }
+    }
+
+    /** Only while a connected device shows it: Android reports every change of the voltage, too. */
+    private fun followBattery(wanted: Boolean) {
+        if (wanted == (batteryReceiver != null)) return
+        batteryReceiver?.let(appContext::unregisterReceiver)
+        batteryReceiver = null
+        if (!wanted) {
+            engine?.setBattery(null)
+            return
+        }
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 0)
+                if (level < 0 || scale <= 0 || !intent.getBooleanExtra(BatteryManager.EXTRA_PRESENT, true)) return
+                val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+                val battery = Battery(
+                    percent = (level * 100 / scale).toUByte(),
+                    charging = status == BatteryManager.BATTERY_STATUS_CHARGING,
+                )
+                // The engine may be closing on its own thread.
+                runCatching { engine?.setBattery(battery) }
+            }
+        }
+        batteryReceiver = receiver
+        // The current level comes at once.
+        appContext.registerReceiver(receiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
     }
 
     private fun publishDevices(list: List<Device>) {
@@ -391,6 +427,7 @@ class Core(context: Context) {
                 val selo = engine ?: return@launch
                 val list = runCatching { selo.devices() }.getOrNull() ?: return@launch
                 publishDevices(list)
+                followBattery(selo.batteryWanted())
             }
         }
 
