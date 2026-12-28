@@ -52,12 +52,11 @@ before removing the preview notice.
 ## Screenshots and artwork
 
 `static/lake.svg` is a five-colour vector trace of the original lake
-illustration. Scale it by width and anchor the water to the bottom.
-The mesh uses the same illustration as a sample document on the iPad.
+illustration. The mesh shows it as a sample document on the iPad.
 The hero uses the Android and Mac captures with a sample PDF transfer,
 clipboard message and notifications drawn over them. The animation runs
 entirely in CSS. It never reads the clipboard or starts a transfer. Pause
-it with the control over the lake, or use reduced motion for a still view.
+it with the control between the devices, or use reduced motion for a still view.
 
 The device frames and transfer paths are CSS and SVG. Select a transfer
 example to trace it. The Linux section switches between GNOME and KDE
