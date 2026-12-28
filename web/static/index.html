@@ -6,9 +6,9 @@
     <meta name="theme-color" content="#fcfcfe">
     <meta name="page-type" content="software">
     <meta name="site-kind" content="software">
-    <meta name="description" content="Selo is an open source app for sending files between your devices. Transfers are end-to-end encrypted over Wi-Fi or mobile data.">
+    <meta name="description" content="Send files between phones, laptops and servers, even on different networks. Selo is open source and transfers are end-to-end encrypted.">
     <meta property="og:title" content="Selo · Send files between your devices">
-    <meta property="og:description" content="Share files across Wi-Fi and mobile data with Selo. Open source and end-to-end encrypted.">
+    <meta property="og:description" content="Send files between phones, laptops and servers, even on different networks. Selo is open source and transfers are end-to-end encrypted.">
     <meta property="og:url" content="https://getselo.app/">
     <meta property="og:image" content="https://getselo.app/mesh.png">
     <meta property="og:image:alt" content="Selo on Android, macOS and iPhone alongside an iPad, a Windows PC and a Linux server">
@@ -58,7 +58,7 @@
             <div class="stage" id="main" tabindex="-1">
                 <div id="welcome">
                     <h1>Send files between<br>your devices</h1>
-                    <p>Selo connects your devices over Wi-Fi and mobile data. It’s open source, end‑to‑end encrypted and works without an account.</p>
+                    <p>Your devices can be miles apart and on different networks. Selo is open source, end‑to‑end encrypted and needs no account.</p>
                     <div class="choices">
                         <a class="button" id="install" href="#get">
                             <svg aria-hidden="true"><use href="#down"/></svg>
@@ -73,6 +73,26 @@
                     </div>
                     <div id="availability" role="status" hidden></div>
                     <noscript>Turn on JavaScript to receive files in your browser.</noscript>
+                </div>
+                <div class="device-map" role="img" aria-label="A Windows laptop, an Android phone and a Linux server connected across the lake">
+                    <svg class="trail" viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
+                        <defs><path id="crossing" d="M0 0Q250 -80 500 100Q750 -80 1000 0" vector-effect="non-scaling-stroke"/></defs>
+                        <use href="#crossing"/>
+                        <use href="#crossing"/>
+                        <use href="#crossing"/>
+                    </svg>
+                    <div class="pin">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="12" rx="1.5"/><path d="m4 16-2 3q0 1 1 1h18q1 0 1-1l-2-3"/></svg>
+                        <span>Windows<span> laptop</span></span>
+                    </div>
+                    <div class="pin">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18.5h2"/></svg>
+                        <span>Android<span> phone</span></span>
+                    </div>
+                    <div class="pin">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="7" rx="2"/><rect x="2" y="13" width="20" height="7" rx="2"/><path d="M6 7.5h.1M6 16.5h.1"/></svg>
+                        <span>Linux<span> server</span></span>
+                    </div>
                 </div>
                 <div id="receiver" hidden>
                     <div class="ticket" id="invite">
