@@ -35,7 +35,7 @@ actor Session {
             let client = try Selo.start(dataDir: root.path, downloadDir: log.inbox.path,
                                         defaultName: tablet ? "iPad" : "iPhone",
                                         kind: tablet ? .tablet : .phone,
-                                        receives: ["file", "text", "clipboard", "notification", "call"],
+                                        receives: ["file", "text", "clipboard", "clipboard_image", "notification", "call"],
                                         listener: events)
             lock = fd
             engine = client

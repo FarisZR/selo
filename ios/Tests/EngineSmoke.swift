@@ -10,6 +10,15 @@ struct EngineSmoke {
 
         let received = DispatchSemaphore(value: 0)
         let copied = DispatchSemaphore(value: 0)
+        let copiedImage = DispatchSemaphore(value: 0)
+        precondition(isImageAddress("https://example.com/photo.jpg"))
+        precondition(isImageAddress("data:image/png;base64,abc"))
+        precondition(!isImageAddress("hello world"))
+        precondition(!isImageAddress("https://example.com two words"))
+        let samplePng = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4])
+        precondition(clipboardImageMime(samplePng) == "image/png")
+        precondition(clipboardImageMime(Data([0xFF, 0xD8, 0xFF, 0xE0])) == "image/jpeg")
+        precondition(clipboardImageMime(Data("GIF89a".utf8)) == nil)
         let app = Session(exporting: true)
         let share = Session(exporting: false)
         let home = root.appendingPathComponent("a")
@@ -25,11 +34,15 @@ struct EngineSmoke {
         let b = try Selo.start(dataDir: root.appendingPathComponent("b").path,
                                downloadDir: root.appendingPathComponent("b/downloads").path,
                                defaultName: "Desktop", kind: .desktop,
-                               receives: ["file", "text", "clipboard", "notification", "call"],
+                               receives: ["file", "text", "clipboard", "clipboard_image", "notification", "call"],
                                listener: Events { update in
             switch update {
             case .transfer(let item) where item.incoming && item.phase == .done: received.signal()
             case .clipboard(let item) where item.text == "clipboard": copied.signal()
+            case .clipboardImage(let item) where item.mime == "image/png":
+                if (try? Data(contentsOf: URL(fileURLWithPath: item.path))) == samplePng {
+                    copiedImage.signal()
+                }
             default: break
             }
         })
@@ -106,6 +119,12 @@ struct EngineSmoke {
             try $0.pushClipboardNow(text: "clipboard", devices: [peer.id], explicit: true)
         }
         precondition(count == 1 && copied.wait(timeout: .now() + 10) == .success)
+        let imageFile = root.appendingPathComponent("clip.png")
+        try samplePng.write(to: imageFile)
+        let imageCount = try await share.run {
+            try $0.pushClipboardImageNow(path: imageFile.path, devices: [peer.id], explicit: true)
+        }
+        precondition(imageCount == 1 && copiedImage.wait(timeout: .now() + 10) == .success)
         try await share.run { try $0.unpair(device: peer.id) }
         let final = try await share.snapshot()
         precondition(final.devices.isEmpty)

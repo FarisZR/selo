@@ -101,7 +101,7 @@ struct HomeView: View {
                 .padding(.bottom, 10)
             Text("Connect your devices")
         } description: {
-            Text("Pair once to send files, links and copied text between your devices.")
+            Text("Pair once to send files, links and your clipboard between your devices.")
         } actions: {
             addButton.controlSize(.large)
             Button("One-time transfer") { client.sheet = .oneTime(nil) }

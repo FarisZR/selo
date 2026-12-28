@@ -1,6 +1,8 @@
 import SwiftUI
+import ImageIO
 import Network
 import BackgroundTasks
+import UniformTypeIdentifiers
 
 enum Sheet: Identifiable {
     case pairing, oneTime(String?), settings, setup, photos([Device])
@@ -59,6 +61,13 @@ final class Client: ObservableObject {
         get { UserDefaults.standard.integer(forKey: "lastChange") }
         set { UserDefaults.standard.set(newValue, forKey: "lastChange") }
     }
+    private var clipboardSeq = 0
+    private var settingPasteboard = false
+
+    nonisolated private static let autoImageLimit = 16 * 1024 * 1024
+    nonisolated private static let maxImageLimit = 64 * 1024 * 1024
+    // Converting takes 4 bytes of memory per pixel.
+    nonisolated private static let maxConvertedPixels = 16_000_000.0
 
     func message(_ text: String) {
         toast?.cancel()
@@ -266,6 +275,30 @@ final class Client: ObservableObject {
             defaults.set(item.id, forKey: "clipID")
             copy(item.text)
             message("Copied from \(item.deviceName)")
+        case .clipboardImage(let item):
+            guard foreground, state.features.clipboard,
+                  state.devices.first(where: { $0.id == item.deviceId })?.share.clipboard == true else {
+                try? FileManager.default.removeItem(atPath: item.path)
+                return
+            }
+            clipboardSeq += 1
+            let seq = clipboardSeq
+            let path = item.path
+            let mime = item.mime
+            let fromName = item.deviceName
+            Task {
+                let data = await Task.detached(priority: .userInitiated) { () -> Data? in
+                    defer { try? FileManager.default.removeItem(atPath: path) }
+                    return try? Data(contentsOf: URL(fileURLWithPath: path))
+                }.value
+                guard foreground, seq == clipboardSeq, let data else { return }
+                let type = mime == "image/jpeg" ? UTType.jpeg.identifier : UTType.png.identifier
+                settingPasteboard = true
+                UIPasteboard.general.setData(data, forPasteboardType: type)
+                settingPasteboard = false
+                noteCopy()
+                message("Copied from \(fromName)")
+            }
         case .notification(let event):
             let id = event.deviceId, item = event.notification
             guard let device = state.devices.first(where: { $0.id == id }) else { return }
@@ -421,7 +454,10 @@ final class Client: ObservableObject {
     }
 
     func copy(_ text: String) {
+        clipboardSeq += 1
+        settingPasteboard = true
         UIPasteboard.general.string = text
+        settingPasteboard = false
         noteCopy()
     }
 
@@ -430,23 +466,128 @@ final class Client: ObservableObject {
         UserDefaults.standard.set(Date.now.timeIntervalSince1970 * 1000, forKey: "clipTime")
     }
 
-    func shareOnFocus() {
-        let board = UIPasteboard.general
-        guard foreground, ready, lastChange != board.changeCount else { return }
-        noteCopy()
-        guard state.features.clipboard, state.devices.contains(where: { $0.share.clipboard && $0.receives.contains("clipboard") }),
-              UserDefaults.standard.bool(forKey: "automaticClipboard"), board.hasStrings,
-              !board.contains(pasteboardTypes: ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"]),
-              let text = board.string, !text.contains("selo://pair/"), !text.contains("selo://receive/"),
-              text.utf8.count <= 262144 else { return }
-        perform { try $0.setClipboard(text: text, devices: nil, explicit: false) }
+    private func readImageData(from board: UIPasteboard) -> (Data, String)? {
+        let types = board.types
+        for preferred in [UTType.png.identifier, UTType.jpeg.identifier] where types.contains(preferred) {
+            if let data = board.data(forPasteboardType: preferred), !data.isEmpty {
+                return (data, preferred)
+            }
+        }
+        // Prefer compressed formats over TIFF when an app puts both on the pasteboard.
+        let others = types.filter { type in
+            type != UTType.png.identifier && type != UTType.jpeg.identifier
+                && UTType(type)?.conforms(to: .image) == true
+        }
+        for type in others where type != UTType.tiff.identifier {
+            if let data = board.data(forPasteboardType: type), !data.isEmpty {
+                return (data, type)
+            }
+        }
+        if others.contains(UTType.tiff.identifier),
+           let data = board.data(forPasteboardType: UTType.tiff.identifier), !data.isEmpty {
+            return (data, UTType.tiff.identifier)
+        }
+        return nil
     }
 
-    func sendClipboard(to targets: [Device]? = nil) {
+    nonisolated private static func writeClipboardImageFile(
+        data: Data,
+        typeIdentifier: String,
+        maxBytes: Int
+    ) throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+        if let mime = clipboardImageMime(data) {
+            guard data.count <= maxBytes else {
+                throw Problem("This image is too large for the clipboard. Send it as a file.")
+            }
+            let ext = mime == "image/jpeg" ? "jpg" : "png"
+            let url = dir.appendingPathComponent("selo-clip-\(UUID().uuidString).\(ext)")
+            try data.write(to: url, options: .atomic)
+            return url
+        }
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              CGImageSourceGetCount(source) > 0 else {
+            throw Problem("Couldn’t read that image.")
+        }
+        let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        let width = props?[kCGImagePropertyPixelWidth] as? Int ?? 0
+        let height = props?[kCGImagePropertyPixelHeight] as? Int ?? 0
+        let cgImage: CGImage?
+        if width > 0 && height > 0 {
+            let pixels = Double(width) * Double(height)
+            let scale = pixels > maxConvertedPixels ? sqrt(maxConvertedPixels / pixels) : 1.0
+            let maxDim = max(1, Int(Double(max(width, height)) * scale))
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxDim,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+            ]
+            cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        } else {
+            cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil)
+        }
+        guard let cgImage else { throw Problem("Couldn’t read that image.") }
+        let ut = UTType(typeIdentifier)
+        let isPhoto = ut?.conforms(to: .heic) == true || ut?.conforms(to: .heif) == true
+            || typeIdentifier == "public.avif"
+        let targetType = (isPhoto ? UTType.jpeg : UTType.png).identifier as CFString
+        let ext = isPhoto ? "jpg" : "png"
+        let url = dir.appendingPathComponent("selo-clip-\(UUID().uuidString).\(ext)")
+        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, targetType, 1, nil) else {
+            throw Problem("Couldn’t prepare that image.")
+        }
+        let destOptions: CFDictionary? = isPhoto
+            ? [kCGImageDestinationLossyCompressionQuality: 0.92] as CFDictionary
+            : nil
+        CGImageDestinationAddImage(dest, cgImage, destOptions)
+        guard CGImageDestinationFinalize(dest) else {
+            try? FileManager.default.removeItem(at: url)
+            throw Problem("Couldn’t prepare that image.")
+        }
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        guard size > 0 && size <= maxBytes else {
+            try? FileManager.default.removeItem(at: url)
+            throw Problem("This image is too large for the clipboard. Send it as a file.")
+        }
+        return url
+    }
+
+    func shareOnFocus() {
+        let board = UIPasteboard.general
+        guard foreground, ready, !settingPasteboard, lastChange != board.changeCount else { return }
+        noteCopy()
+        guard state.features.clipboard, UserDefaults.standard.bool(forKey: "automaticClipboard") else { return }
+        let wantsText = state.devices.contains { $0.share.clipboard && $0.receives.contains("clipboard") }
+        let wantsImages = state.devices.contains { $0.share.clipboard && $0.receives.contains("clipboard_image") }
+        guard wantsText || wantsImages,
+              !board.contains(pasteboardTypes: ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"])
+        else { return }
+        // Check types before reading data so iOS doesn't show a paste prompt for nothing.
+        let hasStrings = board.hasStrings
+        let hasImages = wantsImages && board.hasImages
+        guard (wantsText && hasStrings) || hasImages else { return }
+        var sendImage = hasImages
+        if hasStrings, let text = board.string, !text.isEmpty {
+            if wantsText, !text.contains("selo://pair/"), !text.contains("selo://receive/"),
+               text.utf8.count <= 262144 {
+                perform { try $0.setClipboard(text: text, devices: nil, explicit: false) }
+            }
+            sendImage = hasImages && isImageAddress(text)
+        }
+        guard sendImage, let raw = readImageData(from: board) else { return }
+        Task {
+            let fileTask = Task.detached(priority: .utility) {
+                try Self.writeClipboardImageFile(data: raw.0, typeIdentifier: raw.1, maxBytes: Self.autoImageLimit)
+            }
+            guard let url = try? await fileTask.value else { return }
+            defer { try? FileManager.default.removeItem(at: url) }
+            try? await session.run { try $0.setClipboardImage(path: url.path, devices: nil, explicit: false) }
+        }
+    }
+
+    private func pushClipboardText(_ text: String, to targets: [Device]?) {
         let expected = targets?.count ?? state.devices.count
-        guard expected > 0 else { error = "Pair a device first."; return }
-        guard let text = UIPasteboard.general.string, !text.isEmpty else { error = "Copy some text first."; return }
-        guard text.utf8.count <= 262144 else { error = "Clipboard text is too long."; return }
+        let ids = targets?.map(\.id)
         noteCopy()
         sendingClipboard = true
         message("Sending clipboard…")
@@ -454,7 +595,78 @@ final class Client: ObservableObject {
             defer { sendingClipboard = false }
             do {
                 let count = try await session.run {
-                    try $0.pushClipboardNow(text: text, devices: targets?.map(\.id), explicit: true)
+                    try $0.pushClipboardNow(text: text, devices: ids, explicit: true)
+                }
+                if count == 0 { error = "Couldn’t deliver the clipboard." }
+                else if Int(count) < expected { message("Sent to \(count) of \(expected) devices") }
+                else { message("Clipboard sent") }
+            } catch { report(error) }
+        }
+    }
+
+    func sendClipboard(to targets: [Device]? = nil) {
+        let targetDevices = targets ?? state.devices
+        guard !targetDevices.isEmpty else { error = "Pair a device first."; return }
+        let imageTargets = targetDevices.filter { $0.receives.contains("clipboard_image") }
+        let board = UIPasteboard.general
+        let hasStrings = board.hasStrings
+        let hasImages = board.hasImages
+        guard hasStrings || hasImages else {
+            error = imageTargets.isEmpty ? "Copy some text first." : "Copy some text or an image first."
+            return
+        }
+        if !hasStrings && hasImages && imageTargets.isEmpty {
+            error = targets?.count == 1
+                ? "\(targetDevices[0].name) doesn’t accept copied images right now"
+                : "None of your devices can receive copied images right now"
+            return
+        }
+        let text = hasStrings ? board.string : nil
+        let hasText = text.map { !$0.isEmpty } ?? false
+        let wantsImage = hasImages && (!hasText || isImageAddress(text ?? ""))
+        if !wantsImage {
+            guard let text, !text.isEmpty else {
+                error = imageTargets.isEmpty ? "Copy some text first." : "Copy some text or an image first."
+                return
+            }
+            guard text.utf8.count <= 262144 else { error = "Clipboard text is too long."; return }
+            pushClipboardText(text, to: targets)
+            return
+        }
+        let textToSend = (hasText && (text?.utf8.count ?? 0) <= 262144) ? text : nil
+        if imageTargets.isEmpty {
+            if let textToSend {
+                pushClipboardText(textToSend, to: targets)
+            } else {
+                error = targets?.count == 1
+                    ? "\(targetDevices[0].name) doesn’t accept copied images right now"
+                    : "None of your devices can receive copied images right now"
+            }
+            return
+        }
+        guard let raw = readImageData(from: board) else {
+            error = "Copy some text or an image first."
+            return
+        }
+        let expected = targets?.count ?? imageTargets.count
+        let ids = targets?.map(\.id)
+        noteCopy()
+        sendingClipboard = true
+        message("Sending clipboard…")
+        Task {
+            defer { sendingClipboard = false }
+            do {
+                if let textToSend {
+                    _ = try? await session.run {
+                        try $0.pushClipboardNow(text: textToSend, devices: ids, explicit: true)
+                    }
+                }
+                let url = try await Task.detached(priority: .userInitiated) {
+                    try Self.writeClipboardImageFile(data: raw.0, typeIdentifier: raw.1, maxBytes: Self.maxImageLimit)
+                }.value
+                defer { try? FileManager.default.removeItem(at: url) }
+                let count = try await session.run {
+                    try $0.pushClipboardImageNow(path: url.path, devices: ids, explicit: true)
                 }
                 if count == 0 { error = "Couldn’t deliver the clipboard." }
                 else if Int(count) < expected { message("Sent to \(count) of \(expected) devices") }
