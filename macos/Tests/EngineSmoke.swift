@@ -15,6 +15,41 @@ func wait(_ what: String, until condition: () -> Bool) throws {
 
 @main
 enum EngineSmoke {
+    // Queue both directions without waiting between sends. All copies share a basename.
+    static func burst(_ mac: Selo, _ phone: Selo, in root: URL) throws {
+        let session = AgentSession(mac) { _ in }
+        defer { session.close() }
+        let remote = Remote { try session.reply($0) }
+        let toPhone = mac.devices()[0].id, toMac = phone.devices()[0].id
+        var expected: [String: Data] = [:]
+        for index in 0..<12 {
+            let dir = root.appendingPathComponent("source-\(index)")
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let path = dir.appendingPathComponent("Résumé 📎.bin")
+            let data = Data(repeating: UInt8(index), count: index * 65_537)
+            try data.write(to: path)
+            let ids = try index.isMultiple(of: 2)
+                ? remote.call(.send([toPhone], [path.path], "", nil), as: [String].self)
+                : phone.sendPathsMany(devices: [toMac], paths: [path.path])
+            precondition(ids.count == 1)
+            expected[ids[0]] = data
+        }
+        precondition(expected.count == 12)
+        try wait("bidirectional file burst") {
+            [mac, phone].allSatisfy { engine in
+                let done = engine.transfers().filter { $0.phase == .done }.map(\.id)
+                return Set(expected.keys).isSubset(of: done)
+            }
+        }
+        let incoming = (mac.transfers() + phone.transfers()).filter { $0.incoming && expected[$0.id] != nil }
+        precondition(incoming.count == expected.count)
+        for item in incoming {
+            precondition(item.saved.count == 1)
+            let copy = try Data(contentsOf: URL(fileURLWithPath: item.saved[0]))
+            precondition(copy == expected[item.id])
+        }
+    }
+
     static func main() throws {
         precondition(!canSync("Copy selo://pair/secret"))
         precondition(!canSync("selo://receive/secret"))
@@ -104,6 +139,13 @@ enum EngineSmoke {
             throw Failure("Replaced another session's one-time code")
         } catch is Problem {}
         first.close()
+        // A request already queued on the agent may run after the connection closed.
+        for request in [Request.startPairing, .receive] {
+            do {
+                try window.perform(request)
+                throw Failure("A closed session reserved a code")
+            } catch is Problem {}
+        }
         _ = try terminal.call(.receive, as: ReceiveCode.self)
         try terminal.perform(.startPairing)
         second.close()
@@ -140,6 +182,7 @@ enum EngineSmoke {
         try wait("folder") { phone.transfers().contains { !$0.saved.isEmpty && $0.phase == .done } }
         let copy = try Data(contentsOf: URL(fileURLWithPath: phone.transfers().first { !$0.saved.isEmpty }!.saved[0]).appendingPathComponent("image.png"))
         precondition(copy == data)
+        try burst(mac, phone, in: root)
 
         _ = try phone.pushClipboardNow(text: "Clipboard", devices: [id], explicit: true)
         try wait("clipboard") { mac.latestClipboard()?.text == "Clipboard" }

@@ -95,6 +95,8 @@ final class AgentSession: @unchecked Sendable {
     private let emit: @Sendable (Event) -> Void
     private let invitations: Invitations
     private let id = UUID()
+    private let codeLock = NSLock()
+    private var closed = false
     private let version: String
 
     init(_ engine: Selo, version: String = "", invitations: Invitations = Invitations(), emit: @escaping @Sendable (Event) -> Void) {
@@ -105,8 +107,19 @@ final class AgentSession: @unchecked Sendable {
     }
 
     func close() {
-        invitations.stop(engine, for: id)
-        invitations.stopReceiving(engine, for: id)
+        codeLock.withLock {
+            closed = true
+            invitations.stop(engine, for: id)
+            invitations.stopReceiving(engine, for: id)
+        }
+    }
+
+    // XPC can disconnect before the worker starts. Never reserve a code for a departed client.
+    private func startCode(pairing: Bool) throws -> ReceiveCode {
+        try codeLock.withLock {
+            guard !closed else { throw Problem("The Selo connection closed.") }
+            return try pairing ? invitations.start(engine, for: id) : invitations.receive(engine, for: id)
+        }
     }
 
     func reply(_ data: Data) throws -> Data {
@@ -173,9 +186,9 @@ final class AgentSession: @unchecked Sendable {
         case .latestClipboard: return try encoder.encode(engine.latestClipboard()?.text)
         case .pair(let link): return try encoder.encode(engine.pair(link: link))
         case .unpair(let device): try engine.unpair(device: device)
-        case .startPairing: return try encoder.encode(invitations.start(engine, for: id))
+        case .startPairing: return try encoder.encode(startCode(pairing: true))
         case .stopPairing: invitations.stop(engine, for: id)
-        case .receive: return try encoder.encode(invitations.receive(engine, for: id))
+        case .receive: return try encoder.encode(startCode(pairing: false))
         case .stopReceiving(let code): invitations.stopReceiving(engine, for: id, id: code)
         case .apps(let id): return try encoder.encode(engine.notificationApps(device: id))
         case .filter(let device, let app, let enabled):

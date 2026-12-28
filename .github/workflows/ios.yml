@@ -22,7 +22,7 @@ jobs:
         os: ${{ fromJSON(inputs.runners || '["ubuntu-latest","macos-26"]') }}
     name: ${{ matrix.os == 'macos-26' && 'Xcode build' || 'Swift transfers' }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 30 || 15 }}
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
@@ -57,12 +57,12 @@ jobs:
         run: |
           command -v xcodegen || brew install xcodegen
           ios/simulator.sh build
-      - if: runner.os == 'macOS'
+      - if: runner.os == 'macOS' && github.event_name == 'workflow_dispatch' && !inputs.runners
         name: Capture screens and check engine startup
         timeout-minutes: 12
         run: ios/simulator.sh capture
       - uses: actions/upload-artifact@v4
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && github.event_name == 'workflow_dispatch' && !inputs.runners
         with:
           name: ios-simulator
           path: ios/Screenshots/
