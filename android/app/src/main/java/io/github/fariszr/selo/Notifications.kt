@@ -61,6 +61,7 @@ object Notifications {
     const val EXTRA_REMOTE_ID = "remote_id"
     const val EXTRA_TRANSFER_ID = "transfer_id"
     const val EXTRA_NOTIFICATION_ID = "notification_id"
+    const val EXTRA_NOTIFICATION_TAG = "notification_tag"
     const val EXTRA_TEXT = "text"
     private const val EXTRA_DEVICE_NAME = "device_name"
     private const val EXTRA_TITLE = "title"
@@ -73,6 +74,7 @@ object Notifications {
     private const val MAX_REMOTE_BUTTONS = 2
 
     private const val SENT_TIMEOUT_MS = 5 * 1000L
+    private const val ANSWERED_TIMEOUT_MS = 1000L
     private const val CLIPBOARD_TIMEOUT_MS = 2 * 60 * 1000L
     // In case the news that a call ended never arrives.
     private const val CALL_TIMEOUT_MS = 60 * 1000L
@@ -528,10 +530,10 @@ object Notifications {
         val text = typed ?: intent.getStringExtra(EXTRA_TEXT)
         // Stays the same when trying again, so that a reply is sent only once.
         val attemptId = intent.getStringExtra(EXTRA_ATTEMPT_ID) ?: UUID.randomUUID().toString()
-        if (typed != null) cancelMirroredNotification(context, deviceId, remoteId)
 
         val title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
         val deviceName = intent.getStringExtra(EXTRA_DEVICE_NAME).orEmpty()
+        val buttonTitle = intent.getStringExtra(EXTRA_BUTTON_TITLE).orEmpty()
         val builder = NotificationCompat.Builder(context, CHANNEL_MIRRORED)
             .setSmallIcon(R.drawable.ic_notification)
             .setSubText(deviceName)
@@ -548,6 +550,17 @@ object Notifications {
             builder.setSilent(true)
             show("Replying to $title", text)
         }
+        if (typed != null) {
+            // Since Android 15 one that was replied to cannot be cancelled until
+            // an update of it is on screen.
+            val answered = NotificationCompat.Builder(context, CHANNEL_MIRRORED)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(title)
+                .setLocalOnly(true)
+                .setSilent(true)
+                .setTimeoutAfter(ANSWERED_TIMEOUT_MS)
+            notifySafe(context, MIRRORED_ID, answered.build(), remoteTag(deviceId, remoteId))
+        }
         val action = NotificationAction(attemptId, messageId, buttonId, text)
         context.seloCore.actOnNotification(deviceId, action) { problem ->
             builder.setSilent(false)
@@ -559,21 +572,32 @@ object Notifications {
                 problem == null ->
                     NotificationManagerCompat.from(context).cancel(attemptId, PRESSED_ID)
                 else -> {
-                    val again = Intent(intent).apply {
+                    // Built fresh: copying an intent that carried RemoteInput keeps internal
+                    // ClipData state that crashes Android 15 when clipData is cleared.
+                    val again = Intent(context, NotificationActionReceiver::class.java).apply {
+                        setAction(ACTION_PRESS_BUTTON)
                         identifier = attemptId
+                        putExtra(EXTRA_DEVICE_ID, deviceId)
+                        putExtra(EXTRA_DEVICE_NAME, deviceName)
+                        putExtra(EXTRA_REMOTE_ID, remoteId)
+                        putExtra(EXTRA_MESSAGE_ID, messageId)
+                        putExtra(EXTRA_TITLE, title)
+                        putExtra(EXTRA_BUTTON_ID, buttonId)
+                        putExtra(EXTRA_BUTTON_TITLE, buttonTitle)
                         putExtra(EXTRA_ATTEMPT_ID, attemptId)
-                        putExtra(EXTRA_TEXT, text)
-                        clipData = null
+                        if (text != null) putExtra(EXTRA_TEXT, text)
                     }
                     val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                     builder.addAction(
                         0, "Try again", PendingIntent.getBroadcast(context, 0, again, flags),
                     )
                     if (text != null) {
-                        builder.addAction(0, "Copy", copyPendingIntent(context, text, attemptId.hashCode()))
+                        builder.addAction(
+                            0, "Copy", copyPendingIntent(context, text, PRESSED_ID, attemptId),
+                        )
                         show("Reply to $title", "$problem\n\n$text")
                     } else {
-                        show(intent.getStringExtra(EXTRA_BUTTON_TITLE).orEmpty(), problem)
+                        show(buttonTitle, problem)
                     }
                 }
             }
@@ -701,11 +725,14 @@ object Notifications {
         context: Context,
         text: String,
         notificationId: Int,
+        tag: String? = null,
     ): PendingIntent {
         val intent = Intent(context, NotificationActionReceiver::class.java).apply {
             action = ACTION_COPY_TEXT
+            if (tag != null) identifier = tag
             putExtra(EXTRA_TEXT, text)
             putExtra(EXTRA_NOTIFICATION_ID, notificationId)
+            if (tag != null) putExtra(EXTRA_NOTIFICATION_TAG, tag)
         }
         return PendingIntent.getBroadcast(
             context,
@@ -765,7 +792,8 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 cm.setPrimaryClip(ClipData.newPlainText("Selo", text))
                 Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
                 if (notificationId >= 0) {
-                    NotificationManagerCompat.from(context).cancel(notificationId)
+                    val tag = intent.getStringExtra(Notifications.EXTRA_NOTIFICATION_TAG)
+                    NotificationManagerCompat.from(context).cancel(tag, notificationId)
                 }
             }
         }
