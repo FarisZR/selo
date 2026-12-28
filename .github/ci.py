@@ -22,7 +22,7 @@ def checks(paths, full=False):
                "ios/Shared/Session.swift", "ios/Shared/History.swift", "ios/Shared/Outbox.swift"):
         ios.append("ubuntu-latest")
     if changed("ios/App/", "ios/Share/", "ios/Shared/", "ios/project.yml", "ios/Selo.entitlements",
-               "ios/native.sh", "ios/simulator.sh"):
+               "ios/native.sh", "ios/simulator.sh", ".github/workflows/ios.yml"):
         ios.append("macos-26")
 
     lint = []

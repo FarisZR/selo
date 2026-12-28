@@ -93,21 +93,28 @@ jobs:
   macos:
     needs: changes
     if: fromJSON(needs.changes.outputs.checks).mac
-    runs-on: macos-latest
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      RUSTFLAGS: -C opt-level=0 -C debuginfo=0
+      CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@v4
-      - name: Check Swift, scripts and release tests
-        run: |
-          python3 -B -m unittest discover -s macos/Tests -p 'test_*.py'
-          for script in macos/*.sh; do bash -n "$script"; done
-          swiftc -frontend -parse -D SPARKLE macos/*.swift macos/App/*.swift
       - uses: dtolnay/rust-toolchain@stable
-        if: fromJSON(needs.changes.outputs.checks).engine
       - uses: Swatinem/rust-cache@v2
-        if: fromJSON(needs.changes.outputs.checks).engine
-        with: *test-cache
-      - run: cargo test --locked -p selo-engine
-        if: fromJSON(needs.changes.outputs.checks).engine
+        with:
+          shared-key: macos-app
+          cache-on-failure: true
+      - name: Build, test transfers and launch the app and agent
+        run: macos/check.sh --launch
+      - name: Show launch diagnostics
+        if: failure()
+        run: test ! -f macos/build/launch.log || tail -80 macos/build/launch.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-screenshots
+          path: macos/build/screenshots/*.png
+          if-no-files-found: error
 
   windows:
     needs: changes

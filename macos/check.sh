@@ -20,6 +20,7 @@ case "$(uname -s):${1:-}" in
     *) echo 'Usage: macos/check.sh [--launch (macOS only)]' >&2; exit 2 ;;
 esac
 
+xcodebuild -version
 cargo test --locked -p selo-engine
 macos/build.sh
 export SELO_NATIVE_BUILT=1
