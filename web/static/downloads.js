@@ -49,7 +49,7 @@ function showSelection() {
             break;
         case 'iphone':
             suggest('iOS sideloading guide', '#iphone', byId('ipa').hidden ?
-                'iPhone beta · IPA coming soon.' : 'iPhone beta · Sideload only.');
+                'iOS beta · IPA coming soon.' : 'iOS beta · Sideload only.');
             break;
     }
 }

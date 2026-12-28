@@ -6,11 +6,12 @@
     <meta name="theme-color" content="#fcfcfe">
     <meta name="page-type" content="software">
     <meta name="site-kind" content="software">
-    <meta name="description" content="Send files between your devices with Selo, or receive them in your browser. Transfers are end-to-end encrypted, even across different networks.">
+    <meta name="description" content="Selo is an open source app for sending files between your devices. Transfers are end-to-end encrypted over Wi-Fi or mobile data.">
     <meta property="og:title" content="Selo · Send files between your devices">
-    <meta property="og:description" content="Send files between your devices, even on different networks. End-to-end encrypted, with no account needed.">
+    <meta property="og:description" content="Share files across Wi-Fi and mobile data with Selo. Open source and end-to-end encrypted.">
     <meta property="og:url" content="https://getselo.app/">
-    <meta property="og:image" content="https://getselo.app/devices.webp">
+    <meta property="og:image" content="https://getselo.app/mesh.png">
+    <meta property="og:image:alt" content="Selo on Android, macOS and iPhone alongside an iPad, a Windows PC and a Linux server">
     <meta name="referrer" content="no-referrer">
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; base-uri 'none'; object-src 'none'; form-action 'none'">
     <title>Selo · Send files between your devices</title>
@@ -57,7 +58,7 @@
             <div class="stage" id="main" tabindex="-1">
                 <div id="welcome">
                     <h1>Send files between<br>your devices</h1>
-                    <p>Selo connects your phone and computer, even on different networks. Transfers are end‑to‑end encrypted. No account needed.</p>
+                    <p>Selo connects your devices over Wi-Fi and mobile data. It’s open source, end‑to‑end encrypted and works without an account.</p>
                     <div class="choices">
                         <a class="button" id="install" href="#get">
                             <svg aria-hidden="true"><use href="#down"/></svg>
@@ -116,66 +117,65 @@
         <a id="return" class="button" href="#receive" hidden></a>
 
         <section class="wrap" id="about">
-            <h2>Selo, wherever you are</h2>
-            <p class="lead">Selo is an open source file transfer app. Pair your devices once with a QR code, then choose a file and tap a device to send it.</p>
+            <h2>A private mesh for your devices</h2>
+            <p class="lead">Scan a QR code to pair your phone and laptop. Add a tablet to either one and it can send files to both, even on a different network.</p>
+            <div class="mesh" role="group" aria-label="A Windows PC, a Linux server, two phones, a Mac and an iPad on the same mesh">
+                <svg viewBox="0 0 1000 418" aria-hidden="true">
+                    <defs>
+                        <marker id="arrow" markerUnits="userSpaceOnUse" markerWidth="32" markerHeight="32" refX="16" refY="16" orient="auto">
+                            <circle cx="16" cy="16" r="16" fill="#1856cd" stroke="none"/>
+                            <path d="M9 16h14m-6-6 6 6-6 6" stroke="white" stroke-width="2.5" stroke-dasharray="none"/>
+                        </marker>
+                    </defs>
+                    <path d="M89 0Q99 84 240 100M890 0Q833 87 711 68"/>
+                    <path class="photo" d="M103 162V99L89 0"/>
+                    <path class="sketch" d="M796 214Q796 155 785 137T706 114"/>
+                    <path class="report" d="M890 0L916 99V180"/>
+                </svg>
+                <div class="node pc">
+                    <img src="./windows.svg" width="24" height="24" loading="lazy" alt="">
+                    <div>Windows PC<small>Home Wi-Fi</small></div>
+                </div>
+                <div class="node server">
+                    <svg aria-hidden="true"><use href="#terminal"/></svg>
+                    <div>Linux server<small>AI agent</small></div>
+                </div>
+                <a class="laptop" href="./mac-transfers.png" target="_blank" rel="noopener" aria-label="Enlarge the macOS screenshot">
+                    <img src="./mac-transfers.png" width="920" height="660" loading="lazy" alt="A video arriving on a Mac from a Pixel 9">
+                </a>
+                <div class="tablet" role="img" aria-label="Lake illustration on an iPad">
+                    <span>Lake District</span>
+                    <img src="./lake.svg" width="1672" height="680" loading="lazy" alt="">
+                </div>
+                <a class="handset pixel" href="./android-home.png" target="_blank" rel="noopener" aria-label="Enlarge the Android screenshot">
+                    <img src="./android-home.png" width="540" height="1212" loading="lazy" alt="Selo on Android with two connected computers">
+                </a>
+                <a class="handset ios" href="./ios-devices.png" target="_blank" rel="noopener" aria-label="Enlarge the iPhone screenshot">
+                    <img src="./ios-devices.png" width="1206" height="2622" loading="lazy" alt="Selo on iPhone sending a movie to a ThinkPad">
+                </a>
+            </div>
             <fieldset class="examples">
-                <legend class="sr">Show a transfer on the map</legend>
+                <legend class="sr">Highlight a transfer in the mesh</legend>
                 <label>
                     <input type="radio" name="example" value="photo" checked>
                     <svg aria-hidden="true"><use href="#photo"/></svg>
-                    <strong>Phone to laptop</strong>
-                    <span>Send a photo from the train. If your laptop is asleep at home, Selo waits until it wakes up.</span>
+                    <strong>Android to Windows</strong>
+                    <span>Send photos over mobile data on the way home. Selo waits if your PC is asleep.</span>
                 </label>
                 <label>
                     <input type="radio" name="example" value="sketch">
                     <svg aria-hidden="true"><use href="#pen"/></svg>
-                    <strong>Tablet to laptop</strong>
-                    <span>Start a sketch on your tablet and send it to your laptop for the finishing touches.</span>
+                    <strong>iPad to Mac</strong>
+                    <span>Draw on your iPad, then send the illustration to your Mac from the share sheet.</span>
                 </label>
                 <label>
                     <input type="radio" name="example" value="report">
                     <svg aria-hidden="true"><use href="#terminal"/></svg>
-                    <strong>Server to phone</strong>
-                    <span>An agent on a paired server can send you a report the moment it’s ready.</span>
-                    <code>selo send -d Phone report.pdf</code>
+                    <strong>Server to iPhone</strong>
+                    <span>Open Selo to get a report from an AI agent on your paired server.</span>
+                    <code>selo send -d iPhone report.pdf</code>
                 </label>
             </fieldset>
-            <div class="map" role="img" aria-label="Your laptop, phone, tablet and server can all send files to each other.">
-                <img src="./devices.webp" width="1254" height="1254" loading="lazy" alt="">
-                <svg viewBox="0 0 600 600" aria-hidden="true">
-                    <defs>
-                        <marker id="arrow" markerWidth="6" markerHeight="8" refX="5" refY="4" orient="auto">
-                            <path d="M1 1 5 4 1 7" fill="none" stroke="#1856cd" stroke-width="1.3" stroke-dasharray="none"/>
-                        </marker>
-                    </defs>
-                    <path d="M241 242 351 381M358 245 250 375M286 475Q314 485 337 475"/>
-                    <path class="photo" d="M395 114Q338 77 288 114"/>
-                    <path class="sketch" d="M105 378Q73 331 105 285"/>
-                    <path class="report" d="M468 381Q504 333 468 284"/>
-                </svg>
-                <span class="photo"><svg aria-hidden="true"><use href="#photo"/></svg>Lake.jpg</span>
-                <span class="sketch"><svg aria-hidden="true"><use href="#pen"/></svg>Sketch.png</span>
-                <span class="report"><svg aria-hidden="true"><use href="#terminal"/></svg>report.pdf</span>
-            </div>
-        </section>
-
-        <section class="wrap" id="sharing">
-            <div>
-                <h2>Two ways to share files</h2>
-                <section>
-                    <h3>Between your own devices</h3>
-                    <p>Open <strong>Add device</strong> and scan the pairing code. Your new device joins the others you’ve paired. Files arrive automatically, so only pair devices you trust.</p>
-                </section>
-                <section>
-                    <h3>One-time transfers</h3>
-                    <p>Choose <a class="link" href="#receive">Receive files</a> to get a one-time code without installing Selo or pairing devices. The code expires after 10 minutes. Anyone with the code can send, so keep it private.</p>
-                </section>
-                <a class="link" href="#get">Find Selo for your device <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></a>
-            </div>
-            <div class="devices">
-                <img class="desktop" src="./gnome-extension.png" width="1200" height="720" loading="lazy" alt="Selo in GNOME Quick Settings, receiving vacation photos from a Pixel 9">
-                <img class="phone" src="./android-home.png" width="540" height="1212" loading="lazy" alt="Selo on Android showing paired computers and recent transfers">
-            </div>
         </section>
 
         <section class="wrap" id="how" hidden>
@@ -199,21 +199,29 @@
             <div class="wrap">
                 <div>
                     <h2><span>End-to-end</span> encryption</h2>
-                    <p class="lead">Selo encrypts each file and its name before they leave your device. Only the sender and recipient can read them, even when the file travels through a relay.</p>
+                    <p class="lead">Selo encrypts each file and its name before they leave your device. Only the sender and recipient can read them.</p>
                 </div>
                 <section id="routes" aria-label="Connection examples">
-                    <fieldset>
+                    <fieldset class="switch">
                         <legend class="sr">Compare transfer paths</legend>
                         <label><input type="radio" name="route" value="browser">To this browser</label>
                         <label><input type="radio" name="route" value="direct" checked>Between apps</label>
                     </fieldset>
                     <figure class="route" aria-label="Encrypted connection">
-                        <div class="endpoint" id="sender">Selo for iOS</div>
+                        <div class="endpoint">
+                            <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="11" y="3" width="26" height="42" rx="5"/><path d="M21 40h6"/></svg>
+                            <span id="sender">Selo for Android</span>
+                        </div>
                         <div class="line"><svg aria-hidden="true"><use href="#lock"/></svg></div>
-                        <div class="endpoint relay">iroh relay</div>
+                        <div class="endpoint relay">
+                            <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="4" y="7" width="40" height="14" rx="3"/><rect x="4" y="27" width="40" height="14" rx="3"/><path d="M11 14h2m-2 20h2m18-20h6m-6 20h6"/></svg>
+                            iroh relay
+                        </div>
                         <div class="line relay"><svg aria-hidden="true"><use href="#lock"/></svg></div>
                         <div class="endpoint">
-                            <span class="relay">Web browser</span><span class="direct" id="recipient">Selo for macOS</span>
+                            <svg class="direct" viewBox="0 0 48 48" aria-hidden="true"><rect x="6" y="8" width="36" height="26" rx="3"/><path d="M2 39h44"/></svg>
+                            <svg class="relay" viewBox="0 0 48 48" aria-hidden="true"><rect x="3" y="7" width="42" height="34" rx="4"/><path d="M3 18h42M10 12.5h.1m5 0h.1"/></svg>
+                            <span class="relay">Web browser</span><span class="direct" id="recipient">Selo for Windows</span>
                         </div>
                     </figure>
                     <div class="explanation" aria-live="polite">
@@ -227,6 +235,59 @@
                         </div>
                     </div>
                 </section>
+                <p class="source">Selo is open source under the MIT license. <a class="link" href="https://github.com/FarisZR/selo" target="_blank" rel="noopener">Read the code on GitHub</a></p>
+            </div>
+        </section>
+
+        <section class="wrap" id="sharing">
+            <div>
+                <h2>One-time transfers</h2>
+                <p class="lead">Send a file to a borrowed laptop without installing Selo or pairing it. Open the receiver here, then scan the code with Selo on your phone.</p>
+                <p>You can also share the link privately. It accepts one transfer and expires after 10 minutes. The laptop stays outside your mesh.</p>
+                <a class="button" href="#receive">
+                    <svg aria-hidden="true"><use href="#down"/></svg>
+                    Receive in this browser
+                </a>
+                <p class="note">Web transfers always use a <a class="link" href="#privacy" id="relay-info">relay</a> and need internet access.</p>
+            </div>
+            <div class="once">
+                <img class="handset" src="./ios-once.png" width="1206" height="2622" loading="lazy" alt="One-time transfer in the iOS beta, showing Choose files, Scan to send and Paste link">
+            </div>
+        </section>
+
+        <section id="integration">
+            <div class="wrap">
+                <h2>At home on GNOME and KDE</h2>
+                <p class="lead">Send a file straight from your file manager. Sync your clipboard, mirror Android notifications or let Selo mute your computer when a call comes in.</p>
+                <fieldset class="switch">
+                    <legend class="sr">Explore Linux desktop integration</legend>
+                    <label><input type="radio" name="desktop" value="gnome" checked><img src="./gnome-icon.svg" loading="lazy" width="19" height="22" alt="">GNOME</label>
+                    <label><input type="radio" name="desktop" value="kde"><img src="./kde.svg" loading="lazy" width="22" height="22" alt="">KDE Plasma</label>
+                </fieldset>
+                <div class="features" aria-live="polite">
+                    <div class="gnome">
+                        <h3>Quick Settings</h3>
+                        <p>Pick a device, send your clipboard or check an incoming transfer from the top bar.</p>
+                        <h3>Files</h3>
+                        <p>Right-click a file in Nautilus and choose a paired device from the menu.</p>
+                    </div>
+                    <div class="kde">
+                        <h3>Plasma system tray</h3>
+                        <p>Send files or text to one device or all of them. Track progress and cancel transfers from the panel.</p>
+                        <h3>Dolphin</h3>
+                        <p>Right-click files or folders, choose <strong>Send with Selo…</strong> and pick a device.</p>
+                        <p class="note">Plasma 6.4+ integration is coming in a future release.</p>
+                    </div>
+                    <a class="link" href="#linux">Install on Linux <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></a>
+                </div>
+                <div class="desktops">
+                    <a class="gnome" href="./gnome-extension.png" target="_blank" rel="noopener" aria-label="View full-size GNOME screenshot">
+                        <img src="./gnome-extension.png" width="1200" height="720" loading="lazy" alt="GNOME Quick Settings receiving vacation photos from a Pixel 9, alongside a mirrored message and incoming call">
+                    </a>
+                    <a class="kde" href="./kde-plasma.png" target="_blank" rel="noopener" aria-label="View full-size KDE Plasma screenshot">
+                        <img src="./kde-plasma.png" width="800" height="640" loading="lazy" alt="Two paired devices and their transfers in the Selo panel on KDE Plasma">
+                    </a>
+                </div>
             </div>
         </section>
 
@@ -238,12 +299,12 @@
                     <p>A relay can see connection details such as IP addresses, timing and how much data passes through. It can’t read the file or its name. It forwards encrypted packets without keeping a copy of your file. <a class="link" href="https://docs.iroh.computer/about/faq" target="_blank" rel="noopener">Read about iroh relays</a>.</p>
                 </details>
                 <details>
-                    <summary>Where do my files go?</summary>
+                    <summary>Where does the browser save files?</summary>
                     <p>Selo saves files in this browser’s storage. Download each one, then choose <strong>Clear files and receive again</strong>, especially on a shared computer. Otherwise Selo clears its copy when you next open the receiver after 24 hours. Your downloads stay on the computer.</p>
                 </details>
                 <details>
-                    <summary>What if the connection drops?</summary>
-                    <p>Leave this tab open or choose <strong>Receive files</strong> again in the same browser within 24 hours. Only the original sender can resume the same transfer. Clearing site data removes your progress.</p>
+                    <summary>What if a transfer stops?</summary>
+                    <p>Paired devices pick up where they left off when they reconnect. For a web transfer, leave this tab open or choose <strong>Receive files</strong> again in the same browser within 24 hours. Only the original sender can resume the same transfer. Clearing site data removes your progress.</p>
                 </details>
                 <details>
                     <summary>Does a one-time transfer pair my devices?</summary>
@@ -251,7 +312,7 @@
                 </details>
                 <details>
                     <summary>How do I pair my own devices?</summary>
-                    <p>Choose <strong>Add device</strong> in both apps. On your phone, tap <strong>Scan code</strong> and scan the pairing code in the desktop app. This adds the new device to your whole Selo network, so only pair devices you trust.</p>
+                    <p>Choose <strong>Add device</strong> in both apps. On your phone, tap <strong>Scan code</strong> and scan the pairing code in the desktop app. The new device joins your whole mesh. Files arrive automatically, so only pair devices you trust.</p>
                 </details>
                 <details>
                     <summary>What else can I share after pairing?</summary>
@@ -259,7 +320,7 @@
                 </details>
                 <details>
                     <summary>Can I use my own relay?</summary>
-                    <p>The web receiver uses public iroh relays. In the apps, look for <strong>Relay</strong> in Windows settings or <strong>Relay server</strong> in Android and macOS settings or Linux preferences. The other device can still use its own relay.</p>
+                    <p>The web receiver uses public iroh relays. In the apps, look for <strong>Relay</strong> in Windows settings or <strong>Relay server</strong> in Android, iOS and macOS settings or Linux preferences. The other device can still use its own relay.</p>
                 </details>
             </div>
         </section>
@@ -297,7 +358,7 @@
                             <code>flatpak install --user https://flatpak.fariszr.com/selo.flatpakref</code>
                             <code>flatpak run io.github.fariszr.Selo</code>
                         </div>
-                        <p>On GNOME, send files from Quick Settings. The KDE Plasma tray icon and Dolphin menu are coming in a future release.</p>
+                        <p>See how Selo works with <a class="link" href="#integration">GNOME and KDE Plasma</a>. The Plasma widget and Dolphin menu are coming in a future release.</p>
                     </div>
                 </details>
                 <details id="android">
@@ -326,8 +387,8 @@
                 </details>
                 <details id="iphone">
                     <summary class="platform">
-                        <strong><img loading="lazy" src="./apple.svg" width="26" height="26" alt="">iPhone <small>Beta</small></strong>
-                        <span>iOS 26+ · Sideload only</span>
+                        <strong><img loading="lazy" src="./apple.svg" width="26" height="26" alt="">iPhone &amp; iPad <small>Beta</small></strong>
+                        <span>iOS or iPadOS 26+ · Sideload only</span>
                         <span>IPA guide</span>
                     </summary>
                     <div class="guide">
@@ -335,8 +396,8 @@
                         <a class="button" id="ipa" hidden><svg aria-hidden="true"><use href="#down"/></svg>Download IPA</a>
                         <p><span id="ipa-status">The IPA is coming soon. </span>These AltStore Classic steps are still untested.</p>
                         <ol>
-                            <li>Set up AltStore Classic on your iPhone using the guide for <a class="link" href="https://faq.altstore.io/altstore-classic/how-to-install-altstore-macos" target="_blank" rel="noopener">Mac</a> or <a class="link" href="https://faq.altstore.io/altstore-classic/how-to-install-altstore-windows" target="_blank" rel="noopener">Windows</a>.</li>
-                            <li>Save the IPA in Files on your iPhone. Keep AltServer running on your computer and connect your phone by USB or over the same Wi-Fi.</li>
+                            <li>Set up AltStore Classic on your iPhone or iPad using the guide for <a class="link" href="https://faq.altstore.io/altstore-classic/how-to-install-altstore-macos" target="_blank" rel="noopener">Mac</a> or <a class="link" href="https://faq.altstore.io/altstore-classic/how-to-install-altstore-windows" target="_blank" rel="noopener">Windows</a>.</li>
+                            <li>Save the IPA in Files on your device. Keep AltServer running on your computer and connect your phone by USB or over the same Wi-Fi.</li>
                             <li>In AltStore, open <strong>My Apps</strong>, tap <strong>+</strong> and choose the IPA. Keep the Share extension if asked.</li>
                         </ol>
                         <p>With a free Apple account, <a class="link" href="https://faq.altstore.io/altstore-classic/your-altstore" target="_blank" rel="noopener">refresh the app</a> at least once a week.</p>

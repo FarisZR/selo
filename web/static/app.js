@@ -220,6 +220,10 @@ function closeReceiver() {
 }
 
 const homeTitle = document.title;
+for (const link of document.querySelectorAll('.secure, #relay-info')) {
+    link.onclick = () => { $('#routes input[value="browser"]').checked = true; };
+}
+
 function navigate() {
     const receive = location.hash === '#receive';
     if (!receive && location.hash && location.hash !== '#home') return;

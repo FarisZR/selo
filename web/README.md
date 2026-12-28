@@ -49,12 +49,21 @@ and release lookup failures. Update the filenames in `static/_worker.js`
 if packaging changes. Test the Share extension with the first iPhone IPA
 before removing the preview notice.
 
-## Artwork
+## Screenshots and artwork
 
 `static/lake.svg` is a five-colour vector trace of the original lake
 illustration. Scale it by width and anchor the water to the bottom.
-`static/devices.webp` contains the four device illustrations in a square
-grid. The map draws the transfer paths separately.
+The mesh uses the same illustration as a sample document on the iPad.
+The device frames and transfer paths are CSS and SVG. Select a transfer
+example to trace it. The Linux section switches between GNOME and KDE
+Plasma. Both controls work without JavaScript.
+
+The build copies the Android and GNOME images from `docs/assets`.
+The KDE screenshot is from `docs/assets/kde-plasma.png` at `f755b38`.
+The iPhone screens are `Devices.png` and `OneTime.png` from the iOS
+simulator at `0338c91`. The Mac screen is `transfers.png` from the
+macOS 26 screenshot run at `9c16e43`. Use demo data for new captures.
+`static/mesh.png` is the 1200 × 630 link preview of the device group.
 
 The platform marks are served locally. See [icon credits](static/icons-credits.json)
 for sources and licenses. Product names and logos are trademarks of their owners.
