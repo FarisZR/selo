@@ -509,7 +509,9 @@ object Notifications {
         val pending = PendingIntent.getBroadcast(
             context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or mutability,
         )
+        // Nobody may answer for the user on a locked device that lies around.
         val action = NotificationCompat.Action.Builder(0, button.title, pending)
+            .setAuthenticationRequired(true)
         if (button.reply) {
             action.addRemoteInput(RemoteInput.Builder(KEY_REPLY).setLabel(button.title).build())
         }

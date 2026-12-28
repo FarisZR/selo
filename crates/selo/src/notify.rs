@@ -102,6 +102,8 @@ struct Press {
     title: String,
     button: String,
     action: NotificationAction,
+    /// What says that it failed, until the next try is over.
+    shown: Option<u32>,
 }
 
 enum Subject {
@@ -385,8 +387,13 @@ impl Notifier {
             tokio::select! {
                 Some(signal) = invoked.next() => {
                     let args = signal.args()?;
-                    let token = tokens.next().now_or_never().flatten();
-                    let token = token.and_then(|t| Some(t.args().ok()?.token.clone()));
+                    let mut token = None;
+                    while let Some(Some(signal)) = tokens.next().now_or_never() {
+                        let issued = signal.args()?;
+                        if issued.id == args.id {
+                            token = Some(issued.token.clone());
+                        }
+                    }
                     self.clicked(args.id, &args.action, token).await;
                 }
                 Some(signal) = replied.next() => {
@@ -424,9 +431,10 @@ impl Notifier {
             self.act(subject, action).await;
         } else if let Some(press) = self.failed.lock().await.remove(&id) {
             match (action, &press.action.text) {
-                ("retry", _) => self.press(press),
+                ("default" | "retry", _) => self.press(press),
                 ("copy", Some(text)) => {
                     let _ = Service::copy_requested(self.service.signal_emitter(), text).await;
+                    self.close(Some(id)).await;
                 }
                 _ => {}
             }
@@ -477,7 +485,7 @@ impl Notifier {
 
     /// Has the device that a notification came from press its button, and
     /// says how that went. It can take a minute if it has to be woken.
-    fn press(self: &Arc<Self>, press: Press) {
+    fn press(self: &Arc<Self>, mut press: Press) {
         let this = self.clone();
         tokio::spawn(async move {
             let text = press.action.text.as_deref();
@@ -485,22 +493,24 @@ impl Notifier {
                 .engine
                 .act_on_notification(press.peer, press.action.clone());
             tokio::pin!(act);
-            let mut shown = None;
+            let mut shown = press.shown;
             let result = tokio::select! {
                 result = &mut act => result,
                 () = tokio::time::sleep(QUICK) => {
                     let summary = format!("Waiting for {}", press.peer_name);
+                    this.close(shown).await;
                     shown = this.show(0, &summary, text.unwrap_or(&press.button), &[]).await;
                     act.await
                 }
             };
-            let replaces = shown.unwrap_or(0);
+            // Not replaced: Plasma ignores that for one that has timed out.
+            this.close(shown).await;
             match (result, text) {
-                (Ok(()), None) => this.close(shown).await,
+                (Ok(()), None) => {}
                 (Ok(()), Some(text)) => {
                     let summary = format!("Reply to {} sent", press.title);
                     let hints = HashMap::from([("transient", true.into())]);
-                    this.show_with(replaces, &summary, text, &[], hints).await;
+                    this.show_with(0, &summary, text, &[], hints).await;
                 }
                 (Err(e), text) => {
                     let summary = match text {
@@ -512,17 +522,17 @@ impl Notifier {
                         .flatten()
                         .collect::<Vec<_>>()
                         .join("\n");
-                    let mut actions = vec!["retry", "Try again"];
+                    // A click on the text itself is the default action.
+                    let mut actions = vec!["default", "Try again", "retry", "Try again"];
                     if text.is_some() {
                         actions.extend(["copy", "Copy"]);
                     }
-                    // Critical: stays on screen, as the text is only kept here.
-                    let hints = HashMap::from([("urgency", 2u8.into())]);
+                    // Critical stays on screen, and resident is not cleared
+                    // with the others: the text is only kept here.
+                    let hints = HashMap::from([("urgency", 2u8.into()), ("resident", true.into())]);
                     let mut failed = this.failed.lock().await;
-                    if let Some(id) = this
-                        .show_with(replaces, &summary, &body, &actions, hints)
-                        .await
-                    {
+                    if let Some(id) = this.show_with(0, &summary, &body, &actions, hints).await {
+                        press.shown = Some(id);
                         failed.insert(id, press);
                     }
                 }
@@ -655,6 +665,7 @@ fn press(event: &NotificationEvent, button: &NotificationButton, text: Option<St
         title: remote_text(&n.app, &n.title, "", "").0.into(),
         button: button.title.clone(),
         action: NotificationAction::new(n, button, text),
+        shown: None,
     }
 }
 

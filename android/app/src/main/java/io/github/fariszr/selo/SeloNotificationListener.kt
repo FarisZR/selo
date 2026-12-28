@@ -61,7 +61,8 @@ class SeloNotificationListener : NotificationListenerService() {
 
     override fun onListenerDisconnected() {
         if (instance === this) instance = null
-        seloCore.offerNotificationActions(isAccessGranted(this))
+        // Withdrawn access: the setting itself changes a moment later.
+        seloCore.offerNotificationActions(false)
     }
 
     override fun onDestroy() {
