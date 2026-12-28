@@ -411,16 +411,17 @@ object Notifications {
         notifySafe(context, resultNotificationId("relay"), alert.build())
     }
 
-    fun showClipboardReceived(context: Context, fromName: String, text: String) {
+    /** [text] is null for an image. */
+    fun showClipboardReceived(context: Context, fromName: String, text: String?) {
         if (!canPost(context)) return
         val builder = NotificationCompat.Builder(context, CHANNEL_CLIPBOARD)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("Clipboard from $fromName")
-            .setContentText(text)
+            .setContentText(text ?: "Image")
             .setSilent(true)
             .setTimeoutAfter(CLIPBOARD_TIMEOUT_MS)
             .setAutoCancel(true)
-        if (text.length <= MAX_COPY_CHARS) {
+        if (text != null && text.length <= MAX_COPY_CHARS) {
             val copyPi = copyPendingIntent(context, text, CLIPBOARD_ID)
             builder.setContentIntent(copyPi).addAction(0, "Copy", copyPi)
         }

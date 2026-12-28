@@ -19,6 +19,7 @@ import android.webkit.MimeTypeMap
 import io.github.fariszr.selo.engine.CallAlert
 import io.github.fariszr.selo.engine.CallEvent
 import io.github.fariszr.selo.engine.ClipboardEvent
+import io.github.fariszr.selo.engine.ClipboardImageEvent
 import io.github.fariszr.selo.engine.Device
 import io.github.fariszr.selo.engine.DeviceKind
 import io.github.fariszr.selo.engine.Features
@@ -429,6 +430,15 @@ class Core(context: Context) {
             )
         }
 
+        override fun onClipboardImage(event: ClipboardImageEvent) {
+            ClipboardSync.applyRemoteImage(
+                appContext,
+                event.deviceName,
+                File(event.path),
+                appInForeground = isForeground(),
+            )
+        }
+
         override fun onNotification(event: NotificationEvent) {
             Notifications.showMirroredNotification(
                 appContext,
@@ -662,13 +672,12 @@ class Core(context: Context) {
         }
     }
 
-    /** Shares [text] with [deviceIds], or with every device, reporting whether at least one peer received it. */
+    /** [send] returns how many devices received it. Reports whether at least one did. */
     fun pushClipboard(
-        text: String,
         explicit: Boolean,
-        deviceIds: List<String>? = null,
-        keepAliveService: Boolean = false,
-        onResult: (Boolean) -> Unit = {},
+        keepAliveService: Boolean,
+        onResult: (Boolean) -> Unit,
+        send: (Selo) -> UInt,
     ) {
         pendingWork.incrementAndGet()
         if (keepAliveService && !keepingConnections) {
@@ -682,7 +691,7 @@ class Core(context: Context) {
             try {
                 withEngine("clipboard") { selo ->
                     markBurst()
-                    delivered = selo.pushClipboardNow(text, deviceIds, explicit) > 0u
+                    delivered = send(selo) > 0u
                 }
                 if (explicit && !delivered) {
                     Notifications.showSendFailed(appContext, null, "Could not reach your devices")
@@ -1039,8 +1048,10 @@ class Core(context: Context) {
     }
 
     companion object {
+        /** What a device can make use of as long as the engine has not told otherwise. */
+        val BASIC_CONTENT = listOf("file", "text", "clipboard", "notification", "call")
         /** What this app can make use of. Others send only this. */
-        val CONTENT = listOf("file", "text", "clipboard", "notification", "call")
+        val CONTENT = BASIC_CONTENT + "clipboard_image"
 
         private val nativeInitialized = AtomicBoolean(false)
 
@@ -1113,7 +1124,7 @@ class Core(context: Context) {
                                     notifications = obj.optBoolean("shareNotifications", true),
                                     calls = obj.optBoolean("shareCalls", true),
                                 ),
-                                receives = obj.optString("receives", CONTENT.joinToString(" ")).split(' '),
+                                receives = obj.optString("receives", BASIC_CONTENT.joinToString(" ")).split(' '),
                             )
                         )
                     }

@@ -45,13 +45,7 @@ class ClipboardCaptureActivity : ComponentActivity() {
                     }
                 },
             )
-            val message = when (status) {
-                ClipboardSync.ReadStatus.Sent -> "Sending clipboard..."
-                ClipboardSync.ReadStatus.Empty -> "Clipboard is empty"
-                ClipboardSync.ReadStatus.Sensitive -> "Private clipboard not sent"
-                ClipboardSync.ReadStatus.TooLarge -> "Clipboard text is too long"
-            }
-            Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, status.message, Toast.LENGTH_SHORT).show()
             finish()
         }
     }

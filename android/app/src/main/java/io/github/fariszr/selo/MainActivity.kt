@@ -238,11 +238,10 @@ class MainActivity : ComponentActivity() {
                                     }
                                 },
                             )
-                            val msg = when (status) {
-                                ClipboardSync.ReadStatus.Sent -> "Sending clipboard to ${device.name}..."
-                                ClipboardSync.ReadStatus.Empty -> "Clipboard is empty"
-                                ClipboardSync.ReadStatus.Sensitive -> "Private clipboard not sent"
-                                ClipboardSync.ReadStatus.TooLarge -> "Clipboard text is too long"
+                            val msg = if (status == ClipboardSync.ReadStatus.Sent) {
+                                "Sending clipboard to ${device.name}..."
+                            } else {
+                                status.message
                             }
                             Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
                         },
@@ -262,13 +261,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                 },
                             )
-                            val msg = when (status) {
-                                ClipboardSync.ReadStatus.Sent -> "Sending clipboard..."
-                                ClipboardSync.ReadStatus.Empty -> "Clipboard is empty"
-                                ClipboardSync.ReadStatus.Sensitive -> "Private clipboard not sent"
-                                ClipboardSync.ReadStatus.TooLarge -> "Clipboard text is too long"
-                            }
-                            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                            Toast.makeText(this@MainActivity, status.message, Toast.LENGTH_SHORT).show()
                         },
                         onDeviceFeaturesChange = { device, updated ->
                             scope.launch {
