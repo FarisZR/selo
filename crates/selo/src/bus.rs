@@ -224,10 +224,11 @@ impl Service {
         let peers = self.engine.peers().into_iter();
         peers
             .filter_map(|p| {
+                let takes = p.receives.contains(content::RING);
                 let ring = match p.ring {
-                    Some(ring) => (ring.on, ring.failed, ring.note),
-                    None if p.receives.contains(content::RING) => Default::default(),
-                    None => return None,
+                    Some(ring) if ring.on || takes => (ring.on, ring.failed, ring.note),
+                    None if takes => Default::default(),
+                    _ => return None,
                 };
                 Some((p.id.to_string(), ring))
             })

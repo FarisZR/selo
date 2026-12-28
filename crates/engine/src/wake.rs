@@ -11,7 +11,7 @@ use ring::{
     signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair},
 };
 
-use crate::proto::{TOPIC_CALL, TOPIC_RING, WakeTarget};
+use crate::proto::{TOPIC_CALL, TOPIC_RING, TOPIC_RING_STOP, WakeTarget};
 
 /// A push service keeps an undelivered wake-up this long, so a phone that was
 /// switched off still collects its files when it comes back.
@@ -85,7 +85,7 @@ fn request(
     if url.scheme() != "https" {
         bail!("push address is not https");
     }
-    let ttl = if matches!(topic, TOPIC_CALL | TOPIC_RING) {
+    let ttl = if matches!(topic, TOPIC_CALL | TOPIC_RING | TOPIC_RING_STOP) {
         CALL_TTL_SECS
     } else {
         TTL_SECS
@@ -279,6 +279,10 @@ mod tests {
         assert_eq!(
             headers(TOPIC_RING, Urgency::High),
             ["selo-ring", "60", "high"]
+        );
+        assert_eq!(
+            headers(TOPIC_RING_STOP, Urgency::High),
+            ["selo-ring-stop", "60", "high"]
         );
     }
 

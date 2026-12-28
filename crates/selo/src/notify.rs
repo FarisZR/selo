@@ -295,8 +295,19 @@ impl Notifier {
     /// Tells how it goes with devices that were asked to ring, as whoever
     /// asked is listening for them rather than watching a window.
     pub async fn rings(&self) {
+        let peers = self.engine.peers();
         let mut rings = self.rings.lock().await;
-        for peer in self.engine.peers() {
+        let gone: Vec<_> = rings
+            .keys()
+            .copied()
+            .filter(|id| !peers.iter().any(|p| p.id == *id))
+            .collect();
+        for peer in gone {
+            if let Some((id, _)) = rings.remove(&peer) {
+                self.close(Some(id)).await;
+            }
+        }
+        for peer in peers {
             let Some(status) = peer.ring else {
                 rings.remove(&peer.id);
                 continue;
@@ -349,6 +360,7 @@ impl Notifier {
                     }
                     self.open.lock().await.remove(&id);
                     self.calls.lock().await.retain(|_, shown| *shown != id);
+                    self.rings.lock().await.retain(|_, (shown, _)| *shown != id);
                     let remote = self.take_mirrored(id).await;
                     if reason == DISMISSED && let Some(((peer, id), _)) = remote {
                         self.engine.dismiss_notification(peer, id);

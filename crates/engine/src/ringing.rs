@@ -1,7 +1,12 @@
 //! Rings a device so that someone can find it. The device that asks keeps
 //! track of how that goes, so every client shows the same without its own logic.
 
-use std::{collections::HashMap, sync::Arc, sync::Mutex, time::Duration};
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::Arc,
+    sync::Mutex,
+    time::Duration,
+};
 
 use anyhow::Result;
 use iroh::EndpointId;
@@ -29,7 +34,33 @@ const MAX_AGE_MS: u64 = 2 * 60 * 1000;
 const NO_ANSWER: &str = "Could not ring. It may be off or offline.";
 
 #[derive(Default)]
-pub(crate) struct Rings(Mutex<HashMap<EndpointId, Asked>>);
+pub(crate) struct Rings(Mutex<RingState>);
+
+#[derive(Default)]
+struct RingState {
+    asked: HashMap<EndpointId, Asked>,
+    /// Superseded or stopped request IDs, so a late start report cannot revive them.
+    ended: HashMap<EndpointId, VecDeque<String>>,
+}
+
+impl RingState {
+    fn remember_ended(&mut self, peer: EndpointId, id: String) {
+        let ids = self.ended.entry(peer).or_default();
+        if ids.iter().any(|seen| seen == &id) {
+            return;
+        }
+        if ids.len() >= 16 {
+            ids.pop_front();
+        }
+        ids.push_back(id);
+    }
+
+    fn was_ended(&self, peer: &EndpointId, id: &str) -> bool {
+        self.ended
+            .get(peer)
+            .is_some_and(|ids| ids.iter().any(|seen| seen == id))
+    }
+}
 
 struct Asked {
     id: String,
@@ -53,13 +84,13 @@ impl Engine {
         let id = if on {
             self.inner.check_takes(&[peer], content::RING)?;
             let id = new_id();
-            self.inner.track_ring(peer, |_| {
+            self.inner.track_ring(peer, |_, _| {
                 Some((id.clone(), Phase::Waiting, "Asking it to ring".into()))
             });
             id
         } else {
             let mut rings = self.inner.rings.0.lock().unwrap();
-            let Some(asked) = rings.get_mut(&peer).filter(|a| a.status.on) else {
+            let Some(asked) = rings.asked.get_mut(&peer).filter(|a| a.status.on) else {
                 return Ok(());
             };
             asked.status.failed = false;
@@ -102,7 +133,7 @@ impl Engine {
             if let Err(e) = delivered {
                 info!(peer = %peer.fmt_short(), on, "ring request not delivered: {e:#}");
                 let refused = e.is::<Refused>().then(|| e.to_string());
-                inner.ring_undelivered(peer, &id, refused);
+                inner.ring_undelivered(peer, &id, on, refused);
             }
         });
         Ok(())
@@ -135,19 +166,28 @@ impl Inner {
     /// What to show for `peer`, if it was asked to ring lately.
     pub fn ring_status(&self, peer: &EndpointId) -> Option<RingStatus> {
         let rings = self.rings.0.lock().unwrap();
-        rings.get(peer).map(|asked| asked.status.clone())
+        rings.asked.get(peer).map(|asked| asked.status.clone())
     }
 
     /// Moves on to the id, phase and note that `next` returns, if any.
     fn track_ring(
         self: &Arc<Self>,
         peer: EndpointId,
-        next: impl FnOnce(Option<&Asked>) -> Option<(String, Phase, String)>,
+        next: impl FnOnce(Option<&Asked>, &RingState) -> Option<(String, Phase, String)>,
     ) {
         let mut rings = self.rings.0.lock().unwrap();
-        let Some((id, phase, note)) = next(rings.get(&peer)) else {
+        let Some((id, phase, note)) = next(rings.asked.get(&peer), &rings) else {
             return;
         };
+        if let Some(prev) = rings.asked.get(&peer)
+            && prev.id != id
+        {
+            let prev_id = prev.id.clone();
+            rings.remember_ended(peer, prev_id);
+        }
+        if phase == Phase::Stopped {
+            rings.remember_ended(peer, id.clone());
+        }
         let timeout = match phase {
             Phase::Waiting => ANSWER_TIMEOUT,
             Phase::Ringing => RING_TIMEOUT,
@@ -173,7 +213,7 @@ impl Inner {
             status,
             _expiry: AbortOnDropHandle::new(expiry),
         };
-        rings.insert(peer, asked);
+        rings.asked.insert(peer, asked);
         drop(rings);
         self.emit(Event::PeersChanged);
     }
@@ -185,36 +225,44 @@ impl Inner {
             Phase::Ringing => (Phase::Stopped, "Stopped ringing"),
             Phase::Stopped | Phase::Failed => {
                 let mut rings = self.rings.0.lock().unwrap();
-                if current(rings.get(&peer)) {
-                    rings.remove(&peer);
+                if current(rings.asked.get(&peer)) {
+                    rings.asked.remove(&peer);
                     drop(rings);
                     self.emit(Event::PeersChanged);
                 }
                 return;
             }
         };
-        self.track_ring(peer, |now| {
+        self.track_ring(peer, |now, _| {
             current(now).then(|| (id.clone(), next, note.into()))
         });
     }
 
-    fn ring_undelivered(self: &Arc<Self>, peer: EndpointId, id: &str, refused: Option<String>) {
-        let still_ringing = {
-            let mut rings = self.rings.0.lock().unwrap();
-            let asked = rings.get_mut(&peer);
-            asked
-                .filter(|a| a.id == id && a.phase == Phase::Ringing)
-                .map(|asked| {
-                    asked.status.failed = true;
-                    asked.status.note = "Could not reach it to stop".into();
-                })
-                .is_some()
-        };
-        if still_ringing {
-            self.emit(Event::PeersChanged);
+    fn ring_undelivered(
+        self: &Arc<Self>,
+        peer: EndpointId,
+        id: &str,
+        on: bool,
+        refused: Option<String>,
+    ) {
+        if !on {
+            let still_ringing = {
+                let mut rings = self.rings.0.lock().unwrap();
+                let asked = rings.asked.get_mut(&peer);
+                asked
+                    .filter(|a| a.id == id && a.phase == Phase::Ringing)
+                    .map(|asked| {
+                        asked.status.failed = true;
+                        asked.status.note = "Could not reach it to stop".into();
+                    })
+                    .is_some()
+            };
+            if still_ringing {
+                self.emit(Event::PeersChanged);
+            }
             return;
         }
-        self.track_ring(peer, |now| {
+        self.track_ring(peer, |now, _| {
             now.filter(|a| a.id == id && a.phase == Phase::Waiting)?;
             let note = refused.unwrap_or_else(|| NO_ANSWER.into());
             Some((id.to_owned(), Phase::Failed, note))
@@ -241,9 +289,12 @@ impl Inner {
         problem: Option<String>,
     ) {
         info!(peer = %peer.fmt_short(), on, "ring report received");
-        self.track_ring(peer, |now| {
+        self.track_ring(peer, |now, state| {
             let same = now.is_some_and(|a| a.id == id);
             if on {
+                if state.was_ended(&peer, &id) {
+                    return None;
+                }
                 // The news that it started can be overtaken by the end of it.
                 // One we no longer know of still has to be stoppable.
                 now.is_none_or(|a| match a.phase {
@@ -358,11 +409,15 @@ mod tests {
         assert_ne!(again.id, ring.id);
         phone.report_ring(again.peer, again.id.clone(), true, None);
         until("it rings again", || note(&laptop) == ringing).await;
-        inner.on_ringing(phone.id(), ring.id, false, None);
+        inner.on_ringing(phone.id(), ring.id.clone(), false, None);
         assert_eq!(note(&laptop), ringing, "that was about the last time");
         phone.report_ring(again.peer, again.id, false, None);
         until("stopped there", || note(&laptop) == stopped).await;
         laptop.ring(phone.id(), false).unwrap();
+        assert_eq!(note(&laptop), stopped);
+
+        // A delayed start report for an earlier stopped request cannot revive it.
+        inner.on_ringing(phone.id(), ring.id, true, None);
         assert_eq!(note(&laptop), stopped);
 
         phone.shutdown().await;
@@ -408,18 +463,23 @@ mod tests {
     async fn the_one_who_asked_always_hears_back() {
         let (phone, laptop, _home) = ringable().await;
         let (id, inner) = (phone.id(), &laptop.inner);
-        let asked = || inner.rings.0.lock().unwrap()[&id].id.clone();
+        let asked = || inner.rings.0.lock().unwrap().asked[&id].id.clone();
         let failed = |note: &str| (false, true, note.to_owned());
 
         // Nothing comes back, but a late answer still counts.
         laptop.ring(id, true).unwrap();
-        inner.expire_ring(id, asked(), Phase::Waiting);
+        let first_id = asked();
+        inner.expire_ring(id, first_id.clone(), Phase::Waiting);
         assert_eq!(note(&laptop), failed(NO_ANSWER));
-        inner.on_ringing(id, asked(), true, None);
+        inner.on_ringing(id, first_id.clone(), true, None);
+        assert_eq!(note(&laptop), (true, false, "Ringing".into()));
+
+        // A late start-delivery failure does not masquerade as a stop failure.
+        inner.ring_undelivered(id, &first_id, true, None);
         assert_eq!(note(&laptop), (true, false, "Ringing".into()));
 
         // It cannot be reached to stop it, and can be tried again.
-        inner.ring_undelivered(id, &asked(), None);
+        inner.ring_undelivered(id, &first_id, false, None);
         assert_eq!(
             note(&laptop),
             (true, true, "Could not reach it to stop".into())
@@ -428,9 +488,9 @@ mod tests {
         assert_eq!(note(&laptop), (true, false, "Stopping".into()));
 
         // The phone is gone, and by now it gave up on its own.
-        inner.expire_ring(id, asked(), Phase::Ringing);
+        inner.expire_ring(id, first_id.clone(), Phase::Ringing);
         assert_eq!(note(&laptop), (false, false, "Stopped ringing".into()));
-        inner.expire_ring(id, asked(), Phase::Stopped);
+        inner.expire_ring(id, first_id, Phase::Stopped);
         assert_eq!(laptop.peers()[0].ring, None);
 
         // Ringing that this engine forgot about can still be stopped.

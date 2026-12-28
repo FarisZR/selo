@@ -748,8 +748,12 @@ class Core(context: Context) {
     fun setRingable(enabled: Boolean) {
         Ringer.setEnabled(appContext, enabled)
         scope.launch {
-            runCatching { withEngine("set-ringable") { it.setReceivable(listOf("ring"), enabled) } }
-                .onFailure { Log.e(TAG, "setRingable failed", it) }
+            // One at a time and always the latest choice, so quick taps cannot swap places.
+            featuresMutex.withLock {
+                val current = Ringer.enabled(appContext)
+                runCatching { withEngine("set-ringable") { it.setReceivable(listOf("ring"), current) } }
+                    .onFailure { Log.e(TAG, "setRingable failed", it) }
+            }
         }
     }
 

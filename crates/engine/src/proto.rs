@@ -489,7 +489,8 @@ impl WakePayload {
             Self::Notification { .. } => "selo-note",
             Self::NotificationDismiss { .. } => "selo-dismiss",
             Self::Call { .. } => TOPIC_CALL,
-            Self::Ring { .. } => TOPIC_RING,
+            Self::Ring { on: true, .. } => TOPIC_RING,
+            Self::Ring { on: false, .. } => TOPIC_RING_STOP,
             Self::Unknown => TOPIC_WAKE,
         }
     }
@@ -498,6 +499,7 @@ impl WakePayload {
 pub const TOPIC_WAKE: &str = "selo";
 pub const TOPIC_CALL: &str = "selo-call";
 pub const TOPIC_RING: &str = "selo-ring";
+pub const TOPIC_RING_STOP: &str = "selo-ring-stop";
 
 pub async fn write_msg(send: &mut SendStream, msg: &Msg) -> Result<()> {
     let body = serde_json::to_vec(msg)?;

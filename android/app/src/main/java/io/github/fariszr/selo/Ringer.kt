@@ -51,9 +51,15 @@ object Ringer {
 
     /** Request ids by device. Each hears when it is over. */
     private val askers = LinkedHashMap<String, String>()
-    private var stoppedId: String? = null
+    private val stoppedIds = ArrayDeque<String>()
     private var track: AudioTrack? = null
     private var lease: Core.Lease? = null
+
+    private fun rememberStopped(id: String) {
+        if (id in stoppedIds) return
+        if (stoppedIds.size >= 32) stoppedIds.removeFirst()
+        stoppedIds.addLast(id)
+    }
 
     private fun prefs(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences("ring", Context.MODE_PRIVATE)
@@ -76,7 +82,7 @@ object Ringer {
 
     private fun onRing(context: Context, event: RingEvent) {
         if (!event.on) {
-            stoppedId = event.id
+            rememberStopped(event.id)
             if (askers[event.deviceId] == event.id) {
                 stop(context)
             } else {
@@ -85,13 +91,22 @@ object Ringer {
             return
         }
         // A push can be slower than the request to stop that came after it.
-        if (event.id == stoppedId) return
+        if (event.id in stoppedIds) return
+        if (!enabled(context)) {
+            report(context, event.deviceId, event.id, on = false, "This device doesn’t ring right now")
+            return
+        }
+        // A duplicate of the same request (link plus push) must not extend the deadline.
+        if (askers[event.deviceId] == event.id) {
+            report(context, event.deviceId, event.id, on = true)
+            return
+        }
         val problem = if (askers.isEmpty()) start(context, event.deviceName) else null
         if (problem == BLOCKED) {
             // The same request also comes as a push, which Android may let through.
             val waiting = context.seloCore.acquire("ring-wait")
             main.postDelayed({
-                if (askers[event.deviceId] != event.id && stoppedId != event.id) {
+                if (askers[event.deviceId] != event.id && event.id !in stoppedIds) {
                     report(context, event.deviceId, event.id, on = false, problem)
                 }
                 waiting.close()
@@ -140,10 +155,9 @@ object Ringer {
         val audio = context.getSystemService(AudioManager::class.java)
         val prefs = prefs(context)
         // Saved before it changes, in case the process does not live to put it back.
-        if (!prefs.contains(KEY_VOLUME)) {
-            prefs.edit(commit = true) { putInt(KEY_VOLUME, audio.getStreamVolume(AudioManager.STREAM_ALARM)) }
-        }
-        setAlarmVolume(audio, audio.getStreamMaxVolume(AudioManager.STREAM_ALARM))
+        val saved = prefs.contains(KEY_VOLUME) ||
+            prefs.edit().putInt(KEY_VOLUME, audio.getStreamVolume(AudioManager.STREAM_ALARM)).commit()
+        if (saved) setAlarmVolume(audio, audio.getStreamMaxVolume(AudioManager.STREAM_ALARM))
         runCatching { track = play(audio, attributes) }.onFailure { Log.e(TAG, "No sound", it) }
         @Suppress("DEPRECATION") // The replacement needs Android 13.
         context.getSystemService(Vibrator::class.java)
@@ -164,7 +178,7 @@ object Ringer {
         _asker.value = null
         RingService.running?.stopSelf()
         Notifications.cancelRinging(context)
-        stoppedId = askers.values.last()
+        askers.values.forEach(::rememberStopped)
         reportStopped(context, askers.toMap(), onDone)
         askers.clear()
         lease?.close()
@@ -231,7 +245,7 @@ object Ringer {
             val level = min(1.0, edge / 300.0)
             samples[i] = (sin(2 * PI * pitch * i / SAMPLE_RATE) * level * Short.MAX_VALUE).toInt().toShort()
         }
-        return AudioTrack.Builder()
+        val built = AudioTrack.Builder()
             .setAudioAttributes(attributes)
             .setAudioFormat(
                 AudioFormat.Builder()
@@ -243,7 +257,8 @@ object Ringer {
             .setBufferSizeInBytes(samples.size * 2)
             .setTransferMode(AudioTrack.MODE_STATIC)
             .build()
-            .apply {
+        return try {
+            built.apply {
                 write(samples, 0, samples.size)
                 setLoopPoints(0, samples.size, -1)
                 // Not in someone's ears, or in earbuds that are in another room.
@@ -251,6 +266,10 @@ object Ringer {
                     .firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
                 play()
             }
+        } catch (t: Throwable) {
+            built.release()
+            throw t
+        }
     }
 }
 

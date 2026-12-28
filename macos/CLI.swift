@@ -1,3 +1,4 @@
+import Dispatch
 import Foundation
 
 private extension Transfer {
@@ -37,6 +38,13 @@ final class CommandEvents: @unchecked Sendable {
         condition.unlock()
     }
 
+    func interrupt() {
+        condition.lock()
+        pending.append(.interrupted)
+        condition.signal()
+        condition.unlock()
+    }
+
     func next(_ timeout: UInt64?) throws -> CliEvent {
         let deadline = timeout.map { Date().addingTimeInterval(Double($0) / 1000) }
         condition.lock()
@@ -56,11 +64,16 @@ final class CommandEvents: @unchecked Sendable {
 // Rust owns the CLI. Only the connection and XPC record conversions live here.
 final class CLI: CliClient, @unchecked Sendable {
     private let connect: () throws -> (Remote, CommandEvents)
+    private let handleInterrupt: Bool
     private var connection: (Remote, CommandEvents)?
+    private var sigint: DispatchSourceSignal?
 
-    init(connect: @escaping () throws -> (Remote, CommandEvents)) {
+    init(handleInterrupt: Bool = false, connect: @escaping () throws -> (Remote, CommandEvents)) {
+        self.handleInterrupt = handleInterrupt
         self.connect = connect
     }
+
+    deinit { sigint?.cancel() }
 
     // Command callbacks are serial. Help and invalid arguments never open the app.
     private func request<T>(_ body: (Remote) throws -> T) throws -> T {
@@ -145,6 +158,13 @@ final class CLI: CliClient, @unchecked Sendable {
     func stopReceiving(id: String) throws { try request { try $0.perform(.stopReceiving(id)) } }
     func nextEvent(timeoutMs: UInt64?) throws -> CliEvent {
         guard let connection else { throw CliError.Message("The Selo agent stopped.") }
+        if handleInterrupt && sigint == nil {
+            signal(SIGINT, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: SIGINT, queue: .global())
+            source.setEventHandler { connection.1.interrupt() }
+            source.resume()
+            sigint = source
+        }
         return try connection.1.next(timeoutMs)
     }
 }
