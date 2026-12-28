@@ -38,14 +38,22 @@ PlasmoidItem {
 
     function sendClipboard(id) {
         const formats = clipboard.formats;
+        const shareable = !formats.includes("text/uri-list") && !formats.includes("x-kde-passwordManagerHint");
         const plain = formats.some(format => format.startsWith("text/plain"));
-        const text = plain && !formats.includes("text/uri-list") && !formats.includes("x-kde-passwordManagerHint")
-            ? clipboard.contentFormat("text/plain") : "";
-        if (!text) {
-            selo.error = i18n("Clipboard has no shareable text");
+        const text = shareable && plain ? clipboard.contentFormat("text/plain") : "";
+        const image = shareable && (formats.includes("image/png") || formats.includes("image/jpeg"));
+        if (!text && !image) {
+            selo.error = i18n("Clipboard has nothing to share");
             return;
         }
         selo.error = "";
+        const ids = id ? [id] : selo.devices.map(d => d.id);
+        // Browsers add the address of a copied picture.
+        const address = /^(https?|file|data):\S*$/.test(text.trim());
+        if (image && (!text || address && ids.some(selo.takesImages))) {
+            selo.call("SendCopiedImage", "(as)", [id ? [id] : []]);
+            return;
+        }
         if (id)
             selo.call("SendText", "(ss)", [id, text]);
         else
@@ -142,12 +150,21 @@ PlasmoidItem {
                     delegate: RowLayout {
                         id: row
                         required property var modelData
+                        readonly property var battery: modelData.connected ? selo.batteries[modelData.id] : undefined
+                        // Plasma wraps the byte.
+                        readonly property int percent: battery ? battery[0].value : 0
+                        readonly property bool charging: battery ? battery[1] : false
+                        readonly property var ring: selo.rings[modelData.id]
                         Layout.fillWidth: true
                         PC.ItemDelegate {
                             Layout.fillWidth: true
                             highlighted: drop.containsDrag
                             onClicked: root.choose([row.modelData.id], row.modelData.name)
                             Accessible.name: i18n("Send files to %1", row.modelData.name)
+                            Accessible.description: !row.modelData.connected ? ""
+                                : !row.battery ? i18n("Connected")
+                                : row.charging ? i18n("Connected, battery %1%, charging", row.percent)
+                                : i18n("Connected, battery %1%", row.percent)
                             contentItem: RowLayout {
                                 Kirigami.Icon {
                                     source: ({"phone": "smartphone", "tablet": "tablet", "laptop": "computer-laptop"})[row.modelData.kind] || "computer"
@@ -161,8 +178,19 @@ PlasmoidItem {
                                     elide: Text.ElideRight
                                 }
                                 PlasmaExtras.DescriptiveLabel {
-                                    visible: row.modelData.connected
-                                    text: i18n("Connected")
+                                    visible: text !== ""
+                                    text: row.ring?.note || (row.modelData.connected ? i18n("Connected") : "")
+                                }
+                                Kirigami.Icon {
+                                    visible: !!row.battery
+                                    source: "battery-" + String(Math.floor(row.percent / 10) * 10).padStart(3, "0")
+                                        + (row.charging ? "-charging" : "")
+                                    implicitWidth: Kirigami.Units.iconSizes.smallMedium
+                                    implicitHeight: implicitWidth
+                                }
+                                PlasmaExtras.DescriptiveLabel {
+                                    visible: !!row.battery
+                                    text: i18n("%1%", row.percent)
                                 }
                             }
                             DropArea {
@@ -177,11 +205,20 @@ PlasmoidItem {
                         }
                         PC.ToolButton {
                             icon.name: "edit-paste"
-                            text: i18n("Send clipboard text to %1", row.modelData.name)
+                            text: i18n("Send clipboard to %1", row.modelData.name)
                             display: PC.ToolButton.IconOnly
                             PC.ToolTip.text: text
                             PC.ToolTip.visible: hovered || activeFocus
                             onClicked: root.sendClipboard(row.modelData.id)
+                        }
+                        PC.ToolButton {
+                            visible: row.ring !== undefined
+                            icon.name: row.ring?.on ? "media-playback-stop" : "notifications"
+                            text: row.ring?.on ? i18n("Stop ringing %1", row.modelData.name) : i18n("Ring %1", row.modelData.name)
+                            display: PC.ToolButton.IconOnly
+                            PC.ToolTip.text: text
+                            PC.ToolTip.visible: hovered || activeFocus
+                            onClicked: selo.call("Ring", "(sb)", [row.modelData.id, !row.ring?.on])
                         }
                     }
                 }

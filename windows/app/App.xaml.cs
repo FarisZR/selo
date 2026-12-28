@@ -53,9 +53,7 @@ public partial class App : Application
             };
             tray.MouseClick += (_, args) => { if (args.Button == Forms.MouseButtons.Left) window.BringToFront(); };
             tray.BalloonTipClicked += (_, _) => window.BringToFront();
-            var battery = Forms.SystemInformation.PowerStatus.BatteryChargeStatus;
-            var laptop = battery != Forms.BatteryChargeStatus.Unknown && !battery.HasFlag(Forms.BatteryChargeStatus.NoSystemBattery);
-            engine.Start(data, window.DownloadDir, Environment.MachineName, laptop ? "laptop" : "desktop");
+            engine.Start(data, window.DownloadDir, Environment.MachineName, Desktop.Battery() != null ? "laptop" : "desktop");
             SystemEvents.PowerModeChanged += PowerChanged;
             Launch(e.Args);
             _ = Listen();
@@ -97,6 +95,8 @@ public partial class App : Application
     void PowerChanged(object sender, PowerModeChangedEventArgs e)
     {
         if (e.Mode == PowerModes.Resume) Dispatcher.InvokeAsync(() => window!.Resume());
+        // Also comes every few percent, and whenever charging starts or stops.
+        if (e.Mode == PowerModes.StatusChange) Dispatcher.InvokeAsync(() => window!.SendBattery());
     }
 
     protected override void OnExit(ExitEventArgs e)

@@ -3,12 +3,20 @@ package io.github.fariszr.selo
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
+import android.content.ContentResolver
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
 import android.util.Log
+import androidx.core.content.FileProvider
 import androidx.core.content.edit
+import java.io.File
+import java.nio.channels.Channels
 import java.security.MessageDigest
 
 private const val TAG = "ClipboardSync"
@@ -17,11 +25,22 @@ private const val KEY_HASH = "last_hash"
 private const val KEY_TIMESTAMP = "last_timestamp"
 private const val KEY_SELECTION = "last_selection"
 private const val MAX_BYTES = 256 * 1024
+// The engine takes no more either.
+private const val MAX_IMAGE_BYTES = 64 * 1024 * 1024L
+// Converting takes 4 bytes of memory for each of these.
+private const val MAX_CONVERTED_PIXELS = 16_000_000L
+private const val IMAGE = "clipboard_image"
 // ClipDescription.EXTRA_IS_SENSITIVE. Password managers set it before Android 13 as well.
 internal const val EXTRA_IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"
 
 object ClipboardSync {
-    enum class ReadStatus { Sent, Empty, Sensitive, TooLarge }
+    enum class ReadStatus(val message: String) {
+        Sent("Sending clipboard..."),
+        Empty("Clipboard is empty"),
+        Sensitive("Private clipboard not sent"),
+        TooLarge("Clipboard text is too long"),
+        ImageNotTaken("Can’t send a copied image there right now"),
+    }
 
     private class Last(val hash: String?, val timestampMs: Long)
 
@@ -50,11 +69,25 @@ object ClipboardSync {
         // should still apply even when the sender's clock is behind ours.
         if (fromGreeting && timestampMs < previous.timestampMs) return
         remember(context, hash, maxOf(timestampMs, previous.timestampMs))
-        val appContext = context.applicationContext
+        setClip(context.applicationContext, ClipData.newPlainText("Selo", text))
+        if (!appInForeground) {
+            Notifications.showClipboardReceived(context.applicationContext, fromName, text)
+        }
+    }
+
+    /** The clipboard only refers to the file. The engine removes it once something newer arrives. */
+    @Synchronized
+    fun applyRemoteImage(context: Context, fromName: String, file: File, appInForeground: Boolean) {
+        remember(context, IMAGE, maxOf(System.currentTimeMillis(), last(context).timestampMs))
+        val uri = FileProvider.getUriForFile(context, providerAuthority(context), file)
+        setClip(context, ClipData.newUri(context.contentResolver, "Selo", uri))
+        if (!appInForeground) Notifications.showClipboardReceived(context, fromName, null)
+    }
+
+    private fun setClip(context: Context, clip: ClipData) {
         val writeClip = Runnable {
             try {
-                appContext.getSystemService(ClipboardManager::class.java)
-                    ?.setPrimaryClip(ClipData.newPlainText("Selo", text))
+                context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(clip)
             } catch (e: RuntimeException) {
                 Log.w(TAG, "Could not set the clipboard", e)
             }
@@ -64,9 +97,6 @@ object ClipboardSync {
             writeClip.run()
         } else {
             mainHandler.post(writeClip)
-        }
-        if (!appInForeground) {
-            Notifications.showClipboardReceived(appContext, fromName, text)
         }
     }
 
@@ -102,32 +132,53 @@ object ClipboardSync {
         onDelivered: ((Boolean) -> Unit)? = null,
         recentOnly: Boolean = false,
     ): ReadStatus {
-        val text = when (val result = readShareable(context, explicit, recentOnly)) {
-            is ReadResult.Text -> result.value
+        val takesImages = core.cachedDevices().any {
+            IMAGE in it.receives && (explicit || it.share.clipboard) && (deviceIds == null || it.id in deviceIds)
+        }
+        val takesText = explicit || core.cachedDevices().any {
+            "clipboard" in it.receives && it.share.clipboard && (deviceIds == null || it.id in deviceIds)
+        }
+        if (!explicit && !takesText && !takesImages) return ReadStatus.Empty
+        val result = readShareable(context, explicit, recentOnly, takesImages, takesText)
+        val hash = when (result) {
+            is ReadResult.Text -> {
+                val text = result.value
+                if (!explicit && (text.startsWith("selo://receive/") || text.startsWith("selo://pair/"))) {
+                    return ReadStatus.Sensitive
+                }
+                hash(text)
+            }
+            is ReadResult.Image -> {
+                // It came from another device.
+                if (!explicit && result.uri.authority == providerAuthority(context)) return ReadStatus.Empty
+                "$IMAGE ${result.copiedAt}"
+            }
             ReadResult.Empty -> return ReadStatus.Empty
             ReadResult.Sensitive -> return ReadStatus.Sensitive
             ReadResult.TooLarge -> return ReadStatus.TooLarge
+            ReadResult.ImageNotTaken -> return ReadStatus.ImageNotTaken
         }
-        if (!explicit && (text.startsWith("selo://receive/") || text.startsWith("selo://pair/"))) {
-            return ReadStatus.Sensitive
-        }
-        val hash = hash(text)
         if (!explicit && (hash == last(context).hash || hash == pendingHash)) return ReadStatus.Empty
         pendingHash = hash
         val appContext = context.applicationContext
-        core.pushClipboard(
-            text,
-            explicit,
-            deviceIds,
-            keepAliveService = keepAliveService,
-        ) { delivered ->
+        val onResult = { delivered: Boolean ->
             synchronized(this@ClipboardSync) {
                 if (pendingHash == hash) pendingHash = null
-                if (delivered) {
+                // An image gets one try. Reading it again each time the app gets
+                // the focus would cost too much.
+                if (delivered || result is ReadResult.Image) {
                     remember(appContext, hash, System.currentTimeMillis())
                 }
             }
             onDelivered?.invoke(delivered)
+            Unit
+        }
+        core.pushClipboard(explicit, keepAliveService, onResult) { selo ->
+            if (result is ReadResult.Image) {
+                withImageFile(appContext, result.uri) { selo.pushClipboardImageNow(it.path, deviceIds, explicit) }
+            } else {
+                selo.pushClipboardNow((result as ReadResult.Text).value, deviceIds, explicit)
+            }
         }
         return ReadStatus.Sent
     }
@@ -143,18 +194,28 @@ object ClipboardSync {
         if (text.isBlank()) return ReadStatus.Empty
         if (text.toByteArray().size > MAX_BYTES) return ReadStatus.TooLarge
         prefs(context).edit { putLong(KEY_SELECTION, System.currentTimeMillis()) }
-        core.pushClipboard(text, explicit = true, keepAliveService = true, onResult = onDelivered)
+        core.pushClipboard(explicit = true, keepAliveService = true, onDelivered) {
+            it.pushClipboardNow(text, null, explicit = true)
+        }
         return ReadStatus.Sent
     }
 
     private sealed class ReadResult {
         class Text(val value: String) : ReadResult()
+        class Image(val uri: Uri, val copiedAt: Long) : ReadResult()
         object Empty : ReadResult()
         object Sensitive : ReadResult()
         object TooLarge : ReadResult()
+        object ImageNotTaken : ReadResult()
     }
 
-    private fun readShareable(context: Context, explicit: Boolean, recentOnly: Boolean): ReadResult = try {
+    private fun readShareable(
+        context: Context,
+        explicit: Boolean,
+        recentOnly: Boolean,
+        takesImages: Boolean,
+        takesText: Boolean,
+    ): ReadResult = try {
         val manager = context.getSystemService(ClipboardManager::class.java)
         // The description comes first: reading the content shows a system message.
         val description = manager.primaryClipDescription
@@ -166,18 +227,24 @@ object ClipboardSync {
             ReadResult.Empty
         } else if (isSensitive(description)) {
             ReadResult.Sensitive
-        } else if (isBinaryOnly(description)) {
+        } else if (isBinaryOnly(description) && !(takesImages && description.hasMimeType("image/*"))) {
+            if (description.hasMimeType("image/*")) ReadResult.ImageNotTaken else ReadResult.Empty
+        } else if (!takesText && !description.hasMimeType("image/*")) {
             ReadResult.Empty
         } else {
-            val text = manager.primaryClip
+            val item = manager.primaryClip
                 ?.takeIf {
                     it.itemCount > 0 && !isSensitive(it.description) &&
                         it.description.timestamp == description.timestamp
                 }
                 ?.getItemAt(0)
-                ?.coerceToText(context)
-                ?.toString()
+            val image = item?.uri?.takeIf {
+                takesImages && item.text.isNullOrBlank() && description.hasMimeType("image/*") &&
+                    it.scheme == ContentResolver.SCHEME_CONTENT
+            }
+            val text = if (image == null && takesText) item?.coerceToText(context)?.toString() else null
             when {
+                image != null -> ReadResult.Image(image, description.timestamp)
                 text.isNullOrBlank() -> ReadResult.Empty
                 text.toByteArray().size > MAX_BYTES -> ReadResult.TooLarge
                 else -> ReadResult.Text(text)
@@ -203,6 +270,44 @@ object ClipboardSync {
         }
         return false
     }
+
+    /** Copies an image to a file for the engine, which takes PNG and JPEG. */
+    private fun <T> withImageFile(context: Context, uri: Uri, block: (File) -> T): T {
+        val file = File.createTempFile("clipboard", null, context.cacheDir)
+        try {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                file.outputStream().channel.use { output ->
+                    // One byte too many is enough for the engine to say that it is too large.
+                    output.transferFrom(Channels.newChannel(input), 0, MAX_IMAGE_BYTES + 1)
+                }
+            }
+            val image = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.path, image)
+            val type = image.outMimeType
+            if (type != "image/png" && type != "image/jpeg" && file.length() <= MAX_IMAGE_BYTES) {
+                // These are photos, and would be many times larger as PNG.
+                val isPhoto = type == "image/heif" || type == "image/heic" || type == "image/avif"
+                convert(file, if (isPhoto) Bitmap.CompressFormat.JPEG else Bitmap.CompressFormat.PNG)
+            }
+            return block(file)
+        } finally {
+            file.delete()
+        }
+    }
+
+    private fun convert(file: File, format: Bitmap.CompressFormat) {
+        val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            val pixels = info.size.width.toLong() * info.size.height
+            var sample = 1
+            while (pixels / (sample * sample) > MAX_CONVERTED_PIXELS) sample++
+            decoder.setTargetSampleSize(sample)
+        }
+        file.outputStream().use { bitmap.compress(format, 92, it) }
+        bitmap.recycle()
+    }
+
+    private fun providerAuthority(context: Context) = "${context.packageName}.fileprovider"
 
     private fun isSensitive(description: ClipDescription): Boolean =
         description.extras?.getBoolean(EXTRA_IS_SENSITIVE, false) == true

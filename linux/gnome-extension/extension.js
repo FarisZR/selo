@@ -19,6 +19,8 @@ const DESKTOP_ID = 'io.github.fariszr.Selo.desktop';
 // Copying often happens in bursts; only the last text matters.
 const CLIPBOARD_DELAY_MS = 100;
 const MAX_CLIPBOARD = 256 * 1024;
+// The service sends no larger one, so there is no use in reading on.
+const MAX_IMAGE = 64 * 1024 * 1024;
 // Password managers mark what they copy with this type.
 const SECRET_MIME_TYPE = 'x-kde-passwordManagerHint';
 const URI_LIST_MIME_TYPE = 'text/uri-list';
@@ -28,6 +30,9 @@ const TEXT_MIMETYPES = [
     'text/plain',
     'STRING',
 ];
+const IMAGE_MIMETYPES = ['image/png', 'image/jpeg'];
+// Browsers add the address of a copied picture.
+const ADDRESS = /^(https?|file|data):\S*$/;
 
 const PORTAL_BUS = 'org.freedesktop.portal.Desktop';
 const PORTAL_PATH = '/org/freedesktop/portal/desktop';
@@ -47,6 +52,16 @@ function deviceIconName(kind) {
     }
 }
 
+// Named like the ones in the panel.
+function batteryIconName(percent, charging) {
+    const level = Math.floor(percent / 10) * 10;
+    if (!charging)
+        return `battery-level-${level}-symbolic`;
+    return level === 100
+        ? 'battery-level-100-charged-symbolic'
+        : `battery-level-${level}-charging-symbolic`;
+}
+
 function isRunningPhase(phase) {
     return phase === 'connecting' || phase === 'waiting' || phase === 'active';
 }
@@ -56,7 +71,7 @@ function isActivePhase(phase) {
 }
 
 function devicesKey(devices) {
-    return JSON.stringify(devices.map(d => [d.id, d.name, d.kind, d.connected]));
+    return JSON.stringify(devices.map(d => [d.id, d.name, d.kind, d.connected, d.ring]));
 }
 
 function unpackTransfer(variant) {
@@ -144,7 +159,7 @@ class SeloTransferItem extends PopupMenu.PopupBaseMenuItem {
         this.add_child(box);
 
         const cancelBtn = new St.Button({
-            style_class: 'selo-cancel-button icon-button',
+            style_class: 'selo-row-button icon-button',
             can_focus: true,
             y_align: Clutter.ActorAlign.CENTER,
             accessible_name: `Cancel ${transfer.title || 'transfer'}`,
@@ -206,6 +221,8 @@ class SeloQuickToggle extends QuickSettings.QuickMenuToggle {
         this._callbacks = callbacks;
         this._devices = [];
         this._devicesKey = null;
+        this._batteries = {};
+        this._connectedRows = [];
         this._runningTransfers = [];
         this._transferItems = new Map();
 
@@ -254,6 +271,8 @@ class SeloQuickToggle extends QuickSettings.QuickMenuToggle {
             this.subtitle = null;
             this._devices = [];
             this._devicesKey = null;
+            this._batteries = {};
+            this._connectedRows = [];
             this._runningTransfers = [];
             this._clearTransfers();
             this._deviceSection.removeAll();
@@ -268,8 +287,29 @@ class SeloQuickToggle extends QuickSettings.QuickMenuToggle {
         if (key !== this._devicesKey) {
             this._devicesKey = key;
             this._rebuildDevices(devices);
+            this.updateBatteries(this._batteries);
         }
         this._syncSubtitle();
+    }
+
+    // By device: percent, and whether it is charging. Apart from the devices,
+    // so that a new level does not replace the row under the pointer.
+    updateBatteries(batteries) {
+        this._batteries = batteries;
+        for (const {device, item, icon, level} of this._connectedRows) {
+            const battery = batteries[device.id];
+            icon.visible = level.visible = Boolean(battery);
+            const status = [device.name, device.connected && 'connected', device.ring?.[2]].filter(Boolean);
+            if (battery) {
+                const [percent, charging] = battery;
+                icon.icon_name = batteryIconName(percent, charging);
+                level.text = `${percent}%`;
+                status.push(`battery ${percent}%`);
+                if (charging)
+                    status.push('charging');
+            }
+            item.accessible_name = status.join(', ');
+        }
     }
 
     updateTransfers(runningTransfers) {
@@ -297,6 +337,7 @@ class SeloQuickToggle extends QuickSettings.QuickMenuToggle {
 
     _rebuildDevices(devices) {
         this._deviceSection.removeAll();
+        this._connectedRows = [];
 
         if (devices.length === 0) {
             const empty = new PopupMenu.PopupMenuItem('No devices paired', {
@@ -312,14 +353,39 @@ class SeloQuickToggle extends QuickSettings.QuickMenuToggle {
                 device.name,
                 deviceIconName(device.kind)
             );
-            if (device.connected) {
-                item.label.x_expand = true;
+            item.label.x_expand = true;
+            const [ringing, , ringNote] = device.ring ?? [];
+            if (ringNote || device.connected) {
                 const status = new St.Label({
-                    text: 'Connected',
+                    text: ringNote || 'Connected',
+                    style_class: 'selo-device-status',
+                    y_align: Clutter.ActorAlign.CENTER,
+                });
+                const icon = new St.Icon({style_class: 'popup-menu-icon'});
+                const level = new St.Label({
                     style_class: 'selo-device-status',
                     y_align: Clutter.ActorAlign.CENTER,
                 });
                 item.add_child(status);
+                item.add_child(icon);
+                item.add_child(level);
+                // Its label is only the name.
+                item.label_actor = null;
+                this._connectedRows.push({device, item, icon, level});
+            }
+            if (device.ring) {
+                const ringBtn = new St.Button({
+                    style_class: 'selo-row-button icon-button',
+                    can_focus: true,
+                    y_align: Clutter.ActorAlign.CENTER,
+                    accessible_name: ringing ? `Stop ringing ${device.name}` : `Ring ${device.name}`,
+                    child: new St.Icon({
+                        icon_name: ringing ? 'media-playback-stop-symbolic' : 'alarm-symbolic',
+                        icon_size: 16,
+                    }),
+                });
+                ringBtn.connect('clicked', () => this._callbacks.onRing(device.id, !ringing));
+                item.add_child(ringBtn);
             }
             item.connect('activate', () => {
                 Main.panel.statusArea.quickSettings?.menu.close();
@@ -399,6 +465,7 @@ class SeloIndicator extends QuickSettings.SystemIndicator {
 export default class SeloExtension extends Extension {
     enable() {
         this._devices = [];
+        this._rings = {};
         this._transfers = new Map();
         this._daemonOwner = null;
         this._daemonCancellable = null;
@@ -408,6 +475,10 @@ export default class SeloExtension extends Extension {
         this._portalSeq = 0;
         this._clipboardSync = true;
         this._lastRemoteClip = null;
+        this._takesImages = false;
+        this._imageAddress = null;
+        this._isKept = false;
+        this._received = 0;
         this._ownSelectionSource = null;
         this._transferring = false;
         this._selectionId = 0;
@@ -422,6 +493,7 @@ export default class SeloExtension extends Extension {
         this._indicator = new SeloIndicator(gicon, {
             onDeviceClicked: device => this._chooseAndSend(device),
             onCancelTransfer: id => this._cancelTransfer(id),
+            onRing: (id, on) => this._callDaemon('Ring', new GLib.Variant('(sb)', [id, on]), null, null),
             onSendClipboard: () => this._sendClipboard(),
             onAddDevice: () => this._launchPairWindow(),
             onMenuOpened: () => this._refreshTransfers(),
@@ -460,6 +532,7 @@ export default class SeloExtension extends Extension {
         }
 
         this._devices = null;
+        this._rings = null;
         this._transfers = null;
     }
 
@@ -492,6 +565,10 @@ export default class SeloExtension extends Extension {
                 const [, , text] = params.deepUnpack();
                 this._onClipboardReceived(text);
             }),
+            sub('ClipboardImageReceived', (_conn, _sender, _path, _iface, _sig, params) => {
+                const [, , path] = params.deepUnpack();
+                this._onImageReceived(path);
+            }),
             Gio.DBus.session.signal_subscribe(
                 owner,
                 PROPS_IFACE,
@@ -521,6 +598,7 @@ export default class SeloExtension extends Extension {
             reply => this._onProperties(reply.get_child_value(0)),
             PROPS_IFACE
         );
+        this._callDaemon('ReceiveClipboardImages', null, null, null);
         this._refreshDevices();
         this._refreshTransfers();
     }
@@ -528,6 +606,7 @@ export default class SeloExtension extends Extension {
     _onDaemonVanished() {
         this._disconnectDaemon();
         this._devices = [];
+        this._rings = {};
         this._transfers?.clear();
         this._indicator?.setTransferActive(false);
         this._indicator?.toggle?.setDaemonPresent(false);
@@ -574,19 +653,39 @@ export default class SeloExtension extends Extension {
     }
 
     _setClipboardText(text) {
+        const bytes = GLib.Bytes.new(new TextEncoder().encode(text));
+        if (!this._setClipboard('text/plain;charset=utf-8', bytes))
+            St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, text);
+    }
+
+    _setClipboard(mimetype, bytes) {
         const selection = global.display.get_selection();
-        if (typeof Meta.SelectionSourceMemory?.new === 'function' &&
-            typeof selection?.set_owner === 'function') {
-            const bytes = GLib.Bytes.new(new TextEncoder().encode(text));
-            const source = Meta.SelectionSourceMemory.new('text/plain;charset=utf-8', bytes);
-            this._ownSelectionSource = source;
-            selection.set_owner(Meta.SelectionType.SELECTION_CLIPBOARD, source);
-            return;
-        }
-        St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, text);
+        if (typeof Meta.SelectionSourceMemory?.new !== 'function' ||
+            typeof selection?.set_owner !== 'function')
+            return false;
+        const source = Meta.SelectionSourceMemory.new(mimetype, bytes);
+        this._ownSelectionSource = source;
+        selection.set_owner(Meta.SelectionType.SELECTION_CLIPBOARD, source);
+        return true;
+    }
+
+    _onImageReceived(path) {
+        const received = ++this._received;
+        const cancellable = this._daemonCancellable;
+        Gio.File.new_for_path(path).load_bytes_async(cancellable, (file, res) => {
+            try {
+                const [bytes] = file.load_bytes_finish(res);
+                if (this._clipboardSync && received === this._received && !cancellable?.is_cancelled())
+                    this._setClipboard('image/png', bytes);
+            } catch (err) {
+                if (!err.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
+                    console.error(`Selo: could not read a received image: ${err.message}`);
+            }
+        });
     }
 
     _onClipboardReceived(text) {
+        this._received++;
         if (!this._clipboardSync || !text)
             return;
         this._lastRemoteClip = text;
@@ -599,6 +698,7 @@ export default class SeloExtension extends Extension {
         // Ignore changes we made ourselves so remote text never echoes back.
         if (source && source === this._ownSelectionSource)
             return;
+        this._isKept = source instanceof Meta.SelectionSourceMemory;
         // On Wayland an intermediate stream emits a second owner-changed; match GSConnect.
         if (this._transferring)
             return;
@@ -634,11 +734,24 @@ export default class SeloExtension extends Extension {
                 return;
             }
             const mimetype = TEXT_MIMETYPES.find(type => mimetypes.includes(type));
+            const image = this._takesImages &&
+                IMAGE_MIMETYPES.find(type => mimetypes.includes(type));
             if (!mimetype) {
                 this._lastRemoteClip = null;
+                if (image)
+                    this._sendImage(image, false);
                 return;
             }
-            this._readClipboard(text => this._shareCopiedText(text), mimetype);
+            this._readClipboard(text => {
+                // After a browser quits, Mutter only keeps the address of the
+                // image it had copied. The other devices still have the image.
+                if (this._isKept && text === this._imageAddress)
+                    return;
+                this._imageAddress = image && ADDRESS.test(text.trim()) ? text : null;
+                this._shareCopiedText(text);
+                if (this._imageAddress)
+                    this._sendImage(image, false);
+            }, mimetype);
             return;
         }
         this._readClipboard(text => this._shareCopiedText(text), null);
@@ -672,7 +785,48 @@ export default class SeloExtension extends Extension {
         const mimetype = mimetypes
             ? TEXT_MIMETYPES.find(type => mimetypes.includes(type)) ?? null
             : null;
-        this._readClipboard(text => this._pushClipboard(text, true), mimetype);
+        const image = IMAGE_MIMETYPES.find(type => mimetypes?.includes(type));
+        if (image && !mimetype) {
+            this._sendImage(image, true);
+            return;
+        }
+        this._readClipboard(text => {
+            this._pushClipboard(text, true);
+            if (image && this._takesImages && ADDRESS.test(text.trim()))
+                this._sendImage(image, true);
+        }, mimetype);
+    }
+
+    _sendImage(mimetype, explicit) {
+        const cancellable = this._daemonCancellable;
+        const stream = Gio.MemoryOutputStream.new_resizable();
+        global.display.get_selection().transfer_async(
+            Meta.SelectionType.SELECTION_CLIPBOARD,
+            mimetype,
+            MAX_IMAGE + 1,
+            stream,
+            cancellable,
+            (selection, res) => {
+                try {
+                    selection.transfer_finish(res);
+                    stream.close(null);
+                    this._callDaemon(
+                        'PushClipboardImage',
+                        GLib.Variant.new_tuple([
+                            GLib.Variant.new_from_bytes(new GLib.VariantType('ay'), stream.steal_as_bytes(), true),
+                            GLib.Variant.new_boolean(explicit),
+                        ]),
+                        null,
+                        null,
+                        IFACE_NAME,
+                        explicit ? message => Main.notify('Selo', message) : null
+                    );
+                } catch (err) {
+                    if (!err.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
+                        console.error(`Selo: clipboard read failed: ${err.message}`);
+                }
+            }
+        );
     }
 
     _readClipboard(onText, mimetype = null) {
@@ -723,7 +877,7 @@ export default class SeloExtension extends Extension {
         );
     }
 
-    _callDaemon(method, params, replyType, onSuccess, iface = IFACE_NAME) {
+    _callDaemon(method, params, replyType, onSuccess, iface = IFACE_NAME, onError = null) {
         if (!this._daemonOwner)
             return;
         const cancellable = this._daemonCancellable;
@@ -743,14 +897,28 @@ export default class SeloExtension extends Extension {
                     if (onSuccess && !cancellable?.is_cancelled())
                         onSuccess(reply);
                 } catch (err) {
-                    if (!err.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
+                    if (err.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
+                        return;
+                    if (!err.matches(Gio.DBusError, Gio.DBusError.UNKNOWN_METHOD))
                         console.error(`Selo: ${method} failed: ${err.message}`);
+                    Gio.DBusError.strip_remote_error(err);
+                    onError?.(err.message);
                 }
             }
         );
     }
 
     _refreshDevices() {
+        this._callDaemon(
+            'DeviceReceives',
+            null,
+            new GLib.VariantType('(a{sas})'),
+            reply => {
+                const [receives] = reply.deepUnpack();
+                this._takesImages = Object.values(receives).some(
+                    names => names.includes('clipboard_image'));
+            }
+        );
         this._callDaemon(
             'ListDevices',
             null,
@@ -765,6 +933,24 @@ export default class SeloExtension extends Extension {
                 }));
                 this._syncDevices();
             }
+        );
+        this._callDaemon(
+            'DeviceBatteries',
+            null,
+            new GLib.VariantType('(a{s(yb)})'),
+            reply => {
+                const [batteries] = reply.deepUnpack();
+                this._indicator?.toggle?.updateBatteries(batteries);
+            }
+        );
+        this._callDaemon(
+            'DeviceRings',
+            null,
+            new GLib.VariantType('(a{s(bbs)})'),
+            reply => {
+                [this._rings] = reply.deepUnpack();
+                this._syncDevices();
+            },
         );
     }
 
@@ -799,7 +985,9 @@ export default class SeloExtension extends Extension {
     }
 
     _syncDevices() {
-        this._indicator?.toggle?.updateDevices(this._devices);
+        this._indicator?.toggle?.updateDevices(
+            this._devices.map(d => ({...d, ring: this._rings[d.id]}))
+        );
     }
 
     _syncTransfers() {

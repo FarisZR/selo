@@ -11,12 +11,13 @@ use ring::{
     signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair},
 };
 
-use crate::proto::{TOPIC_CALL, WakeTarget};
+use crate::proto::{TOPIC_CALL, TOPIC_RING, TOPIC_RING_STOP, WakeTarget};
 
 /// A push service keeps an undelivered wake-up this long, so a phone that was
 /// switched off still collects its files when it comes back.
 const TTL_SECS: u32 = 3 * 24 * 3600;
-/// Nobody wants to hear about a call from yesterday.
+/// Nobody wants to hear about a call from yesterday, or have a phone ring that
+/// was found by then.
 const CALL_TTL_SECS: u32 = 60;
 const RECORD_SIZE: u32 = 4096;
 
@@ -84,7 +85,7 @@ fn request(
     if url.scheme() != "https" {
         bail!("push address is not https");
     }
-    let ttl = if topic == TOPIC_CALL {
+    let ttl = if matches!(topic, TOPIC_CALL | TOPIC_RING | TOPIC_RING_STOP) {
         CALL_TTL_SECS
     } else {
         TTL_SECS
@@ -138,6 +139,18 @@ fn expand<const N: usize>(prk: &hkdf::Prk, info: &[&[u8]]) -> Result<[u8; N]> {
         .and_then(|okm| okm.fill(&mut out))
         .map_err(|_| anyhow!("key derivation failed"))?;
     Ok(out)
+}
+
+#[cfg(test)]
+pub(crate) fn target_for_test(url: String) -> WakeTarget {
+    use p256::elliptic_curve::sec1::ToSec1Point;
+    let public = p256::SecretKey::from_slice(&[7; 32]).unwrap().public_key();
+    WakeTarget {
+        url,
+        p256dh: B64.encode(public.to_sec1_point(false).as_bytes()),
+        auth: B64.encode(&[9; 16]),
+        vapid_pkcs8: generate_vapid().unwrap(),
+    }
 }
 
 #[cfg(test)]
@@ -274,6 +287,14 @@ mod tests {
         assert_eq!(
             headers(TOPIC_CALL, Urgency::High),
             ["selo-call", "60", "high"]
+        );
+        assert_eq!(
+            headers(TOPIC_RING, Urgency::High),
+            ["selo-ring", "60", "high"]
+        );
+        assert_eq!(
+            headers(TOPIC_RING_STOP, Urgency::High),
+            ["selo-ring-stop", "60", "high"]
         );
     }
 

@@ -11,13 +11,14 @@ use iroh::{
     endpoint::{Connection, ConnectionError, presets},
 };
 use selo_engine::{
-    CallAlert, CallPhase, Clipboard, Config, DeviceKind, EndpointId, Engine, Event, Features,
-    Network, Phase, RemoteNotification, Transfer, WakePayload, content, decode_wake_payload,
-    dispatch_inline, needs_sync, wake_is_ready_notice, wake_sender,
+    ActionEvent, Battery, CallAlert, CallPhase, Clipboard, ClipboardImageEvent, Config, DeviceKind,
+    EndpointId, Engine, Event, Features, Network, NotificationAction, NotificationButton, Phase,
+    RemoteNotification, Transfer, WakePayload, content, decode_wake_payload, dispatch_inline,
+    needs_sync, wake_is_ready_notice, wake_sender,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use tokio::sync::broadcast::Receiver;
+use tokio::sync::{broadcast::Receiver, mpsc};
 
 const PATIENCE: Duration = Duration::from_secs(20);
 /// Long enough for something unwanted to arrive over loopback.
@@ -103,10 +104,10 @@ fn basic() -> Vec<String> {
 }
 
 async fn start(name: &str, home: &Path) -> Engine {
-    start_with(name, home, basic()).await
+    start_with(name, home, DeviceKind::Laptop, basic()).await
 }
 
-async fn start_with(name: &str, home: &Path, receives: Vec<String>) -> Engine {
+async fn start_with(name: &str, home: &Path, kind: DeviceKind, receives: Vec<String>) -> Engine {
     let _ = tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .with_test_writer()
@@ -115,7 +116,7 @@ async fn start_with(name: &str, home: &Path, receives: Vec<String>) -> Engine {
         data_dir: home.join("data"),
         download_dir: home.join("in"),
         default_name: name.into(),
-        kind: DeviceKind::Laptop,
+        kind,
         receives,
         network: Network::Local,
         resident: true,
@@ -534,6 +535,7 @@ fn message(id: &str, text: &str) -> RemoteNotification {
         title: "Dana".into(),
         text: text.into(),
         timestamp_ms: 1,
+        buttons: Vec::new(),
     }
 }
 
@@ -819,6 +821,7 @@ async fn per_device_sharing_filters_continuity_targets() {
         title: "Dana".into(),
         text: "Hi".into(),
         timestamp_ms: 1,
+        buttons: Vec::new(),
     });
     phone.engine.push_call(CallAlert {
         id: "c1".into(),
@@ -884,6 +887,7 @@ async fn receiver_feature_advertisement_stops_sender() {
         title: "Dana".into(),
         text: "No".into(),
         timestamp_ms: 2,
+        buttons: Vec::new(),
     });
     phone.engine.push_call(CallAlert {
         id: "c2".into(),
@@ -924,7 +928,7 @@ async fn a_server_only_gets_what_it_has_a_use_for() {
     let home = tempfile::tempdir().unwrap();
     let mut list = basic();
     list.retain(|name| name != content::NOTIFICATION && name != content::CALL);
-    let engine = start_with("Server", home.path(), list).await;
+    let engine = start_with("Server", home.path(), DeviceKind::Laptop, list).await;
     let server = Device { engine, home };
     pair(&phone, &server).await;
     let takes = |name: &str| phone.engine.peers()[0].receives.contains(name);
@@ -951,6 +955,123 @@ async fn a_server_only_gets_what_it_has_a_use_for() {
     .await;
 }
 
+fn battery(percent: u8, charging: bool) -> Option<Battery> {
+    Some(Battery { percent, charging })
+}
+
+async fn start_with_battery(name: &str, home: &Path) -> Engine {
+    let list = [basic(), vec![content::BATTERY.into()]].concat();
+    start_with(name, home, DeviceKind::Laptop, list).await
+}
+
+/// What `device` shows for the only device it is paired with.
+fn shown(device: &Device) -> Option<Battery> {
+    device.engine.peers()[0].battery
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn batteries_show_while_connected() {
+    let [mut phone, mut laptop] = devices(["Phone", "Laptop"]).await;
+    for (device, name) in [(&mut phone, "Phone"), (&mut laptop, "Laptop")] {
+        device.engine.shutdown().await;
+        device.engine = start_with_battery(name, device.home.path()).await;
+    }
+    pair(&phone, &laptop).await;
+
+    // A level is no reason to connect, and without a connection nobody asks.
+    phone.engine.set_battery(battery(80, false));
+    tokio::time::sleep(QUIET).await;
+    assert!(!laptop.engine.peers()[0].connected);
+    assert!(!phone.engine.battery_wanted());
+
+    phone.reaches(&laptop, "hello").await;
+    assert!(phone.engine.battery_wanted() && laptop.engine.battery_wanted());
+    eventually("on connecting", || shown(&laptop) == battery(80, false)).await;
+    laptop.engine.set_battery(battery(50, true));
+    eventually("the other way", || shown(&phone) == battery(50, true)).await;
+
+    let mut events = laptop.engine.events();
+    phone.engine.set_battery(battery(79, false));
+    phone.engine.set_battery(battery(78, false));
+    stays_quiet(&mut events, |_| true).await;
+    phone.engine.set_battery(battery(77, false));
+    eventually("a few percent", || shown(&laptop) == battery(77, false)).await;
+    phone.engine.set_battery(battery(77, true));
+    eventually("a charger", || shown(&laptop) == battery(77, true)).await;
+
+    phone.engine.shutdown().await;
+    eventually("no old level", || shown(&laptop).is_none()).await;
+    phone.engine = start_with_battery("Phone", phone.home.path()).await;
+    phone.reaches(&laptop, "back").await;
+    assert_eq!(shown(&laptop), None, "it has not said anything yet");
+    phone.engine.set_battery(battery(30, false));
+    eventually("after a restart", || shown(&laptop) == battery(30, false)).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_battery_goes_only_to_devices_that_show_it() {
+    let [phone, server] = devices(["Phone", "Server"]).await;
+    pair(&phone, &server).await;
+    phone.engine.set_battery(battery(80, false));
+    phone.reaches(&server, "hello").await;
+    assert!(!phone.engine.battery_wanted());
+
+    // It got a desktop.
+    let mut events = server.engine.events();
+    server.engine.set_receivable(&[content::BATTERY], true);
+    eventually("shown", || shown(&server) == battery(80, false)).await;
+    assert!(phone.engine.battery_wanted());
+
+    server.engine.set_receivable(&[content::BATTERY], false);
+    assert_eq!(
+        shown(&server),
+        None,
+        "it would no longer be kept up to date"
+    );
+    eventually("no longer wanted", || !phone.engine.battery_wanted()).await;
+    while events.try_recv().is_ok() {}
+    phone.engine.set_battery(battery(50, false));
+    stays_quiet(&mut events, |_| true).await;
+
+    server.engine.set_receivable(&[content::BATTERY], true);
+    eventually("caught up", || shown(&server) == battery(50, false)).await;
+}
+
+/// Devices update one by one, so the wire format has to stay.
+#[tokio::test(flavor = "multi_thread")]
+async fn older_devices_get_no_battery() {
+    let [laptop, old] = devices(["Laptop", "Old phone"]).await;
+    pair(&laptop, &old).await;
+    old.engine.shutdown().await;
+    laptop.engine.set_battery(battery(85, true));
+
+    let old = Impostor::new(old.key()).await;
+    let conn = old.0.connect(address(&laptop).await, b"selo-link/1").await;
+    let conn = conn.unwrap();
+    let hello = |extra: Value| {
+        let mut device = json!({ "name": "Old phone", "kind": "phone", "addr": old.0.addr() });
+        device
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        json!({ "type": "hello", "device": device })
+    };
+    exchange(&conn, &hello(json!({}))).await.unwrap();
+    assert!(!laptop.engine.battery_wanted());
+    let offered = tokio::time::timeout(QUIET, conn.accept_bi()).await;
+    assert!(offered.is_err(), "it would not know what to do with it");
+
+    // After its update.
+    exchange(&conn, &hello(json!({ "receives": { "battery": {} } }))).await;
+    let (_send, mut recv) = conn.accept_bi().await.unwrap();
+    let sent = recv.read_to_end(1000).await.unwrap();
+    let sent: Value = serde_json::from_slice(&sent[4..]).unwrap();
+    assert_eq!(
+        sent,
+        json!({ "type": "battery", "percent": 85, "charging": true })
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_device_that_was_away_hears_what_changed() {
     let [phone, mut laptop] = devices(["Phone", "Laptop"]).await;
@@ -973,7 +1094,7 @@ async fn a_device_that_was_away_hears_what_changed() {
     eventually("it is away", || away(&laptop)).await;
     let mut list = basic();
     list.push("org.example.todo".into());
-    laptop.engine = start_with("Laptop", laptop.home.path(), list).await;
+    laptop.engine = start_with("Laptop", laptop.home.path(), DeviceKind::Laptop, list).await;
     eventually("it takes more", || takes("org.example.todo")).await;
     laptop.engine.set_features(Features::default());
     eventually("it is on again", || takes(content::NOTIFICATION)).await;
@@ -1246,6 +1367,201 @@ fn older_notifications_keep_their_package_identity() {
     assert_eq!(old.clamped().app_id, "org.example.chat");
 }
 
+/// A message with a reply field and a plain button.
+fn answerable(id: &str) -> RemoteNotification {
+    let button = |id: &str, title: &str, reply| NotificationButton {
+        id: id.into(),
+        title: title.into(),
+        reply,
+    };
+    RemoteNotification {
+        buttons: vec![
+            button("0", "Reply", true),
+            button("1", "Mark as read", false),
+        ],
+        ..message(id, "Lunch?")
+    }
+}
+
+/// A phone that lets others press the buttons of its notifications.
+async fn start_answering(home: &Path) -> Engine {
+    let mut list = basic();
+    list.push(content::NOTIFICATION_ACTION.into());
+    start_with("Phone", home, DeviceKind::Phone, list).await
+}
+
+async fn answering_phone() -> Device {
+    let home = tempfile::tempdir().unwrap();
+    let engine = start_answering(home.path()).await;
+    Device { engine, home }
+}
+
+fn reply(id: &str, text: &str) -> NotificationAction {
+    NotificationAction {
+        id: id.into(),
+        notification: "m1".into(),
+        button: "0".into(),
+        text: Some(text.into()),
+    }
+}
+
+/// Runs what a phone's client does, with `answer` as its outcome.
+fn client(phone: &Device, answer: Result<(), String>) -> mpsc::UnboundedReceiver<ActionEvent> {
+    let mut events = phone.engine.events();
+    let (tx, rx) = mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        while let Ok(event) = events.recv().await {
+            if let Event::NotificationAction(event) = event {
+                event.finish(answer.clone());
+                let _ = tx.send(event);
+            }
+        }
+    });
+    rx
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reply_reaches_the_phone_exactly_once() {
+    let mut phone = answering_phone().await;
+    let laptop = Device::new("Laptop").await;
+    pair(&phone, &laptop).await;
+    let mut shown = laptop.engine.events();
+    phone.engine.push_notification(answerable("m1"));
+    let got = until(&mut shown, |e| match e {
+        Event::Notification(n) => Some(n.notification),
+        _ => None,
+    })
+    .await;
+    assert_eq!(got, answerable("m1"));
+
+    let mut pressed = client(&phone, Ok(()));
+    let act = |action| laptop.engine.act_on_notification(phone.id(), action);
+    act(reply("r1", "Yes")).await.unwrap();
+    let event = pressed.recv().await.unwrap();
+    assert_eq!(event.peer, laptop.id());
+    assert_eq!(event.action, reply("r1", "Yes"));
+
+    // The laptop missed the answer and asks again: at the same time as another
+    // try, and after the phone has restarted.
+    let (first, second) = tokio::join!(act(reply("r2", "No")), act(reply("r2", "No")));
+    first.unwrap();
+    second.unwrap();
+    assert_eq!(pressed.recv().await.unwrap().action.id, "r2");
+    phone.engine.shutdown().await;
+    phone.engine = start_answering(phone.home.path()).await;
+    phone.reaches(&laptop, "back").await;
+    let mut pressed_again = client(&phone, Ok(()));
+    laptop
+        .engine
+        .act_on_notification(phone.id(), reply("r2", "No"))
+        .await
+        .unwrap();
+    assert!(pressed.try_recv().is_err());
+    assert!(pressed_again.try_recv().is_err());
+    assert!(!phone.state().to_string().contains("Yes"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_reply_says_so_and_can_be_repeated() {
+    let phone = answering_phone().await;
+    let laptop = Device::new("Laptop").await;
+    pair(&phone, &laptop).await;
+    let act = async |action| {
+        let result = laptop.engine.act_on_notification(phone.id(), action).await;
+        result.map_err(|e| e.to_string())
+    };
+
+    // Nobody is there to do it.
+    assert!(
+        act(reply("r1", "Yes"))
+            .await
+            .unwrap_err()
+            .starts_with("Not sent.")
+    );
+    let mut pressed = client(&phone, Err("This notification is gone.".into()));
+    assert_eq!(
+        act(reply("r1", "Yes")).await.unwrap_err(),
+        "Not sent. This notification is gone."
+    );
+    // It was not done, so the same one may still go through later.
+    act(reply("r1", "Yes")).await.unwrap_err();
+    assert_eq!(pressed.recv().await.unwrap().action.id, "r1");
+    assert_eq!(pressed.recv().await.unwrap().action.id, "r1");
+
+    // A device that is no longer sent notifications cannot act on them.
+    phone
+        .engine
+        .set_peer_features(
+            laptop.id(),
+            Features {
+                notifications: false,
+                ..Features::default()
+            },
+        )
+        .unwrap();
+    act(reply("r2", "Yes")).await.unwrap_err();
+    assert!(pressed.try_recv().is_err());
+
+    phone.engine.shutdown().await;
+    assert_eq!(
+        act(reply("r3", "Yes")).await.unwrap_err(),
+        "Not sent. Phone can’t be reached."
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn buttons_only_come_from_devices_that_can_press_them() {
+    let [phone, laptop] = devices(["Phone", "Laptop"]).await;
+    pair(&phone, &laptop).await;
+    let mut shown = laptop.engine.events();
+    let buttons = |e: Event| match e {
+        Event::Notification(n) => Some(n.notification.buttons.len()),
+        _ => None,
+    };
+    let takes = || {
+        laptop.engine.peers()[0]
+            .receives
+            .contains(content::NOTIFICATION_ACTION)
+    };
+
+    // The default, and what every older version is.
+    assert!(!takes());
+    phone.engine.push_notification(answerable("m1"));
+    assert_eq!(until(&mut shown, buttons).await, 0);
+    let mut pressed = client(&phone, Ok(()));
+    let act = |id| {
+        laptop
+            .engine
+            .act_on_notification(phone.id(), reply(id, "Yes"))
+    };
+    let error = act("r1").await.unwrap_err().to_string();
+    assert!(error.contains("replies to notifications"), "{error}");
+
+    phone
+        .engine
+        .set_receivable(&[content::NOTIFICATION_ACTION], true);
+    eventually("the laptop hears about it", takes).await;
+    phone.engine.push_notification(answerable("m2"));
+    assert_eq!(until(&mut shown, buttons).await, 2);
+
+    // Switching notifications off on the phone takes this with it.
+    phone.engine.set_features(Features {
+        notifications: false,
+        ..Features::default()
+    });
+    eventually("the laptop hears about that too", || !takes()).await;
+    act("r2").await.unwrap_err();
+    assert!(pressed.try_recv().is_err());
+}
+
+#[test]
+fn versions_without_buttons_understand_each_other() {
+    let plain = serde_json::to_value(message("m1", "Hi")).unwrap();
+    assert!(plain.get("buttons").is_none());
+    let old: RemoteNotification = serde_json::from_value(plain).unwrap();
+    assert!(old.buttons.is_empty());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_targeted_clipboard_stays_private_on_reconnect() {
     let [a, b, mut c] = mesh().await;
@@ -1263,4 +1579,165 @@ async fn a_targeted_clipboard_stays_private_on_reconnect() {
     .await;
     stays_quiet(&mut events, is_clipboard).await;
     assert!(c.engine.latest_clipboard().is_none());
+}
+
+/// Looks like a PNG to the engine, which does not decode images.
+fn png(len: usize) -> Vec<u8> {
+    let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+    bytes.extend((bytes.len()..len).map(|i| (i % 251) as u8));
+    bytes
+}
+
+fn image(event: Event) -> Option<ClipboardImageEvent> {
+    match event {
+        Event::ClipboardImage(image) => Some(image),
+        _ => None,
+    }
+}
+
+fn is_copied(event: &Event) -> bool {
+    matches!(event, Event::Clipboard(_) | Event::ClipboardImage(_))
+}
+
+const IMAGE: &[&str] = &[content::CLIPBOARD_IMAGE];
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copied_image_reaches_the_devices_that_take_it() {
+    let [a, b, c] = mesh().await;
+    a.engine.set_receivable(IMAGE, true);
+    b.engine.set_receivable(IMAGE, true);
+    let ben_takes = |on| {
+        let ben = a.engine.peers().into_iter().find(|p| p.id == b.id());
+        ben.unwrap().receives.contains(content::CLIPBOARD_IMAGE) == on
+    };
+    eventually("Ana knows that Ben takes images", || ben_takes(true)).await;
+    let [mut at_a, mut at_b, mut at_c] = [&a, &b, &c].map(|d| d.engine.events());
+
+    let copied = png(3_000_000);
+    let send = |bytes: &[u8]| a.engine.set_clipboard_image(bytes.into(), None, false);
+    send(&copied).unwrap();
+    let got = until(&mut at_b, image).await;
+    assert_eq!((got.peer, got.peer_name.as_str()), (a.id(), "Ana"));
+    assert_eq!(got.mime, "image/png");
+    assert_eq!(std::fs::read(&got.path).unwrap(), copied);
+    // Its own clipboard watcher now reports the same image.
+    let echo = b.engine.set_clipboard_image(copied.clone(), None, false);
+    echo.unwrap();
+    // Too large to send unasked.
+    send(&png(16 * 1024 * 1024 + 1)).unwrap();
+    for events in [&mut at_a, &mut at_b, &mut at_c] {
+        stays_quiet(events, is_copied).await;
+    }
+
+    // Only the newest one stays on disk, and none after a text.
+    let jpeg = b"\xff\xd8\xff\xe0 and so on";
+    send(jpeg).unwrap();
+    let next = until(&mut at_b, image).await;
+    assert_eq!(next.mime, "image/jpeg");
+    assert!(next.path.exists() && !got.path.exists());
+    a.engine.set_clipboard("text".into(), None, false).unwrap();
+    until(&mut at_b, |e| is_clipboard(&e).then_some(())).await;
+    until(&mut at_c, |e| is_clipboard(&e).then_some(())).await;
+    assert!(!next.path.exists());
+
+    let ask = |bytes: &[u8], to: Option<&Device>| {
+        let to = to.map(|device| vec![device.id()]);
+        let sent = a.engine.set_clipboard_image(bytes.into(), to, true);
+        sent.map_err(|e| e.to_string())
+    };
+    let error = ask(&copied, Some(&c)).unwrap_err();
+    assert_eq!(error, "Cleo doesn’t accept copied images right now");
+    assert!(ask(b"GIF89a", None).is_err());
+    let error = ask(&png(64 * 1024 * 1024 + 1), None).unwrap_err();
+    assert!(error.contains("Send it as a file"), "{error}");
+    // Again, because the user asks for it.
+    ask(&copied, None).unwrap();
+    until(&mut at_b, image).await;
+
+    // The switch for copied text also covers images.
+    b.engine.set_features(Features {
+        clipboard: false,
+        ..Features::default()
+    });
+    eventually("Ana hears that it is off", || ben_takes(false)).await;
+    let error = ask(&copied, None).unwrap_err();
+    assert!(error.contains("None of your devices"), "{error}");
+    send(&png(100)).unwrap();
+    b.engine.set_features(Features::default());
+    eventually("Ana hears that it is on", || ben_takes(true)).await;
+    let private = Features {
+        clipboard: false,
+        ..Features::default()
+    };
+    a.engine.set_peer_features(b.id(), private).unwrap();
+    send(&png(200)).unwrap();
+    for events in [&mut at_a, &mut at_b, &mut at_c] {
+        stays_quiet(events, |e| matches!(e, Event::ClipboardImage(_))).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_greeting_does_not_replace_an_image_with_older_text() {
+    let [a, mut b, c] = mesh().await;
+    b.engine.set_receivable(IMAGE, true);
+    eventually("Ana knows that Ben takes images", || {
+        let peers = a.engine.peers();
+        let ben = peers.iter().find(|p| p.id == b.id());
+        ben.unwrap().receives.contains(content::CLIPBOARD_IMAGE)
+    })
+    .await;
+    let sent = a.engine.send_clipboard_now("before".into(), None, false);
+    assert_eq!(sent.await.unwrap(), 2);
+    let sent = a.engine.send_clipboard_image_now(png(1000), None, true);
+    assert_eq!(sent.await.unwrap(), 1);
+    b.engine.shutdown().await;
+    let takes = [&content::BASIC[..], IMAGE].concat();
+    let takes = takes.into_iter().map(Into::into).collect();
+    b.engine = start_with("Ben", b.home.path(), DeviceKind::Laptop, takes).await;
+    let mut at_b = b.engine.events();
+    b.engine.probe();
+    eventually("Ben is back", || {
+        b.engine.peers().iter().all(|p| p.connected)
+    })
+    .await;
+    stays_quiet(&mut at_b, is_copied).await;
+    // Cleo has no image to lose.
+    c.engine.shutdown().await;
+    let c = start("Cleo", c.home.path()).await;
+    c.probe();
+    eventually("Cleo catches up", || {
+        c.latest_clipboard()
+            .is_some_and(|c| c.item.text == "before")
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restarted_phone_keeps_its_image_against_older_text() {
+    let [a, mut b, c] = mesh().await;
+    b.engine.set_receivable(IMAGE, true);
+    eventually("Ana knows that Ben takes images", || {
+        let peers = a.engine.peers();
+        let ben = peers.iter().find(|p| p.id == b.id());
+        ben.unwrap().receives.contains(content::CLIPBOARD_IMAGE)
+    })
+    .await;
+    // Cleo does not take images and still holds its own older text for greetings.
+    let sent = c
+        .engine
+        .send_clipboard_now("long before".into(), None, false);
+    assert_eq!(sent.await.unwrap(), 2);
+    let sent = a.engine.send_clipboard_image_now(png(1000), None, true);
+    assert_eq!(sent.await.unwrap(), 1);
+    b.engine.shutdown().await;
+    let takes = [&content::BASIC[..], IMAGE].concat();
+    let takes = takes.into_iter().map(Into::into).collect();
+    b.engine = start_with("Ben", b.home.path(), DeviceKind::Phone, takes).await;
+    let mut at_b = b.engine.events();
+    b.engine.probe();
+    eventually("Ben is back", || {
+        b.engine.peers().iter().all(|p| p.connected)
+    })
+    .await;
+    stays_quiet(&mut at_b, is_copied).await;
 }

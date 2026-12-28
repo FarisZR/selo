@@ -9,14 +9,16 @@
     <string name="channel_waiting">Waiting</string>
     <string name="channel_waiting_desc">Transfers waiting for an offline device</string>
     <string name="channel_clipboard">Clipboard</string>
-    <string name="channel_clipboard_desc">Text copied on your other devices</string>
+    <string name="channel_clipboard_desc">Text and images copied on your other devices</string>
     <string name="channel_mirrored">Other devices</string>
     <string name="channel_mirrored_desc">Notifications from your other devices</string>
     <string name="channel_calls">Calls</string>
     <string name="channel_calls_desc">Calls ringing on your other devices</string>
+    <string name="channel_ring">Find this device</string>
+    <string name="channel_ring_desc">Shown while another device makes this one ring</string>
     <string name="tile_clipboard">Send clipboard</string>
     <string name="action_copy_to_devices">Copy to devices</string>
     <string name="shared_clipboard_indicator">Selo · Shared clipboard</string>
     <string name="automatic_clipboard">Selo automatic clipboard</string>
-    <string name="automatic_clipboard_description">When Android shows its copy preview, Selo briefly shows a clipboard indicator and sends newly copied text to paired devices with clipboard sharing on. Text marked sensitive is skipped. Selo does not read screen contents or control other apps. Turn this off any time in Accessibility.</string>
+    <string name="automatic_clipboard_description">When Android shows its copy preview, Selo briefly shows a clipboard indicator and sends what you just copied to paired devices with clipboard sharing on. Anything marked sensitive is skipped. Selo does not read screen contents or control other apps. Turn this off any time in Accessibility.</string>
 </resources>

@@ -26,6 +26,7 @@ use tracing::{debug, info, warn};
 
 use crate::{
     Config, Event, Network, Peer, Source, Transfer,
+    battery::Batteries,
     continuity::{Continuity, refuse},
     files,
     mesh::{Applied, MeshSync},
@@ -34,6 +35,7 @@ use crate::{
         self, ALPN_INTRO, ALPN_LINK, ALPN_PAIR, DeviceInfo, Features, Msg, TOPIC_WAKE, Wake,
         WakeTarget, content,
     },
+    ringing::Rings,
     store::{FailedSend, PeerVersion, Queued, Store, clean_name, load_or_create_key},
     transfer::Job,
     wake::{self, PushResult, Urgency},
@@ -120,12 +122,14 @@ pub(crate) struct Inner {
     links: Mutex<HashMap<EndpointId, Connection>>,
     linked: broadcast::Sender<EndpointId>,
     dialing: Mutex<HashMap<EndpointId, DialInFlight>>,
-    wakes: Mutex<HashMap<EndpointId, (Instant, Duration)>>,
+    pub wakes: Mutex<HashMap<EndpointId, (Instant, Duration)>>,
     readied: Mutex<HashMap<EndpointId, Instant>>,
     pub jobs: Mutex<Vec<Arc<Job>>>,
     pub events: broadcast::Sender<Event>,
     pairing_secret: Mutex<Option<[u8; 16]>>,
     pub continuity: Continuity,
+    pub batteries: Batteries,
+    pub rings: Rings,
     /// What this client can make use of, whatever the user switched off.
     pub receivable: Mutex<BTreeSet<String>>,
     pending: AtomicUsize,
@@ -235,6 +239,8 @@ impl Engine {
             events: broadcast::channel(1024).0,
             pairing_secret: Default::default(),
             continuity: Default::default(),
+            batteries: Default::default(),
+            rings: Default::default(),
             receivable: Mutex::new(receivable),
             pending: AtomicUsize::new(0),
             last_activity: Mutex::new(Instant::now()),
@@ -251,6 +257,11 @@ impl Engine {
             for job in pending {
                 tokio::spawn(inner.clone().run_outgoing(job));
             }
+        }
+        if inner.config.kind.mobile() {
+            inner.remember_image();
+        } else {
+            inner.discard_images(None);
         }
         tokio::spawn(inner.clone().accept_loop());
         // An update can bring something that the others should start to send.
@@ -300,20 +311,27 @@ impl Engine {
     }
 
     pub fn peers(&self) -> Vec<Peer> {
+        let shows_battery = self.inner.takes(content::BATTERY);
         let links = self.inner.links.lock().unwrap();
         let store = self.inner.store.lock().unwrap();
         store
             .state
             .peers
             .iter()
-            .map(|p| Peer {
-                id: p.id,
-                name: p.name.clone(),
-                kind: p.kind,
-                connected: links.get(&p.id).is_some_and(|c| c.close_reason().is_none()),
-                version_note: p.version.note(),
-                share: p.share,
-                receives: p.takes_all(),
+            .map(|p| {
+                let connected = links.get(&p.id).is_some_and(|c| c.close_reason().is_none());
+                Peer {
+                    id: p.id,
+                    name: p.name.clone(),
+                    kind: p.kind,
+                    connected,
+                    ring: self.inner.ring_status(&p.id),
+                    version_note: p.version.note(),
+                    share: p.share,
+                    receives: p.takes_all(),
+                    battery: (self.inner.batteries.of(&p.id))
+                        .filter(|_| connected && shows_battery),
+                }
             })
             .collect()
     }
@@ -1149,6 +1167,7 @@ impl Inner {
             visible_change
         };
         if visible_change {
+            self.batteries.recheck();
             self.emit(Event::PeersChanged);
         }
     }
@@ -1332,6 +1351,7 @@ impl Inner {
         let id = conn.remote_id();
         let expire_idle = self.expire_idle(id);
         debug!(peer = %id.fmt_short(), "linked");
+        self.batteries.forget(&id);
         self.links.lock().unwrap().insert(id, conn.clone());
         self.wakes.lock().unwrap().remove(&id);
         self.touch();
@@ -1341,9 +1361,11 @@ impl Inner {
         let this = self.clone();
         tokio::spawn(async move {
             let mut idle_since = Instant::now();
+            let mut battery = std::pin::pin!(this.share_battery(&conn));
             loop {
                 tokio::select! {
                     _ = this.shutdown.cancelled() => break,
+                    _ = &mut battery => break,
                     stream = conn.accept_bi() => match stream {
                         Ok((send, recv)) => {
                             idle_since = Instant::now();
@@ -1363,7 +1385,9 @@ impl Inner {
                     _ = tokio::time::sleep(IDLE_LINK / 2), if expire_idle => {
                         if this.is_transferring(&id) {
                             idle_since = Instant::now();
-                        } else if idle_since.elapsed() > IDLE_LINK {
+                        } else if idle_since.elapsed() > IDLE_LINK
+                            && this.pending.load(Ordering::Relaxed) == 0
+                        {
                             conn.close(proto::CLOSE_NORMAL, b"idle");
                         }
                     }
@@ -1447,6 +1471,7 @@ impl Inner {
                 self.on_clipboard(id, item, false);
                 acknowledge(&mut send).await?;
             }
+            Msg::ClipboardImage(image) => self.receive_image(id, send, recv, image).await?,
             Msg::Notification(notification) => {
                 self.on_notification(id, notification);
                 acknowledge(&mut send).await?;
@@ -1455,8 +1480,31 @@ impl Inner {
                 self.on_dismiss(id, notification);
                 acknowledge(&mut send).await?;
             }
+            Msg::NotificationAction(action) => {
+                let answer = match self.on_action(id, action).await {
+                    Ok(()) => Msg::Ack,
+                    Err(reason) => Msg::reject(reason),
+                };
+                crate::transfer::reply(&mut send, &answer).await?;
+            }
             Msg::Call(call) => {
                 self.on_call(id, call);
+                acknowledge(&mut send).await?;
+            }
+            Msg::Battery(battery) => {
+                self.on_battery(id, battery);
+                acknowledge(&mut send).await?;
+            }
+            Msg::Ring { id: ring, on, .. } => {
+                self.on_ring(id, ring, on);
+                acknowledge(&mut send).await?;
+            }
+            Msg::Ringing {
+                id: ring,
+                on,
+                problem,
+            } => {
+                self.on_ringing(id, ring, on, problem);
                 acknowledge(&mut send).await?;
             }
             Msg::Offer(offer) => self.receive(conn, send, recv, offer).await?,
@@ -2258,7 +2306,7 @@ fn ip_priority(ip: std::net::IpAddr) -> u8 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
     use super::*;
@@ -2621,7 +2669,9 @@ mod tests {
         (a, b, dir)
     }
 
-    async fn paired_engines(kind: crate::DeviceKind) -> (Engine, Engine, tempfile::TempDir) {
+    pub(crate) async fn paired_engines(
+        kind: crate::DeviceKind,
+    ) -> (Engine, Engine, tempfile::TempDir) {
         let (a, b, dir) = unpaired_engines(kind).await;
         a.pair(&b.start_pairing().await.unwrap()).await.unwrap();
         (a, b, dir)
@@ -2907,7 +2957,7 @@ mod tests {
     }
 
     /// Sends a message as another version or client would.
-    async fn raw(conn: &Connection, msg: serde_json::Value) -> Msg {
+    pub(crate) async fn raw(conn: &Connection, msg: serde_json::Value) -> Msg {
         let (mut send, mut recv) = conn.open_bi().await.unwrap();
         let body = msg.to_string().into_bytes();
         let len = (body.len() as u32).to_be_bytes();
@@ -3056,5 +3106,89 @@ mod tests {
         assert!(a.transfers().is_empty());
         a.shutdown().await;
         b.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_slow_image_does_not_replace_newer_text() {
+        let (a, b, _home) = paired_engines(crate::DeviceKind::Laptop).await;
+        b.set_receivable(&[content::CLIPBOARD_IMAGE], true);
+        let conn = a.inner.link(b.id(), false).await.unwrap();
+        let image = b"\x89PNG\r\n\x1a\n and so on";
+        let header = |mime: &str| {
+            serde_json::from_value::<Msg>(serde_json::json!({
+                "type": "clipboard_image", "mime": mime, "size": image.len(), "timestamp_ms": 1,
+            }))
+            .unwrap()
+        };
+        let offer = async |mime| {
+            let (mut send, mut recv) = conn.open_bi().await.unwrap();
+            proto::write_msg(&mut send, &header(mime)).await.unwrap();
+            let answer = proto::read_msg(&mut recv).await.unwrap();
+            (send, recv, answer)
+        };
+        let mut events = b.events();
+        let (mut send, mut recv, answer) = offer("image/png").await;
+        assert!(matches!(answer, Msg::Accept { .. }), "{answer:?}");
+        assert_eq!(
+            a.send_clipboard_now("newer".into(), None, true)
+                .await
+                .unwrap(),
+            1
+        );
+        send.write_all(image).await.unwrap();
+        // The text has the later timestamp, unlike one that came with it.
+        assert!(matches!(proto::read_msg(&mut recv).await, Ok(Msg::Ack)));
+        while let Ok(event) = events.try_recv() {
+            assert!(!matches!(event, Event::ClipboardImage(_)));
+        }
+        let left = std::fs::read_dir(b.inner.images_dir()).unwrap().count();
+        assert_eq!(left, 0);
+
+        // A type from a newer version, and bytes that are not what they claim.
+        let (.., answer) = offer("image/avif").await;
+        assert!(matches!(answer, Msg::Reject { .. }), "{answer:?}");
+        let (mut send, mut recv, _) = offer("image/png").await;
+        send.write_all(&vec![0; image.len()]).await.unwrap();
+        let answer = proto::read_msg(&mut recv).await.unwrap();
+        assert!(matches!(answer, Msg::Reject { .. }), "{answer:?}");
+        assert!(conn.close_reason().is_none());
+        a.shutdown().await;
+        b.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn only_a_requested_image_wakes_a_phone() {
+        let (a, phone, _home) = paired_engines(crate::DeviceKind::Phone).await;
+        let id = phone.id();
+        // A push shows as a connection here.
+        let push = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        push.set_nonblocking(true).unwrap();
+        {
+            let mut store = a.inner.store.lock().unwrap();
+            let peer = store.peer_mut(&id).unwrap();
+            peer.receives = Some([content::CLIPBOARD_IMAGE.into()].into());
+            let url = format!("https://{}/", push.local_addr().unwrap());
+            peer.wake = Some(wake::target_for_test(url));
+        }
+        phone.shutdown().await;
+        while a.inner.live(&id).is_some() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let send = |byte, explicit| {
+            let image = [b"\x89PNG\r\n\x1a\n".as_slice(), &[byte]].concat();
+            a.set_clipboard_image(image, None, explicit).unwrap();
+        };
+        send(1, false);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(push.accept().is_err());
+        send(2, true);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while push.accept().is_err() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the phone was not woken");
+        a.shutdown().await;
     }
 }

@@ -1,10 +1,12 @@
 //! Wire messages. Every exchange is one bidirectional QUIC stream that starts
-//! with a length-prefixed JSON message; file bytes follow raw. QUIC already
-//! encrypts and authenticates, so there is no second layer of hashing.
+//! with a length-prefixed JSON message; the bytes of files and images follow
+//! raw. QUIC already encrypts and authenticates, so there is no second layer
+//! of hashing.
 
 use std::collections::BTreeSet;
 
 use anyhow::{Result, bail};
+use bytes::Bytes;
 use iroh::{
     EndpointAddr, EndpointId,
     endpoint::{
@@ -79,8 +81,17 @@ pub mod content {
     pub const FILE: &str = "file";
     pub const TEXT: &str = "text";
     pub const CLIPBOARD: &str = "clipboard";
+    /// Under the same switch as copied text, but only for clients that turn
+    /// it on: they need a clipboard that takes images.
+    pub const CLIPBOARD_IMAGE: &str = "clipboard_image";
     pub const NOTIFICATION: &str = "notification";
     pub const CALL: &str = "call";
+    pub const BATTERY: &str = "battery";
+    /// Presses of a button on one of this device's own notifications. Only a
+    /// device that can carry them out lists it.
+    pub const NOTIFICATION_ACTION: &str = "notification_action";
+    /// Rings loudly when asked, so that someone can find the device.
+    pub const RING: &str = "ring";
     /// What a device takes that sends no list. Those versions are out there,
     /// so this never changes.
     pub const BASIC: [&str; 5] = [FILE, TEXT, CLIPBOARD, NOTIFICATION, CALL];
@@ -248,9 +259,13 @@ impl Features {
     pub(crate) fn allow(self, content: &str) -> bool {
         match content {
             content::FILE | content::TEXT => true,
-            content::CLIPBOARD => self.clipboard,
-            content::NOTIFICATION => self.notifications,
+            content::CLIPBOARD | content::CLIPBOARD_IMAGE => self.clipboard,
+            content::NOTIFICATION | content::NOTIFICATION_ACTION => self.notifications,
             content::CALL => self.calls,
+            // Without a switch. It says little, and only to one's own devices.
+            content::BATTERY => true,
+            // Only phones can, and those have a switch of their own.
+            content::RING => true,
             // Another client's own. A name of ours needs a line above: without
             // one it is not sent, rather than sent despite a switch.
             other => other.contains('.'),
@@ -267,6 +282,17 @@ pub struct Clipboard {
     pub origin: EndpointId,
 }
 
+/// Announces a copied image. The bytes follow once the peer has accepted it,
+/// so one that does not want it is not sent megabytes.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClipboardImage {
+    pub mime: String,
+    pub size: u64,
+    pub timestamp_ms: u64,
+    #[serde(skip)]
+    pub bytes: Bytes,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoteNotification {
     pub id: String,
@@ -280,7 +306,51 @@ pub struct RemoteNotification {
     pub title: String,
     pub text: String,
     pub timestamp_ms: u64,
+    /// An extra: a device that does not know them still shows the message.
+    /// The ones that matter most come first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub buttons: Vec<NotificationButton>,
 }
+
+/// A button that a notification has on the device it came from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationButton {
+    pub id: String,
+    pub title: String,
+    /// It takes a text to send.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reply: bool,
+}
+
+/// Presses a button of a notification on the device it came from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationAction {
+    /// Stays the same when trying again, so that a reply is sent only once.
+    pub id: String,
+    /// The `dismiss_id` of the notification, which names one exact message.
+    pub notification: String,
+    pub button: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+impl NotificationAction {
+    pub fn new(
+        notification: &RemoteNotification,
+        button: &NotificationButton,
+        text: Option<String>,
+    ) -> Self {
+        let shown = notification.dismiss_id.as_ref();
+        Self {
+            id: crate::engine::new_id(),
+            notification: shown.unwrap_or(&notification.id).clone(),
+            button: button.id.clone(),
+            text,
+        }
+    }
+}
+
+pub const MAX_BUTTONS: usize = 5;
 
 impl RemoteNotification {
     pub fn clamped(mut self) -> Self {
@@ -299,6 +369,10 @@ impl RemoteNotification {
         clamp(&mut self.app, 80);
         clamp(&mut self.title, 200);
         clamp(&mut self.text, 1000);
+        self.buttons.truncate(MAX_BUTTONS);
+        for button in &mut self.buttons {
+            clamp(&mut button.title, 40);
+        }
         self
     }
 }
@@ -326,6 +400,13 @@ impl CallAlert {
         clamp(&mut self.app, 80);
         self
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Battery {
+    pub percent: u8,
+    /// False on a charger that is no longer charging, as when it is full.
+    pub charging: bool,
 }
 
 pub fn clamp(text: &mut String, max_chars: usize) {
@@ -378,11 +459,29 @@ pub enum Msg {
     },
     Ack,
     Clipboard(Clipboard),
+    ClipboardImage(ClipboardImage),
     Notification(RemoteNotification),
     NotificationDismiss {
         id: String,
     },
+    NotificationAction(NotificationAction),
     Call(CallAlert),
+    Battery(Battery),
+    /// Asks a device to ring, or to stop ringing.
+    Ring {
+        id: String,
+        on: bool,
+        timestamp_ms: u64,
+    },
+    /// The answer, sent when that starts and ends. Any device can ask, so
+    /// this is not content that it has to list.
+    Ringing {
+        id: String,
+        on: bool,
+        /// Why it cannot ring, for the user.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        problem: Option<String>,
+    },
     /// From a newer version, which should hear that we do not take it.
     #[serde(other)]
     Unknown,
@@ -399,8 +498,12 @@ impl Msg {
         match self {
             Self::Offer(offer) => Some(offer.content()),
             Self::Clipboard(_) => Some(content::CLIPBOARD),
+            Self::ClipboardImage(_) => Some(content::CLIPBOARD_IMAGE),
             Self::Notification(_) => Some(content::NOTIFICATION),
+            Self::NotificationAction(_) => Some(content::NOTIFICATION_ACTION),
             Self::Call(_) => Some(content::CALL),
+            Self::Battery(_) => Some(content::BATTERY),
+            Self::Ring { .. } => Some(content::RING),
             Self::Unknown => Some(content::UNKNOWN),
             _ => None,
         }
@@ -438,6 +541,12 @@ pub enum WakePayload {
         from_name: String,
         call: CallAlert,
     },
+    Ring {
+        from_name: String,
+        id: String,
+        on: bool,
+        timestamp_ms: u64,
+    },
     /// From a newer version. A push has no reply, so it is only ignored.
     #[serde(other)]
     Unknown,
@@ -450,6 +559,7 @@ impl WakePayload {
             Self::Notification { .. } => Some(content::NOTIFICATION),
             Self::NotificationDismiss { .. } => None,
             Self::Call { .. } => Some(content::CALL),
+            Self::Ring { .. } => Some(content::RING),
             Self::Unknown => Some(content::UNKNOWN),
         }
     }
@@ -462,6 +572,8 @@ impl WakePayload {
             Self::Notification { .. } => "selo-note",
             Self::NotificationDismiss { .. } => "selo-dismiss",
             Self::Call { .. } => TOPIC_CALL,
+            Self::Ring { on: true, .. } => TOPIC_RING,
+            Self::Ring { on: false, .. } => TOPIC_RING_STOP,
             Self::Unknown => TOPIC_WAKE,
         }
     }
@@ -469,6 +581,8 @@ impl WakePayload {
 
 pub const TOPIC_WAKE: &str = "selo";
 pub const TOPIC_CALL: &str = "selo-call";
+pub const TOPIC_RING: &str = "selo-ring";
+pub const TOPIC_RING_STOP: &str = "selo-ring-stop";
 
 pub async fn write_msg(send: &mut SendStream, msg: &Msg) -> Result<()> {
     let body = serde_json::to_vec(msg)?;

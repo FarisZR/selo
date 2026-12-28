@@ -60,7 +60,8 @@ simulator builds can run with private storage when groups are unavailable.
   link. On the other device, choose **Receive** and leave the screen open.
   A code accepts one transfer and expires after ten minutes.
 - Tap a device or **All devices** to pick files. The menu also sends photos,
-  videos, text and clipboard contents. From other apps choose **Share → Selo**.
+  videos, text and clipboard contents, and lets you ring a paired Android
+  device to find it. From other apps choose **Share → Selo**.
   If no device is paired yet, save the items and select a recipient in Selo
   after pairing.
 - Received files appear in **Files → On My iPhone → Selo** (or **On My iPad**).
@@ -69,7 +70,8 @@ simulator builds can run with private storage when groups are unavailable.
 - Long-press the app icon to send to a paired device. Add Selo’s **Send
   clipboard** action to Shortcuts for use in Control Center. Automatic reads
   on open are opt-in because iOS may ask for paste access and copied secrets
-  cannot always be distinguished from ordinary text.
+  cannot always be distinguished from ordinary text. Both text and images are
+  supported (up to 16 MiB automatically, 64 MiB manually).
 - Under **Settings**, rename the device, set a relay server, review notification
   access and choose what to share. Select a device and open **Notification
   apps** to filter incoming alerts by app. Selo remembers names and choices
@@ -87,8 +89,13 @@ retry queued sends. It checks for local clipboard changes before applying
 older text from a reconnect. Reading the clipboard automatically is opt-in.
 
 There is no push provider server. Android Web Push subscriptions cannot wake
-a suspended native iOS app. A send can continue with system-granted background
-time. The queue retries when iOS schedules processing or when Selo reopens.
+a suspended native iOS app. Because iOS also restricts loud background alerts
+to apps with Apple’s critical alerts entitlement, iPhone and iPad can ring
+paired Android devices but cannot be rung themselves. A send can continue with
+system-granted background time. The queue retries when iOS schedules processing
+or when Selo reopens.
+
+Your other devices see the battery of this one only while Selo is connected.
 
 While running, Selo receives mirrored peer notifications, sends dismissals
 back and shows incoming call alerts. CallKit supplies active call state,
@@ -102,5 +109,5 @@ Run `ios/test.sh` on Linux with Swift 6 and Rust installed. It builds the
 host archive, generates Swift bindings, starts two real engines and checks
 pairing, preferences, exclusive access to a shared identity, delivering an
 import after the first session stops, preserving same-name downloads, clearing
-history, sending text, clipboard confirmation, notification filters, unpairing
+history, sending text, clipboard text and images, notification filters, unpairing
 and one-time file and text transfers.

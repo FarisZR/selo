@@ -9,6 +9,7 @@
 //! Devices paired with one another form a mesh: each vouches for the ones it
 //! paired with, so a new device is known to all after scanning one code.
 
+mod battery;
 mod continuity;
 mod engine;
 mod files;
@@ -17,18 +18,24 @@ mod once;
 mod pairing;
 mod proto;
 mod relay;
+mod ringing;
 mod store;
 mod transfer;
 mod wake;
 
 use std::{collections::BTreeSet, path::PathBuf, sync::Arc};
 
-pub use continuity::{decode_wake_payload, dispatch_inline, wake_sender};
+use tokio::sync::mpsc;
+
+pub use continuity::{
+    MAX_CLIPBOARD_IMAGE, decode_wake_payload, dispatch_inline, read_clipboard_image, wake_sender,
+};
 pub use engine::{Engine, needs_sync, queued_for_anyone, wake_is_ready_notice};
 pub use files::{Source, spool};
 pub use iroh::{EndpointId, RelayUrl};
 pub use proto::{
-    CallAlert, CallPhase, Clipboard, DeviceKind, Features, RemoteNotification, WakePayload, content,
+    Battery, CallAlert, CallPhase, Clipboard, DeviceKind, Features, NotificationAction,
+    NotificationButton, RemoteNotification, WakePayload, content,
 };
 pub use store::NotificationApps;
 
@@ -67,6 +74,20 @@ pub struct Peer {
     pub share: Features,
     /// What it takes right now, by the names in [`content`] or its own.
     pub receives: BTreeSet<String>,
+    /// Only while connected, and only if it has one.
+    pub battery: Option<Battery>,
+    /// Set while it rings because we asked it to, and shortly after.
+    pub ring: Option<RingStatus>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RingStatus {
+    /// Asked to ring and not known to have stopped, so offer to stop it.
+    pub on: bool,
+    /// The last thing we asked for did not work.
+    pub failed: bool,
+    /// How it goes, for the user.
+    pub note: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -144,10 +165,36 @@ pub struct ClipboardEvent {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClipboardImageEvent {
+    pub peer: EndpointId,
+    pub peer_name: String,
+    /// Stays until something else arrives for the clipboard.
+    pub path: PathBuf,
+    /// "image/png" or "image/jpeg".
+    pub mime: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotificationEvent {
     pub peer: EndpointId,
     pub peer_name: String,
     pub notification: RemoteNotification,
+}
+
+/// `peer` pressed a button of one of our notifications.
+#[derive(Debug, Clone)]
+pub struct ActionEvent {
+    pub peer: EndpointId,
+    pub action: NotificationAction,
+    pub(crate) done: mpsc::Sender<Result<(), String>>,
+}
+
+impl ActionEvent {
+    /// Tells `peer` what came of it. A reason is shown to the user there.
+    /// Dropping the event without an answer also refuses.
+    pub fn finish(&self, result: Result<(), String>) {
+        let _ = self.done.try_send(result);
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -155,6 +202,16 @@ pub struct CallEvent {
     pub peer: EndpointId,
     pub peer_name: String,
     pub call: CallAlert,
+}
+
+/// `peer` wants this device to ring, or to stop. Answer with
+/// [`Engine::report_ring`] and the same id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RingEvent {
+    pub peer: EndpointId,
+    pub peer_name: String,
+    pub id: String,
+    pub on: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -169,13 +226,16 @@ pub enum Event {
     RelayWarning(String),
     Transfer(Arc<Transfer>),
     Clipboard(ClipboardEvent),
+    ClipboardImage(ClipboardImageEvent),
     Notification(NotificationEvent),
     /// One of our notifications was dismissed on `peer`.
     NotificationDismissed {
         peer: EndpointId,
         id: String,
     },
+    NotificationAction(ActionEvent),
     Call(CallEvent),
+    Ring(RingEvent),
     FeaturesChanged(Features),
 }
 

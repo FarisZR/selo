@@ -46,6 +46,29 @@ pub struct Device {
     pub share: Features,
     /// Names of what it takes right now, such as "clipboard" or "call".
     pub receives: Vec<String>,
+    /// Only while connected, and only if it has one.
+    #[uniffi(default = None)]
+    pub battery: Option<Battery>,
+    /// Set while it rings because we asked it to, and shortly after.
+    #[uniffi(default = None)]
+    pub ring: Option<RingStatus>,
+}
+
+#[derive(uniffi::Record)]
+pub struct RingStatus {
+    /// Asked to ring and not known to have stopped, so offer to stop it.
+    pub on: bool,
+    /// The last thing we asked for did not work.
+    pub failed: bool,
+    /// How it goes, for the user.
+    pub note: String,
+}
+
+#[derive(Clone, Copy, uniffi::Record)]
+pub struct Battery {
+    pub percent: u8,
+    /// False on a charger that is no longer charging, as when it is full.
+    pub charging: bool,
 }
 
 #[derive(Clone, Copy, uniffi::Enum)]
@@ -104,6 +127,16 @@ pub struct ClipboardEvent {
 }
 
 #[derive(uniffi::Record)]
+pub struct ClipboardImageEvent {
+    pub device_id: String,
+    pub device_name: String,
+    /// The engine removes this file once something newer arrives.
+    pub path: String,
+    /// "image/png" or "image/jpeg".
+    pub mime: String,
+}
+
+#[derive(uniffi::Record)]
 pub struct RemoteNotification {
     pub id: String,
     pub dismiss_id: Option<String>,
@@ -112,6 +145,27 @@ pub struct RemoteNotification {
     pub title: String,
     pub text: String,
     pub timestamp_ms: u64,
+    #[uniffi(default = [])]
+    pub buttons: Vec<NotificationButton>,
+}
+
+#[derive(uniffi::Record)]
+pub struct NotificationButton {
+    pub id: String,
+    pub title: String,
+    /// It takes a text to send.
+    pub reply: bool,
+}
+
+/// Presses a button of a notification on the device it came from.
+#[derive(uniffi::Record)]
+pub struct NotificationAction {
+    /// Keep it when trying again, so that a reply is sent only once.
+    pub id: String,
+    /// The `dismiss_id` of the notification.
+    pub notification: String,
+    pub button: String,
+    pub text: Option<String>,
 }
 
 #[derive(uniffi::Record)]
@@ -144,6 +198,15 @@ pub struct CallEvent {
     pub call: CallAlert,
 }
 
+/// A device wants this one to ring, or to stop. Answer with `report_ring`.
+#[derive(uniffi::Record)]
+pub struct RingEvent {
+    pub device_id: String,
+    pub device_name: String,
+    pub id: String,
+    pub on: bool,
+}
+
 #[uniffi::export(with_foreign)]
 pub trait Listener: Send + Sync {
     fn on_devices_changed(&self);
@@ -153,10 +216,20 @@ pub trait Listener: Send + Sync {
     fn on_wake_key_changed(&self);
     fn on_transfer(&self, transfer: Transfer);
     fn on_clipboard(&self, event: ClipboardEvent);
+    fn on_clipboard_image(&self, event: ClipboardImageEvent);
     fn on_notification(&self, event: NotificationEvent);
     /// One of our notifications was dismissed on another device.
     fn on_notification_dismissed(&self, device_id: String, id: String);
+    /// Another device pressed a button of one of our notifications. Returns
+    /// what to tell the user there if that failed.
+    fn on_notification_action(
+        &self,
+        device_id: String,
+        action: NotificationAction,
+    ) -> Option<String>;
     fn on_call(&self, event: CallEvent);
+    /// Only apps that turn on "ring" with `set_receivable` get this.
+    fn on_ring(&self, event: RingEvent);
     fn on_features_changed(&self, features: Features);
 }
 
@@ -168,6 +241,12 @@ fn dispatch(listener: &dyn Listener, event: Event) {
         Event::WakeKeyChanged => listener.on_wake_key_changed(),
         Event::Transfer(t) => listener.on_transfer((*t).clone().into()),
         Event::Clipboard(e) => listener.on_clipboard(e.into()),
+        Event::ClipboardImage(e) => listener.on_clipboard_image(ClipboardImageEvent {
+            device_id: e.peer.to_string(),
+            device_name: e.peer_name,
+            path: e.path.to_string_lossy().into_owned(),
+            mime: e.mime.into(),
+        }),
         Event::Notification(e) => listener.on_notification(NotificationEvent {
             device_id: e.peer.to_string(),
             device_name: e.peer_name,
@@ -176,10 +255,21 @@ fn dispatch(listener: &dyn Listener, event: Event) {
         Event::NotificationDismissed { peer, id } => {
             listener.on_notification_dismissed(peer.to_string(), id);
         }
+        Event::NotificationAction(e) => {
+            let problem =
+                listener.on_notification_action(e.peer.to_string(), e.action.clone().into());
+            e.finish(problem.map_or(Ok(()), Err));
+        }
         Event::Call(e) => listener.on_call(CallEvent {
             device_id: e.peer.to_string(),
             device_name: e.peer_name,
             call: e.call.into(),
+        }),
+        Event::Ring(e) => listener.on_ring(RingEvent {
+            device_id: e.peer.to_string(),
+            device_name: e.peer_name,
+            id: e.id,
+            on: e.on,
         }),
         Event::FeaturesChanged(f) => listener.on_features_changed(f.into()),
     }
@@ -213,7 +303,7 @@ impl Selo {
         default_name: String,
         kind: DeviceKind,
         // What this app can make use of: "file", "text", "clipboard",
-        // "notification", "call" or its own, like "org.example.todo".
+        // "notification", "call", "battery" or its own, like "org.example.todo".
         receives: Vec<String>,
         listener: Arc<dyn Listener>,
     ) -> Result<Arc<Self>> {
@@ -313,6 +403,20 @@ impl Selo {
         let _guard = self.runtime.enter();
         let names: Vec<_> = names.iter().map(String::as_str).collect();
         self.engine.set_receivable(&names, on);
+    }
+
+    /// Whether a connected device shows the battery of this one. Follow it
+    /// only while this is true, and ask again whenever the devices changed.
+    pub fn battery_wanted(&self) -> bool {
+        self.engine.battery_wanted()
+    }
+
+    /// The level of this device, or nothing once it is no longer followed.
+    pub fn set_battery(&self, battery: Option<Battery>) {
+        self.engine.set_battery(battery.map(|b| engine::Battery {
+            percent: b.percent,
+            charging: b.charging,
+        }));
     }
 
     pub fn set_device_features(&self, device: String, features: Features) -> Result<()> {
@@ -447,6 +551,34 @@ impl Selo {
         Ok(u32::try_from(count).unwrap_or(u32::MAX))
     }
 
+    /// Like [`Selo::set_clipboard`], for a file with a PNG or JPEG image. It is only
+    /// needed until this returns.
+    pub fn set_clipboard_image(
+        &self,
+        path: String,
+        devices: Option<Vec<String>>,
+        explicit: bool,
+    ) -> Result<()> {
+        let ids = devices.as_deref().map(parse_ids).transpose()?;
+        let image = engine::read_clipboard_image(path.as_ref())?;
+        let _guard = self.runtime.enter();
+        Ok(self.engine.set_clipboard_image(image, ids, explicit)?)
+    }
+
+    /// Like [`Selo::push_clipboard_now`], for a file with a PNG or JPEG image.
+    pub fn push_clipboard_image_now(
+        &self,
+        path: String,
+        devices: Option<Vec<String>>,
+        explicit: bool,
+    ) -> Result<u32> {
+        let ids = devices.as_deref().map(parse_ids).transpose()?;
+        let image = engine::read_clipboard_image(path.as_ref())?;
+        let sending = self.engine.send_clipboard_image_now(image, ids, explicit);
+        let count = self.runtime.block_on(sending)?;
+        Ok(u32::try_from(count).unwrap_or(u32::MAX))
+    }
+
     pub fn latest_clipboard(&self) -> Option<ClipboardEvent> {
         self.engine.latest_clipboard().map(Into::into)
     }
@@ -471,6 +603,15 @@ impl Selo {
         Ok(())
     }
 
+    /// Presses a button of a notification from `device` there. Waits until it
+    /// is done, which can take a minute if that device has to be woken. The
+    /// error says whether a reply went out.
+    pub fn act_on_notification(&self, device: String, action: NotificationAction) -> Result<()> {
+        let device = parse_id(&device)?;
+        let act = self.engine.act_on_notification(device, action.into());
+        Ok(self.runtime.block_on(act)?)
+    }
+
     pub fn push_call(&self, call: CallAlert) {
         let _guard = self.runtime.enter();
         self.engine.push_call(call.into());
@@ -479,6 +620,28 @@ impl Selo {
     pub fn end_call_on(&self, device: String, id: String) -> Result<()> {
         let _guard = self.runtime.enter();
         self.engine.end_call_on(parse_id(&device)?, id);
+        Ok(())
+    }
+
+    /// Makes `device` ring until someone stops it, here with `on` false or
+    /// there. Returns at once; `Device.ring` tells how it goes.
+    pub fn ring(&self, device: String, on: bool) -> Result<()> {
+        let _guard = self.runtime.enter();
+        Ok(self.engine.ring(parse_id(&device)?, on)?)
+    }
+
+    /// Answers `on_ring` when this device starts or stops ringing, or cannot
+    /// ring because of `problem`, which is shown to the user there.
+    pub fn report_ring(
+        &self,
+        device: String,
+        id: String,
+        on: bool,
+        problem: Option<String>,
+    ) -> Result<()> {
+        let device = parse_id(&device)?;
+        let _guard = self.runtime.enter();
+        self.engine.report_ring(device, id, on, problem);
         Ok(())
     }
 
@@ -678,6 +841,15 @@ impl From<engine::Peer> for Device {
             version_note: p.version_note,
             share: p.share.into(),
             receives: p.receives.into_iter().collect(),
+            battery: p.battery.map(|b| Battery {
+                percent: b.percent,
+                charging: b.charging,
+            }),
+            ring: p.ring.map(|r| RingStatus {
+                on: r.on,
+                failed: r.failed,
+                note: r.note,
+            }),
         }
     }
 }
@@ -757,6 +929,37 @@ impl From<engine::RemoteNotification> for RemoteNotification {
             title: n.title,
             text: n.text,
             timestamp_ms: n.timestamp_ms,
+            buttons: n
+                .buttons
+                .into_iter()
+                .map(|b| NotificationButton {
+                    id: b.id,
+                    title: b.title,
+                    reply: b.reply,
+                })
+                .collect(),
+        }
+    }
+}
+
+impl From<engine::NotificationAction> for NotificationAction {
+    fn from(a: engine::NotificationAction) -> Self {
+        Self {
+            id: a.id,
+            notification: a.notification,
+            button: a.button,
+            text: a.text,
+        }
+    }
+}
+
+impl From<NotificationAction> for engine::NotificationAction {
+    fn from(a: NotificationAction) -> Self {
+        Self {
+            id: a.id,
+            notification: a.notification,
+            button: a.button,
+            text: a.text,
         }
     }
 }
@@ -771,6 +974,15 @@ impl From<RemoteNotification> for engine::RemoteNotification {
             title: n.title,
             text: n.text,
             timestamp_ms: n.timestamp_ms,
+            buttons: n
+                .buttons
+                .into_iter()
+                .map(|b| engine::NotificationButton {
+                    id: b.id,
+                    title: b.title,
+                    reply: b.reply,
+                })
+                .collect(),
         }
     }
 }

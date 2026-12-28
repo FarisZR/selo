@@ -309,6 +309,8 @@ impl Store {
             version_note: record.version.note(),
             share: record.share,
             receives: record.takes_all(),
+            battery: None,
+            ring: None,
         };
         self.state.peers.retain(|p| p.id != id);
         self.state.peers.push(record);
@@ -362,7 +364,7 @@ pub fn load_or_create_key(dir: &Path) -> Result<SecretKey> {
 }
 
 /// Replaces a file atomically, readable only by the current user.
-fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
     let tmp = path.with_extension("tmp");
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);

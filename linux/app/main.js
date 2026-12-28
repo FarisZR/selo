@@ -5,6 +5,7 @@ import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk?version=4.0';
 import System from 'system';
 
+import {ReplyWindow} from './reply.js';
 import {SeloWindow} from './window.js';
 
 const APP_ID = 'io.github.fariszr.Selo';
@@ -87,6 +88,11 @@ app.connect('command-line', (_app, cmdline) => {
 
     const argv = cmdline.get_arguments().slice(1);
     const pairLink = argv.find(arg => arg.startsWith('selo://')) ?? null;
+    const replyTo = pairLink?.match(/^selo:\/\/reply\/(\d+)$/);
+    if (replyTo) {
+        new ReplyWindow(app, Number(replyTo[1])).present();
+        return 0;
+    }
 
     let win = app.active_window;
     if (!win)

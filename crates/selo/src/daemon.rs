@@ -2,18 +2,23 @@ use std::{collections::HashSet, sync::Arc};
 
 use anyhow::{Context, Result};
 use futures_util::StreamExt;
-use selo_engine::{Config, Engine, Event, Network, Phase, content};
+use selo_engine::{ClipboardImageEvent, Config, Engine, Event, Network, Phase, content};
 use tokio::{
     signal::unix::{SignalKind, signal},
-    sync::broadcast::{self, error::RecvError},
+    sync::{
+        Mutex,
+        broadcast::{self, error::RecvError},
+    },
 };
 use tracing::{info, warn};
 use zbus::{Connection, fdo::DBusProxy, names::BusName, object_server::InterfaceRef, proxy};
 
 use crate::{
     audio::CallMuter,
+    battery,
     bus::{self, Service},
-    notify::Notifier,
+    clipboard::{self, Clipboard},
+    notify::{Notifier, Replies},
     system,
 };
 
@@ -33,10 +38,14 @@ pub async fn run() -> Result<()> {
         _ => Vec::new(),
     };
     let bus = bus::session_builder().build().await?;
-    let mut receives: Vec<String> = content::BASIC.map(Into::into).into();
+    let receives = content::BASIC.into_iter().chain([content::BATTERY]);
+    let mut receives: Vec<String> = receives.map(Into::into).collect();
     let desktop = system::has_desktop() || shows_notifications(&bus).await.unwrap_or(true);
     if !desktop {
         receives.retain(|name| !ON_SCREEN.contains(&name.as_str()));
+    }
+    if system::takes_images().exists() {
+        receives.push(content::CLIPBOARD_IMAGE.into());
     }
     let engine = Engine::start(Config {
         data_dir: system::data_dir(),
@@ -49,22 +58,31 @@ pub async fn run() -> Result<()> {
     })
     .await?;
     let events = engine.events();
-    if !desktop {
+    tokio::spawn({
         let (engine, bus) = (engine.clone(), bus.clone());
-        tokio::spawn(async move {
-            match until_desktop(&bus).await {
-                Ok(()) => engine.set_receivable(&ON_SCREEN, true),
-                Err(e) => warn!("a desktop will not be noticed: {e}"),
+        async move {
+            if !desktop {
+                match until_desktop(&bus).await {
+                    Ok(()) => engine.set_receivable(&ON_SCREEN, true),
+                    Err(e) => return warn!("a desktop will not be noticed: {e}"),
+                }
             }
-        });
-    }
+            // Only now, because a server has no reason to run UPower.
+            if let Err(e) = battery::watch(&engine).await {
+                info!("the battery is not shown on other devices: {e}");
+            }
+            engine.set_battery(None);
+        }
+    });
     let muter = Arc::new(CallMuter::with_bus(bus.clone()));
+    let clipboard = Arc::new(Mutex::new(None));
     bus.object_server()
         .at(
             bus::PATH,
             Service {
                 engine: engine.clone(),
                 muter: muter.clone(),
+                clipboard: clipboard.clone(),
             },
         )
         .await?;
@@ -75,7 +93,14 @@ pub async fn run() -> Result<()> {
         .context("Selo is already running")?;
     info!("{} is ready", engine.name());
 
-    let events = tokio::spawn(forward(engine.clone(), events, bus, service, muter.clone()));
+    let events = tokio::spawn(forward(
+        engine.clone(),
+        events,
+        bus,
+        service,
+        muter.clone(),
+        clipboard,
+    ));
     tokio::spawn({
         let engine = engine.clone();
         async move {
@@ -106,8 +131,12 @@ async fn forward(
     bus: Connection,
     service: InterfaceRef<Service>,
     muter: Arc<CallMuter>,
+    clipboard: Arc<Mutex<Option<Arc<Clipboard>>>>,
 ) -> Result<()> {
     let notifier = Arc::new(Notifier::new(&bus, service.clone(), engine, muter).await?);
+    bus.object_server()
+        .at(bus::PATH, Replies(notifier.clone()))
+        .await?;
     tokio::spawn({
         let notifier = notifier.clone();
         async move {
@@ -130,7 +159,10 @@ async fn forward(
                 Service::relay_warning(emitter, &message).await?;
                 notifier.relay_warning(&message).await;
             }
-            Ok(Event::PeersChanged) => Service::devices_changed(emitter).await?,
+            Ok(Event::PeersChanged) => {
+                Service::devices_changed(emitter).await?;
+                notifier.rings().await;
+            }
             Ok(Event::Paired(peer)) => {
                 Service::paired(emitter, &peer.name).await?;
                 notifier.paired(&peer.name).await;
@@ -160,6 +192,15 @@ async fn forward(
                     item.timestamp_ms,
                 )
                 .await?;
+            }
+            Ok(Event::ClipboardImage(e)) => {
+                let (service, clipboard) = (service.clone(), clipboard.clone());
+                // Decoding a photo takes a moment, and a call should not wait.
+                tokio::spawn(async move {
+                    if let Err(e) = show_image(&service, &clipboard, e).await {
+                        warn!("could not put an image on the clipboard: {e:#}");
+                    }
+                });
             }
             Ok(Event::Notification(e)) => {
                 let id = e.peer.to_string();
@@ -199,15 +240,36 @@ async fn forward(
                 service.notification_sync_changed(emitter).await?;
                 service.call_alerts_changed(emitter).await?;
             }
-            Ok(Event::WakeKeyChanged) | Err(RecvError::Lagged(_)) => {}
+            // Nothing of this computer's own is sent to other devices.
+            Ok(Event::NotificationAction(_)) => {}
+            Ok(Event::Ring(_) | Event::WakeKeyChanged) | Err(RecvError::Lagged(_)) => {}
             Err(RecvError::Closed) => return Ok(()),
         }
     }
 }
 
+async fn show_image(
+    service: &InterfaceRef<Service>,
+    clipboard: &Mutex<Option<Arc<Clipboard>>>,
+    image: ClipboardImageEvent,
+) -> Result<()> {
+    let path = image.path.clone();
+    let png = tokio::task::spawn_blocking(move || clipboard::as_png(&path)).await??;
+    if let Some(clipboard) = clipboard.lock().await.as_ref()
+        && clipboard.is_open()
+    {
+        clipboard.show(&image.path, &png)?;
+    }
+    let id = image.peer.to_string();
+    let emitter = service.signal_emitter();
+    let path = png.to_string_lossy();
+    Service::clipboard_image_received(emitter, &id, &image.peer_name, &path).await?;
+    Ok(())
+}
+
 /// Nobody sees these on a server, so phones need not send them. A desktop keeps
 /// them through logins and logouts, so that nobody hears about each of those.
-const ON_SCREEN: [&str; 2] = [content::NOTIFICATION, content::CALL];
+const ON_SCREEN: [&str; 3] = [content::NOTIFICATION, content::CALL, content::BATTERY];
 const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
 
 async fn shows_notifications(bus: &Connection) -> Result<bool> {

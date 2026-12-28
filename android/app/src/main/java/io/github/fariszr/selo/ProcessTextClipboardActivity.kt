@@ -16,7 +16,7 @@ class ProcessTextClipboardActivity : ComponentActivity() {
         val message = if (seloCore.cachedDevices().isEmpty()) {
             "No paired devices"
         } else {
-            val status = ClipboardSync.sendSelection(
+            ClipboardSync.sendSelection(
                 this,
                 seloCore,
                 text,
@@ -29,13 +29,7 @@ class ProcessTextClipboardActivity : ComponentActivity() {
                         ).show()
                     }
                 },
-            )
-            when (status) {
-                ClipboardSync.ReadStatus.Sent -> "Sending clipboard..."
-                ClipboardSync.ReadStatus.Empty -> "Clipboard is empty"
-                ClipboardSync.ReadStatus.Sensitive -> "Private clipboard not sent"
-                ClipboardSync.ReadStatus.TooLarge -> "Clipboard text is too long"
-            }
+            ).message
         }
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
         finish()

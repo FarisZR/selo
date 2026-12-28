@@ -89,10 +89,13 @@
                                     <Border Style="{StaticResource Row}" Padding="10">
                                         <DockPanel>
                                             <Button DockPanel.Dock="Right" Content="Sharing" Click="ShowSharing" Margin="6,0,0,0"/>
-                                            <Button DockPanel.Dock="Right" Content="Clipboard" Click="SendClipboard" ToolTip="Send clipboard text now"/>
+                                            <Button DockPanel.Dock="Right" Content="Clipboard" Click="SendClipboard" ToolTip="Send clipboard now"/>
+                                            <Button DockPanel.Dock="Right" Content="{Binding RingAction}" Click="Ring" Margin="0,0,6,0" ToolTip="Ring loudly to find it"
+                                                    Visibility="{Binding CanRing, Converter={StaticResource Visible}}"/>
                                             <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Margin="0,0,8,0"
                                                     Background="Transparent" BorderThickness="0" Click="SendToDevice"
-                                                    AutomationProperties.Name="{Binding Name, StringFormat=Send to {0}}">
+                                                    AutomationProperties.Name="{Binding Name, StringFormat=Send to {0}}"
+                                                    AutomationProperties.HelpText="{Binding Status}">
                                                 <DockPanel>
                                                     <TextBlock Text="{Binding Icon}" Style="{StaticResource Glyph}" FontSize="24"/>
                                                     <TextBlock DockPanel.Dock="Right" Text="&#xE724;" Style="{StaticResource Glyph}" Margin="4,0"/>
@@ -158,6 +161,18 @@
                                             <TextBlock Text="{Binding Source}" Opacity="0.75"/>
                                             <TextBlock Text="{Binding Item.Title}" TextWrapping="Wrap" FontWeight="SemiBold"/>
                                             <TextBlock Text="{Binding Item.Text}" TextWrapping="Wrap"/>
+                                            <ItemsControl ItemsSource="{Binding Item.Buttons}" Focusable="False">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                                                            <TextBox Width="280" Margin="0,0,8,0" AutomationProperties.Name="{Binding Title}"
+                                                                Visibility="{Binding Reply, Converter={StaticResource Visible}}"/>
+                                                            <Button Content="{Binding Title}" Click="PressButton"
+                                                                Tag="{Binding DataContext, RelativeSource={RelativeSource AncestorType=ItemsControl}}"/>
+                                                        </StackPanel>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
                                             <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
                                                 <Button Content="Dismiss" Click="Dismiss"/>
                                                 <Button Content="Mute app here" Click="MuteApp" Margin="8,0,0,0"/>
@@ -175,7 +190,7 @@
                             <TextBox x:Name="DeviceName" MaxLength="80" AutomationProperties.Name="Device name"/>
                         </DockPanel>
                         <TextBlock Text="Sharing" Style="{StaticResource Section}"/>
-                        <CheckBox x:Name="AutoClipboard" Content="Sync copied text automatically" Click="SaveFeatures"/>
+                        <CheckBox x:Name="AutoClipboard" Content="Sync clipboard automatically" Click="SaveFeatures"/>
                         <CheckBox x:Name="Mirror" Content="Show phone notifications" Click="SaveFeatures"/>
                         <CheckBox x:Name="Alerts" Content="Show phone calls" Click="SaveFeatures"/>
                         <CheckBox x:Name="Mute" Content="Mute this PC and pause media during calls" Click="SaveMute"/>

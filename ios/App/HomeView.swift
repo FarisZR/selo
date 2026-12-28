@@ -101,7 +101,7 @@ struct HomeView: View {
                 .padding(.bottom, 10)
             Text("Connect your devices")
         } description: {
-            Text("Pair once to send files, links and copied text between your devices.")
+            Text("Pair once to send files, links and your clipboard between your devices.")
         } actions: {
             addButton.controlSize(.large)
             Button("One-time transfer") { client.sheet = .oneTime(nil) }
@@ -192,11 +192,15 @@ struct HomeView: View {
                             if let one {
                                 Circle().fill(one.connected ? Color.green : Color.secondary).frame(width: 7, height: 7)
                                 Text(one.connected ? "Connected" : "Offline")
+                                if let battery = one.battery { BatteryLevel(battery: battery) }
                             } else { Text("\(targets.count) devices") }
                         }
                         .font(.subheadline).foregroundStyle(.secondary)
                         if let one, !one.versionNote.isEmpty {
                             Text(one.versionNote).font(.footnote).foregroundStyle(.secondary)
+                        }
+                        if let ring = one?.ring {
+                            Text(ring.note).font(.footnote).foregroundStyle(ring.failed ? Color.red : Color.secondary)
                         }
                     }
                     Spacer(minLength: 0)
@@ -212,6 +216,12 @@ struct HomeView: View {
                 Button("Send clipboard", systemImage: "doc.on.clipboard") { client.sendClipboard(to: one == nil ? nil : targets) }
                     .disabled(client.sendingClipboard)
                 if let one {
+                    let ringing = one.ring?.on == true
+                    if ringing || one.receives.contains("ring") {
+                        Button(ringing ? "Stop ringing" : "Ring", systemImage: ringing ? "bell.slash" : "bell") {
+                            client.perform { try $0.ring(device: one.id, on: !ringing) }
+                        }
+                    }
                     Divider()
                     Button("Sharing", systemImage: "slider.horizontal.3") { client.sheet = .sharing(one) }
                     Button("Remove", systemImage: "trash", role: .destructive) { client.remove = one }
@@ -235,6 +245,21 @@ struct HomeView: View {
             }
         }
         client.sheet = .detail(item)
+    }
+}
+
+struct BatteryLevel: View {
+    let battery: Battery
+
+    var body: some View {
+        let symbol = battery.charging ? "battery.100percent.bolt"
+            : "battery.\((Int(battery.percent) + 12) / 25 * 25)percent"
+        HStack(spacing: 3) {
+            Image(systemName: symbol)
+            Text(verbatim: "\(battery.percent)%")
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Battery \(battery.percent)%" + (battery.charging ? ", charging" : ""))
     }
 }
 

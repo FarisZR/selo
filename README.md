@@ -39,7 +39,7 @@ mobile data.
 <p align="center">
   <img src="docs/assets/kde-plasma.png" alt="Selo in the KDE Plasma system tray with a phone, laptop and two example transfers" width="640">
   <br>
-  <em>Send files and clipboard text, track progress and cancel transfers in the Plasma panel</em>
+  <em>Send files and your clipboard, track progress and cancel transfers in the Plasma panel</em>
 </p>
 
 ### Android — Material 3 Expressive
@@ -189,18 +189,43 @@ without a desktop session only keeps the text.
 Copying a link never opens it on your other devices, and neither does a link
 from a guest with a one-time code.
 
+## Ring a device
+
+Choose **Ring** on a paired Android phone from another phone or computer, or run
+`selo ring Phone` on Linux or macOS, to make it ring loudly and vibrate even on
+silent. It plays on the built-in speaker at full alarm volume until you tap
+**Stop** on the phone, stop it from the device that asked (or press Ctrl+C in
+the terminal), or five minutes pass, then puts the alarm volume back.
+
+If the phone is asleep, Selo wakes it through push. A wake-up older than two
+minutes is ignored so an offline phone does not ring hours later; clocks on the
+two devices need to stay within two minutes of each other. Do Not Disturb in
+total silence, or with alarms blocked, keeps the phone silent and reports that
+back.
+
+To turn it off for an Android device, switch off **Settings → Find this
+device**. That takes the **Ring** action off your other devices.
+
+Only Android devices can be rung. iPhone, iPad, Linux, macOS and Windows
+clients can ring a paired Android device, but cannot be rung themselves: iOS
+does not wake this client in the background or allow loud alerts without
+Apple’s critical alerts entitlement, and computers cannot be woken from sleep.
+
 ## Continuity
 
-- **Shared clipboard** syncs text on Windows and through the GNOME Shell extension or the
-  KDE Plasma widget. On Android 13 and later, choose **Settings → Automatic
+- **Shared clipboard** syncs text and images on Windows, macOS, Android, iOS, and
+  through the GNOME Shell extension or the KDE Plasma widget (Wayland). Images
+  up to 16 MiB sync automatically and up to 64 MiB when sent manually; an
+  automatic image never wakes a sleeping phone, and images are not re-sent on
+  reconnect. On Android 13 and later, choose **Settings → Automatic
   clipboard**, then enable
   **Selo automatic clipboard** in Accessibility. When Android shows a copy
-  preview, the service briefly displays a clipboard indicator and sends the
-  new text to the paired devices you enabled. Android keeps the optional
+  preview, the service briefly displays a clipboard indicator and sends what
+  you just copied to the paired devices you enabled. Android keeps the optional
   service bound. It does not inspect screen contents, poll, or keep a network
   connection open. Some keyboards and Android versions suppress the preview.
   Open Selo or use the **Send clipboard** Quick Settings tile if a copy was
-  missed. Automatic sync skips text marked sensitive and Selo invitation links.
+  missed. Automatic sync skips items marked sensitive and Selo invitation links.
   Only the device where you copied the text offers it when another device
   reconnects. To send clipboard text to a named device, update Selo there
   and reconnect first. Older versions can forward received text to other devices.
@@ -209,6 +234,10 @@ from a guest with a one-time code.
   devices. Dismissing a notification dismisses it on the other side, and
   answering or ending a call clears the ringing alert. No call-log or contacts
   permissions are used.
+- **Battery:** the device lists and `selo devices` show the battery of each
+  connected device and whether it is charging. The level only travels over a
+  connection that is open anyway and goes away with it. Servers do not get it.
+  Linux computers need UPower to share theirs.
 - **Per-device toggles and call muting:** turn clipboard sync, notification
   mirroring, or call alerts on or off for this device or per paired device in
   Settings (Android), the device row's sharing settings (Linux), or
@@ -334,10 +363,11 @@ off before uninstalling the Flatpak to remove the links.
   Fedora and Arch, then restart Files. Preferences shows the package to
   install if it's missing. If needed, enable **Selo** in Extensions.
 - **KDE Plasma and Dolphin** supports Plasma 6.4 or later. Open **Selo** in
-  the system tray to send files or clipboard text to one device or all of
+  the system tray to send files or your clipboard to one device or all of
   them, track progress, cancel transfers or add a device. Look under hidden
-  icons when idle. The widget uses Plasma’s clipboard manager for automatic
-  sync while **Shared clipboard** is on. In Dolphin, right-click local files
+  icons when idle. The widget uses Plasma’s clipboard manager for text and the
+  Wayland clipboard protocol for images (text only on X11) while **Shared
+  clipboard** is on. In Dolphin, right-click local files
   or folders, choose **Send with Selo…** and select a device in Selo.
 
 ### Headless servers and scripts
@@ -370,6 +400,7 @@ selo send --background -d Phone build.apk
 selo send --all release-notes.txt
 selo text -d Phone "Build finished"
 selo clip "https://example.com"
+selo ring Phone
 ```
 
 To update later:

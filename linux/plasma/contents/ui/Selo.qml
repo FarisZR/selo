@@ -13,10 +13,14 @@ Item {
     readonly property bool syncClipboard: online && settings.properties.ClipboardSync === true
     onSyncClipboardChanged: lastRemote = ""
     property var devices: []
+    // Only holds devices that can ring.
+    property var rings: ({})
+    // By device: percent, and whether it is charging.
+    property var batteries: ({})
     readonly property alias transfers: running
     property string error: ""
 
-    function call(member, signature, args, done) {
+    function call(member, signature, args, done, failed) {
         if (!online)
             return;
         DBus.SessionBus.asyncCall({
@@ -24,15 +28,32 @@ Item {
         }, reply => {
             if (online && done)
                 done(reply.value);
-        }, reply => root.error = reply.error.message);
+        }, failed ?? (reply => root.error = reply.error.message));
     }
 
     function refreshDevices() {
         call("ListDevices", "()", [], rows => {
-            devices = rows.map(row => ({
+            const next = rows.map(row => ({
                 id: String(row[0]), name: String(row[1]), kind: String(row[2]), connected: row[3]
             }));
+            // A new list replaces the row under the pointer, and a battery is no reason to.
+            if (JSON.stringify(next) !== JSON.stringify(devices))
+                devices = next;
         });
+        call("DeviceRings", "()", [], reply => {
+            const found = {};
+            for (const id in reply)
+                found[id] = { on: reply[id][0], failed: reply[id][1], note: String(reply[id][2]) };
+            rings = found;
+        }, () => rings = {});
+        // An older service does not know this one.
+        call("DeviceBatteries", "()", [], found => batteries = found, () => batteries = {});
+        call("DeviceReceives", "()", [], names => receives = names, () => receives = {});
+    }
+
+    property var receives: ({})
+    function takesImages(id) {
+        return Array.from(receives[id] ?? [], String).includes("clipboard_image");
     }
 
     function send(ids, urls) {
@@ -71,9 +92,14 @@ Item {
         onRegisteredChanged: {
             running.clear();
             root.devices = [];
+            root.batteries = {};
+            root.rings = {};
             root.error = "";
             if (registered) {
                 root.refreshDevices();
+                // Klipper only offers copied text here. The service handles
+                // images, except in an X11 session.
+                root.call("UseWaylandClipboard", "()", [], null, () => {});
                 root.call("ListTransfers", "()", [], rows => rows.forEach(t => root.updateTransfer(t)));
             }
         }

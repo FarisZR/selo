@@ -7,6 +7,7 @@ struct Snapshot {
     var transfers: [Transfer] = []
     var features = Features(clipboard: true, notifications: true, calls: true)
     var pendingShare = false
+    var batteryWanted = false
 }
 
 // UniFFI calls block. One actor serializes them off the main thread, and a
@@ -35,7 +36,7 @@ actor Session {
             let client = try Selo.start(dataDir: root.path, downloadDir: log.inbox.path,
                                         defaultName: tablet ? "iPad" : "iPhone",
                                         kind: tablet ? .tablet : .phone,
-                                        receives: ["file", "text", "clipboard", "notification", "call"],
+                                        receives: ["file", "text", "clipboard", "clipboard_image", "notification", "call", "battery"],
                                         listener: events)
             lock = fd
             engine = client
@@ -61,7 +62,7 @@ actor Session {
         if (try? Data(contentsOf: cache)) != data { try data.write(to: cache, options: .atomic) }
         let unaddressed = try Outbox.pending(in: root).contains { $0.1.devices.isEmpty }
         return Snapshot(name: engine.name(), relay: engine.relayUrl(), devices: devices, transfers: try transfers(),
-                        features: engine.features(), pendingShare: unaddressed)
+                        features: engine.features(), pendingShare: unaddressed, batteryWanted: engine.batteryWanted())
     }
 
     func transfers() throws -> [Transfer] {

@@ -1,12 +1,16 @@
 package io.github.fariszr.selo
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.media.MediaScannerConnection
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
 import android.net.Uri
 import android.net.wifi.WifiManager
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Environment
 import android.os.ParcelFileDescriptor
@@ -16,17 +20,21 @@ import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.Log
 import android.webkit.MimeTypeMap
+import io.github.fariszr.selo.engine.Battery
 import io.github.fariszr.selo.engine.CallAlert
 import io.github.fariszr.selo.engine.CallEvent
 import io.github.fariszr.selo.engine.ClipboardEvent
+import io.github.fariszr.selo.engine.ClipboardImageEvent
 import io.github.fariszr.selo.engine.Device
 import io.github.fariszr.selo.engine.DeviceKind
 import io.github.fariszr.selo.engine.Features
 import io.github.fariszr.selo.engine.Listener
+import io.github.fariszr.selo.engine.NotificationAction
 import io.github.fariszr.selo.engine.NotificationEvent
 import io.github.fariszr.selo.engine.OpenFile
 import io.github.fariszr.selo.engine.Phase
 import io.github.fariszr.selo.engine.RemoteNotification
+import io.github.fariszr.selo.engine.RingEvent
 import io.github.fariszr.selo.engine.Transfer
 import io.github.fariszr.selo.engine.Selo
 import io.github.fariszr.selo.engine.SeloException
@@ -70,6 +78,7 @@ private const val KEY_NOTIFICATIONS = "notifications"
 private const val KEY_CALLS = "calls"
 private const val DEVICE_CACHE_PREFS = "selo_device_cache"
 private const val KEY_DEVICES_JSON = "devices_json"
+private const val NOTIFICATION_ACTION = "notification_action"
 
 class Core(context: Context) {
     private val appContext = context.applicationContext
@@ -90,10 +99,12 @@ class Core(context: Context) {
     private var multicastReleaseJob: Job? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var networkNotifyJob: Job? = null
+    private var batteryReceiver: BroadcastReceiver? = null
     private var reconnectJob: Job? = null
     private var restartJob: Job? = null
     @Volatile
     private var connectionLease: Lease? = null
+    private var ringLease: Lease? = null
 
     private val foreground = AtomicBoolean(false)
 
@@ -316,7 +327,11 @@ class Core(context: Context) {
                 downloadDir = downloads.absolutePath,
                 defaultName = defaultDeviceName(appContext),
                 kind = deviceKind(appContext),
-                receives = CONTENT,
+                receives = if (SeloNotificationListener.isAccessGranted(appContext)) {
+                    receivable() + NOTIFICATION_ACTION
+                } else {
+                    receivable()
+                },
                 listener = engineListener,
             )
         } catch (t: Throwable) {
@@ -347,6 +362,7 @@ class Core(context: Context) {
             return
         }
         engine = null
+        followBattery(false)
         networkNotifyJob?.cancel()
         networkNotifyJob = null
         unregisterNetworkCallback()
@@ -360,7 +376,37 @@ class Core(context: Context) {
             .onFailure { Log.w(TAG, "close failed", it) }
         releaseBurstWakeLock()
 
-        _devices.value = _devices.value.map { it.copy(connected = false) }
+        _devices.value = _devices.value.map { it.copy(connected = false, battery = null, ring = null) }
+    }
+
+    /** Only while a connected device shows it: Android reports every change of the voltage, too. */
+    private fun followBattery(wanted: Boolean) {
+        if (wanted == (batteryReceiver != null)) return
+        batteryReceiver?.let(appContext::unregisterReceiver)
+        batteryReceiver = null
+        if (!wanted) {
+            engine?.setBattery(null)
+            return
+        }
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 0)
+                if (level < 0 || scale <= 0 || !intent.getBooleanExtra(BatteryManager.EXTRA_PRESENT, true)) return
+                val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+                val battery = Battery(
+                    percent = (level * 100 / scale).coerceIn(0, 100).toUByte(),
+                    charging = status == BatteryManager.BATTERY_STATUS_CHARGING,
+                )
+                val self = this
+                scope.launch(lifecycleDispatcher) {
+                    if (batteryReceiver === self) engine?.setBattery(battery)
+                }
+            }
+        }
+        batteryReceiver = receiver
+        // The current level comes at once.
+        appContext.registerReceiver(receiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
     }
 
     private fun publishDevices(list: List<Device>) {
@@ -368,7 +414,19 @@ class Core(context: Context) {
         _devices.value = list
         Shortcuts.update(appContext, list)
         writeDeviceCacheIfChanged(appContext, list)
+        keepWhileRinging(list.any { it.ring?.on == true })
         if (firstPair && isForeground()) ConnectionService.refresh(appContext)
+    }
+
+    /** Hears how it goes, and can still stop it, after the app was closed. */
+    @Synchronized
+    private fun keepWhileRinging(ringing: Boolean) {
+        if (ringing && ringLease == null) {
+            ringLease = acquire("ring-other")
+        } else if (!ringing) {
+            ringLease?.close()
+            ringLease = null
+        }
     }
 
     private fun publishFeatures(features: Features) {
@@ -379,7 +437,9 @@ class Core(context: Context) {
 
     // Inline pushes use the same callbacks even when the engine is asleep.
     fun dispatchPush(body: ByteArray): Boolean =
-        dispatchInline(body, cachedDevices().map { it.id }, CONTENT, features.value, engineListener)
+        dispatchInline(body, cachedDevices().map { it.id }, receivable(), features.value, engineListener)
+
+    private fun receivable() = if (Ringer.enabled(appContext)) CONTENT + "ring" else CONTENT
 
     private val engineListener = object : Listener {
         override fun onRelayWarning(message: String) {
@@ -392,6 +452,7 @@ class Core(context: Context) {
                 val selo = engine ?: return@launch
                 val list = runCatching { selo.devices() }.getOrNull() ?: return@launch
                 publishDevices(list)
+                followBattery(selo.batteryWanted())
             }
         }
 
@@ -429,6 +490,15 @@ class Core(context: Context) {
             )
         }
 
+        override fun onClipboardImage(event: ClipboardImageEvent) {
+            ClipboardSync.applyRemoteImage(
+                appContext,
+                event.deviceName,
+                File(event.path),
+                appInForeground = isForeground(),
+            )
+        }
+
         override fun onNotification(event: NotificationEvent) {
             Notifications.showMirroredNotification(
                 appContext,
@@ -444,8 +514,15 @@ class Core(context: Context) {
             Notifications.cancelMirroredNotification(appContext, deviceId, id)
         }
 
+        override fun onNotificationAction(deviceId: String, action: NotificationAction): String? =
+            SeloNotificationListener.press(deviceId, action)
+
         override fun onCall(event: CallEvent) {
             Notifications.handleCallAlert(appContext, event.deviceId, event.deviceName, event.call)
+        }
+
+        override fun onRing(event: RingEvent) {
+            Ringer.handle(appContext, event)
         }
 
         override fun onFeaturesChanged(features: Features) {
@@ -662,13 +739,12 @@ class Core(context: Context) {
         }
     }
 
-    /** Shares [text] with [deviceIds], or with every device, reporting whether at least one peer received it. */
+    /** [send] returns how many devices received it. Reports whether at least one did. */
     fun pushClipboard(
-        text: String,
         explicit: Boolean,
-        deviceIds: List<String>? = null,
-        keepAliveService: Boolean = false,
-        onResult: (Boolean) -> Unit = {},
+        keepAliveService: Boolean,
+        onResult: (Boolean) -> Unit,
+        send: (Selo) -> UInt,
     ) {
         pendingWork.incrementAndGet()
         if (keepAliveService && !keepingConnections) {
@@ -682,7 +758,7 @@ class Core(context: Context) {
             try {
                 withEngine("clipboard") { selo ->
                     markBurst()
-                    delivered = selo.pushClipboardNow(text, deviceIds, explicit) > 0u
+                    delivered = send(selo) > 0u
                 }
                 if (explicit && !delivered) {
                     Notifications.showSendFailed(appContext, null, "Could not reach your devices")
@@ -713,9 +789,44 @@ class Core(context: Context) {
         sendEventBurst("dismiss-remote", onDone = onDone) { it.dismissNotification(deviceId, id) }
     }
 
+    /** For when the user grants or withdraws notification access. */
+    fun offerNotificationActions(on: Boolean) {
+        scope.launch(lifecycleDispatcher) { engine?.setReceivable(listOf(NOTIFICATION_ACTION), on) }
+    }
+
+    /** Presses a button of a notification on the device it came from. */
+    fun actOnNotification(deviceId: String, action: NotificationAction, onResult: (String?) -> Unit) {
+        sendEventBurst(
+            "notification-action",
+            keepAliveService = !isForeground(),
+            onFailure = { onResult(readableError(it)) },
+        ) {
+            it.actOnNotification(deviceId, action)
+            onResult(null)
+        }
+    }
+
     fun pushCall(call: CallAlert, onDone: () -> Unit = {}) {
         sendEventBurst("call", keepAliveService = !isForeground(), onDone = onDone) {
             it.pushCall(call)
+        }
+    }
+
+    /** Makes a device ring, or stop. [Device.ring] tells how it goes. */
+    fun ring(deviceId: String, on: Boolean, onFailure: (String) -> Unit) {
+        sendEventBurst("ring", onFailure = { onFailure(readableError(it)) }) { it.ring(deviceId, on) }
+    }
+
+    /** Whether the others can make this device ring. */
+    fun setRingable(enabled: Boolean) {
+        Ringer.setEnabled(appContext, enabled)
+        scope.launch {
+            // One at a time and always the latest choice, so quick taps cannot swap places.
+            featuresMutex.withLock {
+                val current = Ringer.enabled(appContext)
+                runCatching { withEngine("set-ringable") { it.setReceivable(listOf("ring"), current) } }
+                    .onFailure { Log.e(TAG, "setRingable failed", it) }
+            }
         }
     }
 
@@ -1039,8 +1150,10 @@ class Core(context: Context) {
     }
 
     companion object {
+        /** What a device can make use of as long as the engine has not told otherwise. */
+        val BASIC_CONTENT = listOf("file", "text", "clipboard", "notification", "call")
         /** What this app can make use of. Others send only this. */
-        val CONTENT = listOf("file", "text", "clipboard", "notification", "call")
+        val CONTENT = BASIC_CONTENT + "clipboard_image" + "battery"
 
         private val nativeInitialized = AtomicBoolean(false)
 
@@ -1113,7 +1226,7 @@ class Core(context: Context) {
                                     notifications = obj.optBoolean("shareNotifications", true),
                                     calls = obj.optBoolean("shareCalls", true),
                                 ),
-                                receives = obj.optString("receives", CONTENT.joinToString(" ")).split(' '),
+                                receives = obj.optString("receives", BASIC_CONTENT.joinToString(" ")).split(' '),
                             )
                         )
                     }

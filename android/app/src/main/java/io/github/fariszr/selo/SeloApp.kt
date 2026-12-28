@@ -9,6 +9,7 @@ class SeloApp : Application() {
     override fun onCreate() {
         super.onCreate()
         Notifications.createChannels(this)
+        Ringer.recover(this)
     }
 }
 

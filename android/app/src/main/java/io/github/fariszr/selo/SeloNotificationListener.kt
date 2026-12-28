@@ -16,6 +16,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.os.BundleCompat
 import io.github.fariszr.selo.engine.CallAlert
 import io.github.fariszr.selo.engine.CallPhase
+import io.github.fariszr.selo.engine.NotificationAction
 import io.github.fariszr.selo.engine.RemoteNotification
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -27,6 +28,10 @@ private const val SKIPPED_FLAGS = Notification.FLAG_ONGOING_EVENT or
 // Set by Notification.Builder but not part of the SDK.
 private const val EXTRA_APP_INFO = "android.appInfo"
 
+// For someone who is still answering when the next messages arrive.
+private const val EARLIER_VERSIONS = 4
+private const val NOTIFICATION_GONE = "The notification is no longer available there."
+
 private const val CALL_STYLE_TEMPLATE = "android.app.Notification\$CallStyle"
 
 /**
@@ -37,19 +42,27 @@ class SeloNotificationListener : NotificationListenerService() {
     /** Notification key to the active call id and last phase sent. */
     private val activeCalls = ConcurrentHashMap<String, Pair<String, CallPhase>>()
     private data class Mirrored(
+        val appId: String,
         val title: String,
         val text: String,
         val devices: List<String>,
+        val buttons: List<PhoneButton>,
+        val earlier: List<Mirrored> = emptyList(),
         val dismissId: String = UUID.randomUUID().toString(),
-    )
+    ) {
+        fun offered() = buttons.mapIndexed { i, button -> button.describe(i.toString()) }
+    }
     private val mirroredNotifications = ConcurrentHashMap<String, Mirrored>()
 
     override fun onListenerConnected() {
         instance = this
+        seloCore.offerNotificationActions(true)
     }
 
     override fun onListenerDisconnected() {
         if (instance === this) instance = null
+        // Withdrawn access: the setting itself changes a moment later.
+        seloCore.offerNotificationActions(false)
     }
 
     override fun onDestroy() {
@@ -131,14 +144,48 @@ class SeloNotificationListener : NotificationListenerService() {
             device.share.notifications && "notification" in device.receives && apps.allows(appId)
         }.map { it.id }
         if (devices.isEmpty()) return
+        val buttons = PhoneButton.of(notification)
         val previous = mirroredNotifications[sbn.key]
-        if (previous?.title == title && previous.text == text && previous.devices == devices) return
-        val content = Mirrored(title, text, devices)
+        val content = Mirrored(
+            appId, title, text, devices, buttons,
+            earlier = previous?.let { listOf(it.copy(earlier = emptyList())) + it.earlier }
+                .orEmpty().take(EARLIER_VERSIONS),
+        )
+        val unchanged = previous?.title == title && previous.text == text
+        if (previous != null && previous.devices == devices && (unchanged || endsWithOwnMessage(notification))) {
+            // Nothing new to show, but the app may have renewed what the buttons do.
+            if (previous.offered() == content.offered()) {
+                mirroredNotifications[sbn.key] = previous.copy(buttons = buttons)
+            }
+            return
+        }
         mirroredNotifications[sbn.key] = content
         core.pushNotification(
-            RemoteNotification(sbn.key, content.dismissId, appId, label, title, text, sbn.postTime.toULong()),
+            RemoteNotification(
+                sbn.key, content.dismissId, appId, label, title, text, sbn.postTime.toULong(),
+                content.offered(),
+            ),
             devices,
         )
+    }
+
+    /** Apps add the user's reply to the conversation. That is no news on other devices. */
+    private fun endsWithOwnMessage(notification: Notification): Boolean {
+        val style = NotificationCompat.MessagingStyle
+            .extractMessagingStyleFromNotification(notification) ?: return false
+        val last = style.messages.lastOrNull() ?: return false
+        return last.person == null || last.person?.name == style.user.name
+    }
+
+    private fun press(deviceId: String, action: NotificationAction): String? {
+        val sent = mirroredNotifications.values.asSequence().flatMap { listOf(it) + it.earlier }
+            .firstOrNull { it.dismissId == action.notification } ?: return NOTIFICATION_GONE
+        // The user may have stopped sharing this app since.
+        if (deviceId !in sent.devices ||
+            !NotificationApps(this, deviceId, sending = true).allows(sent.appId)
+        ) return NOTIFICATION_GONE
+        val button = action.button.toIntOrNull()?.let(sent.buttons::getOrNull) ?: return NOTIFICATION_GONE
+        return button.press(this, action.text)
     }
 
     private fun isMinimised(key: String): Boolean {
@@ -175,6 +222,15 @@ class SeloNotificationListener : NotificationListenerService() {
                     it.packageName == dialer && it.notification.category == Notification.CATEGORY_CALL
                 }?.notification?.extras?.caller()
             }.getOrNull().orEmpty()
+        }
+
+        /** Presses a button for another device. Returns what went wrong, for the user there. */
+        fun press(deviceId: String, action: NotificationAction): String? {
+            val listener = instance ?: return NOTIFICATION_GONE
+            return runCatching { listener.press(deviceId, action) }.getOrElse {
+                Log.w(TAG, "Could not press a button", it)
+                "The app did not accept it."
+            }
         }
 
         /** Removes one of this phone's notifications after it was dismissed elsewhere. */

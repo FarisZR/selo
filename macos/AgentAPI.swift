@@ -22,12 +22,13 @@ struct Snapshot: Codable {
 enum Request: Codable {
     case version, snapshot, devices, transfers, clear, wake
     case send([String], [String], String, String?)
-    case cancel(String)
+    case cancel(String), ring(String, Bool)
     case name(String), relay(String), features(Bool?, Bool?, Bool?, String?)
     case clipboard(String, [String]?, explicit: Bool), latestClipboard
+    case clipboardImage(String, [String]?, explicit: Bool)
     case pair(String), unpair(String), startPairing, stopPairing
     case receive, stopReceiving(String)
-    case apps(String), filter(String, String?, Bool), dismiss(String, String)
+    case apps(String), filter(String, String?, Bool), dismiss(String, String), act(String, NotificationAction)
 }
 
 // Both clients use this protocol. The agent alone opens the identity and queue.
@@ -134,6 +135,7 @@ final class AgentSession: @unchecked Sendable {
                 throw Problem("No pending transfer with that ID.")
             }
             engine.cancel(transfer: id)
+        case .ring(let device, let on): try engine.ring(device: device, on: on)
         case .name(let name):
             engine.setName(name: name)
             emit(.settings(engine.name(), engine.relayUrl(), engine.features()))
@@ -163,6 +165,11 @@ final class AgentSession: @unchecked Sendable {
                 return try encoder.encode(engine.pushClipboardNow(text: text, devices: ids, explicit: true))
             }
             try engine.setClipboard(text: text, devices: nil, explicit: false)
+        case .clipboardImage(let path, let ids, let explicit):
+            if explicit {
+                return try encoder.encode(engine.pushClipboardImageNow(path: path, devices: ids, explicit: true))
+            }
+            try engine.setClipboardImage(path: path, devices: nil, explicit: false)
         case .latestClipboard: return try encoder.encode(engine.latestClipboard()?.text)
         case .pair(let link): return try encoder.encode(engine.pair(link: link))
         case .unpair(let device): try engine.unpair(device: device)
@@ -174,6 +181,7 @@ final class AgentSession: @unchecked Sendable {
         case .filter(let device, let app, let enabled):
             try engine.setNotificationApp(device: device, app: app, enabled: enabled)
         case .dismiss(let device, let id): try engine.dismissNotification(device: device, id: id)
+        case .act(let device, let action): try engine.actOnNotification(device: device, action: action)
         }
         return try encoder.encode(true)
     }

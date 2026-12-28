@@ -21,7 +21,8 @@ enum Gallery {
 
         let sharing = Features(clipboard: true, notifications: true, calls: true)
         client.devices = [
-            Device(id: "a", name: "Pixel 9", kind: .phone, connected: true, versionNote: "", share: sharing, receives: ["clipboard", "notification", "call"]),
+            Device(id: "a", name: "Pixel 9", kind: .phone, connected: true, versionNote: "", share: sharing, receives: ["clipboard", "notification", "call"],
+                   battery: Battery(percent: 84, charging: false)),
             Device(id: "b", name: "Living room", kind: .desktop, connected: true, versionNote: "", share: sharing, receives: ["clipboard", "notification", "call"]),
             Device(id: "c", name: "Tablet", kind: .tablet, connected: false, versionNote: "", share: sharing, receives: ["clipboard", "notification", "call"])
         ]

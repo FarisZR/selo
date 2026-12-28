@@ -4,14 +4,30 @@ import UserNotifications
 
 final class Alerts: NSObject, UNUserNotificationCenterDelegate {
     private static let center = UNUserNotificationCenter.current()
+    @MainActor private static var categories: [String: UNNotificationCategory] = [:]
 
-    func install() {
+    @MainActor func install() {
         Self.center.delegate = self
         let cancel = UNNotificationAction(identifier: "cancel", title: "Cancel transfer", options: .destructive)
-        Self.center.setNotificationCategories([
+        let retry = UNNotificationAction(identifier: "retry", title: "Try again")
+        let copy = UNNotificationAction(identifier: "copy", title: "Copy text", options: .foreground)
+        for category in [
             UNNotificationCategory(identifier: "mirror", actions: [], intentIdentifiers: [], options: .customDismissAction),
             UNNotificationCategory(identifier: "waiting", actions: [cancel], intentIdentifiers: []),
-        ])
+            UNNotificationCategory(identifier: "reply", actions: [retry, copy], intentIdentifiers: []),
+            UNNotificationCategory(identifier: "button", actions: [retry], intentIdentifiers: []),
+        ] {
+            Self.categories[category.identifier] = category
+        }
+        // Notifications from before a restart keep their buttons.
+        Self.center.getNotificationCategories { known in
+            Task { @MainActor in
+                for category in known where category.identifier.hasPrefix("mirror/") {
+                    Self.categories[category.identifier] = category
+                }
+                Self.center.setNotificationCategories(Set(Self.categories.values))
+            }
+        }
     }
 
     static func remove(_ id: String) {
@@ -20,21 +36,70 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
     }
 
     static func show(_ id: String, title: String, body: String, category: String = "",
-                     info: [String: String] = [:]) {
+                     info: [String: String] = [:], silent: Bool = false, newCategory: Bool = false) {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
-        content.sound = .default
+        content.sound = silent ? nil : .default
         content.userInfo = info
         content.categoryIdentifier = category
-        center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) { _ in }
+        let request = UNNotificationRequest(identifier: id, content: content, trigger: nil)
+        if newCategory {
+            // The answer only comes once the category is in place.
+            center.getNotificationCategories { _ in center.add(request) { _ in } }
+        } else {
+            center.add(request) { _ in }
+        }
     }
 
-    static func mirror(_ event: NotificationEvent) {
+    @MainActor static func mirror(_ event: NotificationEvent) {
         let item = event.notification
+        // iOS takes buttons only as part of a category that it knows beforehand.
+        let category = (["mirror"] + item.buttons.map { "\($0.id) \($0.reply) \($0.title)" }).joined(separator: "/")
+        let isNew = categories[category] == nil
+        if isNew {
+            // Some apps put names in their buttons. Older notifications then lose theirs.
+            if categories.count > 100 { categories = categories.filter { !$0.key.hasPrefix("mirror/") } }
+            let actions: [UNNotificationAction] = item.buttons.map {
+                let id = "button/\($0.id)"
+                return $0.reply
+                    ? UNTextInputNotificationAction(identifier: id, title: $0.title, options: .authenticationRequired,
+                                                    textInputButtonTitle: "Send", textInputPlaceholder: "")
+                    : UNNotificationAction(identifier: id, title: $0.title, options: .authenticationRequired)
+            }
+            categories[category] = UNNotificationCategory(identifier: category, actions: actions, intentIdentifiers: [],
+                                                          options: .customDismissAction)
+            center.setNotificationCategories(Set(categories.values))
+        }
         show("\(event.deviceId):\(item.id)", title: "\(item.app) · \(event.deviceName)",
-             body: [item.title, item.text].filter { !$0.isEmpty }.joined(separator: "\n"),
-             category: "mirror", info: ["peer": event.deviceId, "id": item.dismissId ?? item.id])
+             body: [item.title, item.text].filter { !$0.isEmpty }.joined(separator: "\n"), category: category,
+             info: ["peer": event.deviceId, "id": item.dismissId ?? item.id,
+                    "title": item.title.isEmpty ? item.app : item.title], newCategory: isNew)
+    }
+
+    // Presses a button on the device that the notification came from, and says how that went.
+    @MainActor private static func press(_ action: NotificationAction, on peer: String, title: String) async {
+        let id = "action:\(action.id)"
+        let text = action.text ?? ""
+        let info = ["peer": peer, "id": action.notification, "title": title, "button": action.button,
+                    "attempt": action.id, "text": text]
+        // Shown right away, because iOS may suspend Selo before there is an answer.
+        if !text.isEmpty {
+            show(id, title: "Replying to \(title)", body: text, category: "reply", info: info, silent: true)
+        }
+        do {
+            let engine = try await Client.shared.session.run { $0 }
+            // Waking the other device can take a minute. The session stays free meanwhile.
+            try await Task.detached { try engine.actOnNotification(device: peer, action: action) }.value
+            if !text.isEmpty { show(id, title: "Reply to \(title) sent", body: text, silent: true) }
+            else { remove(id) }
+        } catch {
+            var problem = error.localizedDescription
+            if case let SeloError.Message(reason) = error { problem = reason }
+            show(id, title: text.isEmpty ? title : "Reply to \(title)",
+                 body: [problem, text].filter { !$0.isEmpty }.joined(separator: "\n"),
+                 category: text.isEmpty ? "button" : "reply", info: info)
+        }
     }
 
     static func call(_ event: CallEvent) {
@@ -66,12 +131,31 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         let info = response.notification.request.content.userInfo
+        let typed = (response as? UNTextInputNotificationResponse)?.userText
         Task { @MainActor in
             defer { completionHandler() }
             let client = Client.shared
-            guard await client.open() else { return }
             let action = response.actionIdentifier
-            if let peer = info["peer"] as? String, let id = info["id"] as? String,
+            if action == "copy", let text = info["text"] as? String {
+                client.copy(text)
+                return
+            }
+            // A reply goes on without an engine, to say that it was not sent.
+            let pressed = action == "retry" || action.hasPrefix("button/")
+            guard await client.open() || pressed else { return }
+            // In quarters of a second. iOS gives an action about 30 seconds.
+            var patience = 20
+            if pressed, let peer = info["peer"] as? String, let id = info["id"] as? String {
+                let earlier = (info["text"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                let text = typed ?? earlier
+                if let text, text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return }
+                let button = info["button"] as? String ?? String(action.dropFirst("button/".count))
+                let press = NotificationAction(id: info["attempt"] as? String ?? UUID().uuidString,
+                                               notification: id, button: button, text: text)
+                Task { await Self.press(press, on: peer, title: info["title"] as? String ?? "") }
+                patience = 100
+                try? await Task.sleep(for: .milliseconds(250))
+            } else if let peer = info["peer"] as? String, let id = info["id"] as? String,
                action == UNNotificationDismissActionIdentifier {
                 try? await client.session.run { try $0.dismissNotification(device: peer, id: id) }
             } else if action == "cancel", let id = info["id"] as? String {
@@ -81,7 +165,7 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
                 client.sheet = .detail(item)
             }
             if action != UNNotificationDefaultActionIdentifier {
-                for _ in 0..<20 {
+                for _ in 0..<patience {
                     if !(await client.session.busy()) { break }
                     try? await Task.sleep(for: .milliseconds(250))
                 }

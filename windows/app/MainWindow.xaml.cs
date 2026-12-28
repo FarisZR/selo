@@ -25,6 +25,7 @@ public partial class MainWindow : Window
     string[] files = [];
     bool sending;
     bool stopped;
+    int clipboardSeq;
     public string DownloadDir { get; }
 
     internal MainWindow(Engine engine, string downloads, Action<string, string> balloon)
@@ -42,8 +43,11 @@ public partial class MainWindow : Window
         StartUpdates();
         audio = new CallAudio(Report);
         toasts = new Toasts(Dispatcher, BringToFront, Report, balloon);
-        clipboard = new ClipboardSync(this, text => Run(async () =>
-            await engine.Request(new { op = "clipboard", text, manual = false })), Report);
+        clipboard = new ClipboardSync(
+            this,
+            () => peers.Any(p => p.Share.Clipboard && p.Receives.Contains("clipboard_image")),
+            payload => _ = SendAutomaticClipboard(payload),
+            Report);
     }
 
     internal void BringToFront()
@@ -72,7 +76,13 @@ public partial class MainWindow : Window
     }
 
     void Quit(object sender, RoutedEventArgs e) => Application.Current.Shutdown();
-    internal void Resume() => Run(async () => await engine.Request(new { op = "resume" }));
+    internal void Resume() => Run(async () =>
+    {
+        await engine.Request(new { op = "resume" });
+        await engine.Request(new { op = "battery", battery = Desktop.Battery() });
+    });
+    internal void SendBattery() => Run(async () =>
+        await engine.Request(new { op = "battery", battery = Desktop.Battery() }));
     void Refresh(object? sender = null, RoutedEventArgs? e = null) =>
         Run(async () => await engine.Request(new { op = "probe" }));
 
@@ -135,6 +145,7 @@ public partial class MainWindow : Window
                 transfers.Clear();
                 foreach (var t in Get<Transfer[]>("transfers")) ShowTransfer(t, false);
                 NoHistory.Visibility = Visible(transfers.Count == 0);
+                SendBattery();
                 if (IsVisible) Refresh();
                 break;
             case "peers": SetPeers(Get<Peer[]>("peers")); break;
@@ -153,6 +164,10 @@ public partial class MainWindow : Window
                 if (clipboard.Enabled && Allows(Get<string>("peer"), f => f.Clipboard))
                     Copy(Get<string>("text"));
                 break;
+            case "clipboardImage":
+                if (clipboard.Enabled && Allows(Get<string>("peer"), f => f.Clipboard))
+                    ReceiveClipboardImage(Get<string>("path"), Get<string>("mime"));
+                break;
             case "notification":
                 ReceiveNotification(Get<string>("peer"), Get<string>("name"), Get<Notice>("item"));
                 break;
@@ -165,6 +180,9 @@ public partial class MainWindow : Window
 
     void SetPeers(Peer[] list)
     {
+        foreach (var item in list)
+            if (!IsVisible && item.Ring is { } ring && ring != peers.FirstOrDefault(p => p.Id == item.Id)?.Ring)
+                toasts.Show(item.Name, ring.Note, $"ring/{item.Id}");
         peers = list;
         DeviceList.ItemsSource = list;
         NoDevices.Visibility = Visible(list.Length == 0);
@@ -305,11 +323,83 @@ public partial class MainWindow : Window
         finally { sending = false; }
     });
 
+    async Task SendAutomaticClipboard(ClipboardPayload payload)
+    {
+        if (payload.Text != null)
+        {
+            try { await engine.Request(new { op = "clipboard", text = payload.Text, manual = false }); }
+            catch (Exception error)
+            {
+                if (stopped) return;
+                Report(error.Message);
+                if (!IsVisible) toasts.Show("Selo", error.Message);
+            }
+        }
+        if (payload.ImageBytes == null && payload.Bitmap == null) return;
+        try
+        {
+            var path = await Task.Run(() =>
+                ClipboardSync.WriteTempImage(payload.ImageBytes, payload.Bitmap, ClipboardSync.AutoImageLimit));
+            if (path == null) return;
+            try { await engine.Request(new { op = "clipboardImage", path, manual = false }); }
+            finally { try { File.Delete(path); } catch { } }
+        }
+        catch { }
+    }
+
+    void ReceiveClipboardImage(string path, string mime)
+    {
+        var seq = ++clipboardSeq;
+        _ = ApplyClipboardImage(path, mime, seq);
+    }
+
+    async Task ApplyClipboardImage(string path, string mime, int seq)
+    {
+        try
+        {
+            var image = await Task.Run(() => ClipboardSync.PrepareReceivedImage(path, mime));
+            if (stopped || seq != clipboardSeq || image == null) return;
+            await ClipboardSync.WriteImage(image);
+        }
+        catch (Exception error)
+        {
+            if (!stopped) Report(error.Message);
+        }
+    }
+    void Ring(object sender, RoutedEventArgs e) => Run(async () =>
+    {
+        var peer = (Peer)((Button)sender).DataContext;
+        await engine.Request(new { op = "ring", peer = peer.Id, on = !peer.Ringing });
+    });
+
     void SendClipboard(object sender, RoutedEventArgs e) => ShareClipboard(((Peer)((Button)sender).DataContext).Id);
     internal void ShareClipboard(string? peer = null) => Run(async () =>
     {
-        var text = ClipboardSync.Read(true) ?? throw new InvalidOperationException("Copy text up to 256 KB first");
-        await engine.Request(new { op = "clipboard", text, peer, manual = true });
+        var targetPeers = peer != null ? peers.Where(p => p.Id == peer).ToArray() : peers;
+        var takesImages = targetPeers.Any(p => p.Receives.Contains("clipboard_image"));
+        var payload = ClipboardSync.Read(true, true);
+        if (payload == null)
+            throw new InvalidOperationException(takesImages
+                ? "Copy text up to 256 KB or an image first"
+                : "Copy text up to 256 KB first");
+        var hasImage = payload.ImageBytes != null || payload.Bitmap != null;
+        if (payload.Text == null && hasImage && !takesImages)
+        {
+            var single = targetPeers.Length == 1 ? targetPeers[0] : null;
+            throw new InvalidOperationException(single != null
+                ? $"{single.Name} doesn’t accept copied images right now"
+                : "None of your devices can receive copied images right now");
+        }
+        if (payload.Text != null)
+            await engine.Request(new { op = "clipboard", text = payload.Text, peer, manual = true });
+        if (hasImage && takesImages)
+        {
+            var path = await Task.Run(() =>
+                ClipboardSync.WriteTempImage(payload.ImageBytes, payload.Bitmap, ClipboardSync.MaxImageLimit))
+                ?? throw new InvalidOperationException("This image is too large for the clipboard. Send it as a file.");
+            try { await engine.Request(new { op = "clipboardImage", path, peer, manual = true }); }
+            finally { try { File.Delete(path); } catch { } }
+        }
         Report("Clipboard sent");
         if (!IsVisible) toasts.Show("Selo", Message.Text);
     });
@@ -357,7 +447,11 @@ public partial class MainWindow : Window
     void Cancel(object sender, RoutedEventArgs e) => Run(async () =>
         await engine.Request(new { op = "cancel", id = ((Transfer)((Button)sender).DataContext).Id }));
     void CopyText(object sender, RoutedEventArgs e) => Copy(((Transfer)((Button)sender).DataContext).Text!);
-    void Copy(string text) => Run(() => { ClipboardSync.Write(text); return Task.CompletedTask; });
+    void Copy(string text)
+    {
+        clipboardSeq++;
+        Run(() => { ClipboardSync.Write(text); return Task.CompletedTask; });
+    }
     void Reveal(object sender, RoutedEventArgs e) => ShowInFolder((Transfer)((Button)sender).DataContext);
     void ShowInFolder(Transfer t) => Run(() =>
     {

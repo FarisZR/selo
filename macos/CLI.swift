@@ -1,3 +1,4 @@
+import Dispatch
 import Foundation
 
 private extension Transfer {
@@ -19,6 +20,7 @@ final class CommandEvents: @unchecked Sendable {
         defer { condition.unlock() }
         switch event {
         case .paired(let device): pending.append(.paired(device.name))
+        case .devices: pending.append(.devices)
         case .transfer(let item):
             if case .transfer(let previous) = pending.last, previous.id == item.id, previous.phase == "active" {
                 pending.removeLast()
@@ -32,6 +34,13 @@ final class CommandEvents: @unchecked Sendable {
     func disconnect() {
         condition.lock()
         disconnected = true
+        condition.signal()
+        condition.unlock()
+    }
+
+    func interrupt() {
+        condition.lock()
+        pending.append(.interrupted)
         condition.signal()
         condition.unlock()
     }
@@ -55,11 +64,16 @@ final class CommandEvents: @unchecked Sendable {
 // Rust owns the CLI. Only the connection and XPC record conversions live here.
 final class CLI: CliClient, @unchecked Sendable {
     private let connect: () throws -> (Remote, CommandEvents)
+    private let handleInterrupt: Bool
     private var connection: (Remote, CommandEvents)?
+    private var sigint: DispatchSourceSignal?
 
-    init(connect: @escaping () throws -> (Remote, CommandEvents)) {
+    init(handleInterrupt: Bool = false, connect: @escaping () throws -> (Remote, CommandEvents)) {
+        self.handleInterrupt = handleInterrupt
         self.connect = connect
     }
+
+    deinit { sigint?.cancel() }
 
     // Command callbacks are serial. Help and invalid arguments never open the app.
     private func request<T>(_ body: (Remote) throws -> T) throws -> T {
@@ -73,7 +87,9 @@ final class CLI: CliClient, @unchecked Sendable {
 
     func devices() throws -> [CliDevice] {
         try request { try $0.call(.devices, as: [Device].self) }.map {
-            CliDevice(id: $0.id, name: $0.name, kind: $0.kind.rawValue, connected: $0.connected, versionNote: $0.versionNote)
+            CliDevice(id: $0.id, name: $0.name, kind: $0.kind.rawValue, connected: $0.connected, versionNote: $0.versionNote,
+                      battery: $0.battery.map { CliBattery(percent: $0.percent, charging: $0.charging) },
+                      ring: $0.ring.map { CliRing(on: $0.on, failed: $0.failed, note: $0.note) })
         }
     }
 
@@ -86,6 +102,7 @@ final class CLI: CliClient, @unchecked Sendable {
     }
 
     func cancel(id: String) throws { try request { try $0.perform(.cancel(id)) } }
+    func ring(id: String, on: Bool) throws { try request { try $0.perform(.ring(id, on)) } }
 
     func clipboard() throws -> String? {
         try request { try $0.call(.latestClipboard, as: String?.self) }
@@ -142,6 +159,13 @@ final class CLI: CliClient, @unchecked Sendable {
     func stopReceiving(id: String) throws { try request { try $0.perform(.stopReceiving(id)) } }
     func nextEvent(timeoutMs: UInt64?) throws -> CliEvent {
         guard let connection else { throw CliError.Message("The Selo agent stopped.") }
+        if handleInterrupt && sigint == nil {
+            signal(SIGINT, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: SIGINT, queue: .global())
+            source.setEventHandler { connection.1.interrupt() }
+            source.resume()
+            sigint = source
+        }
         return try connection.1.next(timeoutMs)
     }
 }

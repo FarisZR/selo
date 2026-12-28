@@ -6,6 +6,7 @@ export const OBJECT_PATH = '/io/github/fariszr/Selo';
 export const IFACE_NAME = 'io.github.fariszr.Selo1';
 const PROPS_IFACE = 'org.freedesktop.DBus.Properties';
 const CONTROL_IFACE = 'io.github.fariszr.Selo.Control1';
+const REPLIES_IFACE = 'io.github.fariszr.Selo.Replies1';
 
 export function cleanBusError(err) {
     if (!err)
@@ -193,6 +194,16 @@ export class SeloClient {
         return this._call(CONTROL_IFACE, 'Set' + desktop + 'Installed', new GLib.Variant('(b)', [enabled]), null);
     }
 
+    async getMessage(id) {
+        const reply = await this._call(REPLIES_IFACE, 'GetMessage', new GLib.Variant('(u)', [id]),
+            new GLib.VariantType('(ss)'));
+        return reply.deepUnpack();
+    }
+
+    sendReply(id, text) {
+        return this._call(REPLIES_IFACE, 'Send', new GLib.Variant('(us)', [id, text]), null);
+    }
+
     async listDevices() {
         const reply = await this._call(
             IFACE_NAME,
@@ -214,6 +225,8 @@ export class SeloClient {
         };
         const notes = await optional('DeviceVersionNotes', '(a{ss})');
         const receives = await optional('DeviceReceives', '(a{sas})');
+        const batteries = await optional('DeviceBatteries', '(a{s(yb)})');
+        const rings = await optional('DeviceRings', '(a{s(bbs)})');
         return rows.map(([id, name, kind, connected]) => ({
             id,
             name,
@@ -221,7 +234,14 @@ export class SeloClient {
             connected,
             versionNote: notes[id] ?? '',
             receives: receives[id],
+            battery: batteries[id],
+            // Undefined if it cannot ring.
+            ring: rings[id],
         }));
+    }
+
+    async ring(deviceId, on) {
+        await this._call(IFACE_NAME, 'Ring', new GLib.Variant('(sb)', [deviceId, on]), null);
     }
 
     async listTransfers() {
@@ -272,6 +292,18 @@ export class SeloClient {
             IFACE_NAME,
             'PushClipboardTo',
             new GLib.Variant('(ass)', [deviceIds, text]),
+            null
+        );
+    }
+
+    async pushClipboardImageTo(deviceIds, bytes) {
+        await this._call(
+            IFACE_NAME,
+            'PushClipboardImageTo',
+            GLib.Variant.new_tuple([
+                new GLib.Variant('as', deviceIds),
+                GLib.Variant.new_from_bytes(new GLib.VariantType('ay'), bytes, true),
+            ]),
             null
         );
     }

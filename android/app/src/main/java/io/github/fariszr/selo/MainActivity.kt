@@ -25,6 +25,8 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import io.github.fariszr.selo.engine.Device
 import io.github.fariszr.selo.ui.MainScreen
 import io.github.fariszr.selo.ui.RequestLocalNetwork
@@ -36,6 +38,7 @@ import io.github.fariszr.selo.ui.inspectSetupState
 import io.github.fariszr.selo.ui.isSetupShown
 import io.github.fariszr.selo.ui.markSetupShown
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -66,6 +69,14 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         if (savedInstanceState == null) {
             handleIntent(intent)
+        }
+        // The notification may be blocked, and this is where people look next.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                Ringer.asker.filterNotNull().collect {
+                    startActivity(Intent(this@MainActivity, RingActivity::class.java))
+                }
+            }
         }
 
         setContent {
@@ -238,11 +249,10 @@ class MainActivity : ComponentActivity() {
                                     }
                                 },
                             )
-                            val msg = when (status) {
-                                ClipboardSync.ReadStatus.Sent -> "Sending clipboard to ${device.name}..."
-                                ClipboardSync.ReadStatus.Empty -> "Clipboard is empty"
-                                ClipboardSync.ReadStatus.Sensitive -> "Private clipboard not sent"
-                                ClipboardSync.ReadStatus.TooLarge -> "Clipboard text is too long"
+                            val msg = if (status == ClipboardSync.ReadStatus.Sent) {
+                                "Sending clipboard to ${device.name}..."
+                            } else {
+                                status.message
                             }
                             Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
                         },
@@ -262,13 +272,14 @@ class MainActivity : ComponentActivity() {
                                     }
                                 },
                             )
-                            val msg = when (status) {
-                                ClipboardSync.ReadStatus.Sent -> "Sending clipboard..."
-                                ClipboardSync.ReadStatus.Empty -> "Clipboard is empty"
-                                ClipboardSync.ReadStatus.Sensitive -> "Private clipboard not sent"
-                                ClipboardSync.ReadStatus.TooLarge -> "Clipboard text is too long"
+                            Toast.makeText(this@MainActivity, status.message, Toast.LENGTH_SHORT).show()
+                        },
+                        onRing = { device, on ->
+                            core.ring(device.id, on) { message ->
+                                runOnUiThread {
+                                    Toast.makeText(this@MainActivity, message, Toast.LENGTH_SHORT).show()
+                                }
                             }
-                            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
                         },
                         onDeviceFeaturesChange = { device, updated ->
                             scope.launch {
@@ -414,6 +425,7 @@ class MainActivity : ComponentActivity() {
         seloCore.setForeground(true)
         lease = seloCore.acquire("MainActivity")
         ConnectionService.refresh(this)
+        Ringer.recover(this)
         try {
             getSystemService(ClipboardManager::class.java)
                 ?.addPrimaryClipChangedListener(clipChangedListener)
