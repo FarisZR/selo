@@ -10,7 +10,7 @@ use anyhow::{Result, ensure};
 use qrcode::{Color, QrCode};
 use selo_engine::{
     Config, DeviceKind, Direction, EndpointId, Engine, Event, Features, Network, Phase, Transfer,
-    content,
+    content, read_clipboard_image,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -59,6 +59,11 @@ enum Command {
     },
     Clipboard {
         text: String,
+        peer: Option<EndpointId>,
+        manual: bool,
+    },
+    ClipboardImage {
+        path: PathBuf,
         peer: Option<EndpointId>,
         manual: bool,
     },
@@ -143,6 +148,15 @@ async fn command(engine: &Engine, body: &[u8]) -> Result<Value> {
                 return Ok(json!(count));
             }
             engine.set_clipboard(text, None, false)?;
+        }
+        ClipboardImage { path, peer, manual } => {
+            let targets = peer.map(|p| vec![p]);
+            let image = read_clipboard_image(&path)?;
+            let count = engine
+                .send_clipboard_image_now(image, targets, manual)
+                .await?;
+            ensure!(!manual || count > 0, "No device received the clipboard");
+            return Ok(json!(count));
         }
         PairCode => {
             let result = code(&engine.start_pairing().await?, None);
@@ -233,6 +247,9 @@ fn event(engine: &Engine, message: Event) -> Option<Value> {
         Event::RelayWarning(message) => json!({"event":"warning", "message":message}),
         Event::Transfer(t) => json!({"event":"transfer", "transfer":transfer(&t)}),
         Event::Clipboard(c) => json!({"event":"clipboard", "peer":c.peer, "text":c.item.text}),
+        Event::ClipboardImage(c) => {
+            json!({"event":"clipboardImage", "peer":c.peer, "path":c.path, "mime":c.mime})
+        }
         Event::Notification(n) => {
             json!({"event":"notification", "peer":n.peer, "name":n.peer_name, "item":n.notification})
         }
@@ -256,7 +273,11 @@ async fn run(options: Options, callback: Emit) -> Result<()> {
         download_dir: options.downloads,
         default_name: options.name,
         kind: options.kind,
-        receives: content::BASIC.map(Into::into).into(),
+        receives: [&content::BASIC[..], &[content::CLIPBOARD_IMAGE]]
+            .concat()
+            .into_iter()
+            .map(Into::into)
+            .collect(),
         resident: true,
         network: if options.local {
             Network::Local
@@ -272,11 +293,24 @@ async fn run(options: Options, callback: Emit) -> Result<()> {
     // Keep forwarding events even while waiting for another device to pair.
     let commands = async {
         while let Some((id, bytes)) = rx.recv().await {
-            let result = match command(&engine, &bytes).await {
-                Ok(value) => json!({"value":value}),
-                Err(e) => json!({"error":format!("{e:#}")}),
+            let engine = engine.clone();
+            let image = matches!(
+                serde_json::from_slice(&bytes),
+                Ok(Command::ClipboardImage { .. })
+            );
+            let run = async move {
+                let result = match command(&engine, &bytes).await {
+                    Ok(value) => json!({"value":value}),
+                    Err(e) => json!({"error":format!("{e:#}")}),
+                };
+                emit(callback, id, result);
             };
-            emit(callback, id, result);
+            // A large image can take minutes. Nothing else waits for it.
+            if image {
+                tokio::spawn(run);
+            } else {
+                run.await;
+            }
         }
     };
     let forward = async {
