@@ -120,7 +120,7 @@ pub(crate) struct Inner {
     links: Mutex<HashMap<EndpointId, Connection>>,
     linked: broadcast::Sender<EndpointId>,
     dialing: Mutex<HashMap<EndpointId, DialInFlight>>,
-    wakes: Mutex<HashMap<EndpointId, (Instant, Duration)>>,
+    pub wakes: Mutex<HashMap<EndpointId, (Instant, Duration)>>,
     readied: Mutex<HashMap<EndpointId, Instant>>,
     pub jobs: Mutex<Vec<Arc<Job>>>,
     pub events: broadcast::Sender<Event>,
@@ -1451,6 +1451,13 @@ impl Inner {
             Msg::NotificationDismiss { id: notification } => {
                 self.on_dismiss(id, notification);
                 acknowledge(&mut send).await?;
+            }
+            Msg::NotificationAction(action) => {
+                let answer = match self.on_action(id, action).await {
+                    Ok(()) => Msg::Ack,
+                    Err(reason) => Msg::Reject { reason },
+                };
+                crate::transfer::reply(&mut send, &answer).await?;
             }
             Msg::Call(call) => {
                 self.on_call(id, call);

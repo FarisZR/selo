@@ -6,6 +6,7 @@ export const OBJECT_PATH = '/io/github/fariszr/Selo';
 export const IFACE_NAME = 'io.github.fariszr.Selo1';
 const PROPS_IFACE = 'org.freedesktop.DBus.Properties';
 const CONTROL_IFACE = 'io.github.fariszr.Selo.Control1';
+const REPLIES_IFACE = 'io.github.fariszr.Selo.Replies1';
 
 export function cleanBusError(err) {
     if (!err)
@@ -191,6 +192,16 @@ export class SeloClient {
 
     setIntegrationInstalled(desktop, enabled) {
         return this._call(CONTROL_IFACE, 'Set' + desktop + 'Installed', new GLib.Variant('(b)', [enabled]), null);
+    }
+
+    async getMessage(id) {
+        const reply = await this._call(REPLIES_IFACE, 'GetMessage', new GLib.Variant('(u)', [id]),
+            new GLib.VariantType('(ss)'));
+        return reply.deepUnpack();
+    }
+
+    sendReply(id, text) {
+        return this._call(REPLIES_IFACE, 'Send', new GLib.Variant('(us)', [id, text]), null);
     }
 
     async listDevices() {

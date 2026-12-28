@@ -25,6 +25,8 @@ final class Events: Listener {
     func onClipboard(event: ClipboardEvent) { emit(.clipboard(event)) }
     func onNotification(event: NotificationEvent) { emit(.notification(event)) }
     func onNotificationDismissed(deviceId: String, id: String) { emit(.dismissed(deviceId, id)) }
+    // A Mac has no notifications of its own to share, so nobody asks.
+    func onNotificationAction(deviceId: String, action: NotificationAction) -> String? { "This Mac can’t do that." }
     func onCall(event: CallEvent) { emit(.call(event)) }
     func onFeaturesChanged(features: Features) {}
     func onWakeKeyChanged() {}

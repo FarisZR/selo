@@ -12,14 +12,15 @@ use iroh::{
     endpoint::{Connection, SendStream},
 };
 use ring::digest::{SHA256, digest};
+use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
 
 use crate::{
-    CallEvent, ClipboardEvent, Engine, Event, NotificationApps, NotificationEvent,
+    ActionEvent, CallEvent, ClipboardEvent, Engine, Event, NotificationApps, NotificationEvent,
     engine::{Inner, NotPaired, REPLY_TIMEOUT, new_id},
     proto::{
-        self, CallAlert, CallPhase, Clipboard, Features, Msg, RemoteNotification, Wake,
-        WakePayload, clamp, content,
+        self, CallAlert, CallPhase, Clipboard, Features, Msg, NotificationAction,
+        RemoteNotification, Wake, WakePayload, clamp, content,
     },
     transfer::reply,
     wake::{PushResult, Urgency},
@@ -33,6 +34,8 @@ const MAX_INLINE: usize = 3200;
 pub(crate) struct Continuity {
     clipboard: Mutex<Option<LastClipboard>>,
     ended_call: Mutex<Option<String>>,
+    /// Held while a button of ours is pressed for another device.
+    acting: tokio::sync::Mutex<()>,
 }
 
 struct LastClipboard {
@@ -332,6 +335,52 @@ impl Engine {
         );
     }
 
+    /// Presses a button of a notification on `peer`, waking it if necessary,
+    /// and waits until that is done. The error says whether a reply went out.
+    /// Trying again with the same `action` never sends it twice.
+    pub async fn act_on_notification(
+        &self,
+        peer: EndpointId,
+        action: NotificationAction,
+    ) -> Result<()> {
+        self.inner
+            .check_takes(&[peer], content::NOTIFICATION_ACTION)?;
+        let name = self.inner.peer_name(&peer).ok_or(NotPaired)?;
+        let _pending = self.inner.pending();
+        // Someone waits for this, so earlier unanswered wake-ups don't count.
+        self.inner.wakes.lock().unwrap().remove(&peer);
+        // Only the wake-up is pushed. A pushed reply could arrive hours later,
+        // when it has long been given up here, and nobody would hear of it.
+        let sending = action.text.is_some();
+        let msg = Msg::NotificationAction(action);
+        let mut asked = false;
+        for _ in 0..2 {
+            let Ok(conn) = self.inner.link(peer, true).await else {
+                break;
+            };
+            match self.inner.request(&conn, &msg).await {
+                Ok(()) => return Ok(()),
+                Err(e) if e.is::<Refused>() && sending => bail!("Not sent. {e}"),
+                Err(e) if e.is::<Refused>() => return Err(e),
+                Err(e) => {
+                    debug!(peer = %peer.fmt_short(), "no answer to a button: {e:#}");
+                    asked = true;
+                    if !self.inner.is_transferring(&peer) {
+                        self.inner.drop_link(&conn);
+                    }
+                }
+            }
+        }
+        match (asked, sending) {
+            (true, true) => {
+                bail!("{name} didn’t answer. If you try again, it is still sent only once.")
+            }
+            (true, false) => bail!("{name} didn’t answer."),
+            (false, true) => bail!("Not sent. {name} can’t be reached."),
+            (false, false) => bail!("{name} can’t be reached."),
+        }
+    }
+
     /// Tells all other devices that this one is ringing, or stopped.
     pub fn push_call(&self, call: CallAlert) {
         self.send_call(call, None);
@@ -523,6 +572,11 @@ impl Inner {
             // The start of a long message is still worth showing.
             match &mut wake.payload {
                 Some(WakePayload::Notification { notification, .. })
+                    if !notification.buttons.is_empty() =>
+                {
+                    notification.buttons.pop();
+                }
+                Some(WakePayload::Notification { notification, .. })
                     if !notification.text.is_empty() =>
                 {
                     let keep = notification.text.chars().count() * 3 / 4;
@@ -597,11 +651,14 @@ impl Inner {
         if !self.takes(content::NOTIFICATION) {
             return;
         }
-        let notification = notification.clamped();
+        let mut notification = notification.clamped();
         let mut store = self.store.lock().unwrap();
         let Some(peer) = store.peer_mut(&from) else {
             return;
         };
+        if !peer.takes(content::NOTIFICATION_ACTION) {
+            notification.buttons.clear();
+        }
         let peer_name = peer.name.clone();
         let filter = &mut peer.notification_apps;
         let key = &notification.app_id;
@@ -629,6 +686,40 @@ impl Inner {
 
     pub fn on_dismiss(&self, from: EndpointId, id: String) {
         self.emit(Event::NotificationDismissed { peer: from, id });
+    }
+
+    /// Has the client press one of our buttons, once for each id.
+    pub async fn on_action(
+        &self,
+        from: EndpointId,
+        action: NotificationAction,
+    ) -> Result<(), String> {
+        let key = format!("action-{}-{}", from.fmt_short(), action.id);
+        // It can come again over a new connection while we are still at it.
+        let _acting = self.continuity.acting.lock().await;
+        {
+            let store = self.store.lock().unwrap();
+            if store.state.completed.contains(&key) {
+                return Ok(());
+            }
+            let shared = |p: &crate::store::PeerRecord| p.share.allow(content::NOTIFICATION);
+            if !store.peer(&from).is_some_and(shared) {
+                return Err("Notifications are no longer shared.".into());
+            }
+        }
+        let (done, mut outcome) = mpsc::channel(1);
+        self.emit(Event::NotificationAction(ActionEvent {
+            peer: from,
+            action,
+            done,
+        }));
+        let refused = || Err("The device can’t do this.".into());
+        outcome.recv().await.unwrap_or_else(refused)?;
+        info!(peer = %from.fmt_short(), "notification button pressed");
+        let mut store = self.store.lock().unwrap();
+        store.complete(&key);
+        store.save_logged();
+        Ok(())
     }
 
     pub fn on_call(&self, from: EndpointId, call: CallAlert) {
@@ -681,6 +772,7 @@ impl Inner {
                 let what = match content {
                     content::FILE => "files",
                     content::CLIPBOARD => "copied text",
+                    content::NOTIFICATION_ACTION => "replies to notifications",
                     _ => "text",
                 };
                 bail!("{} doesn’t accept {what} right now", peer.name);
@@ -789,7 +881,7 @@ fn now_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Config, DeviceKind, Network};
+    use crate::{Config, DeviceKind, Network, NotificationButton, proto::MAX_BUTTONS};
 
     #[tokio::test]
     async fn pushes_stay_small() {
@@ -843,6 +935,7 @@ mod tests {
                 title: "Dana".into(),
                 text: "語".repeat(1000),
                 timestamp_ms: 1,
+                buttons: Vec::new(),
             },
         };
         let body = engine.inner.inline(&long).await.unwrap();
@@ -852,6 +945,46 @@ mod tests {
             panic!("not a notification");
         };
         assert!(notification.text.chars().count() > 300);
+
+        // Buttons go before any of the text does.
+        let button = |id: &str, reply| NotificationButton {
+            id: id.into(),
+            title: "語".repeat(50),
+            reply,
+        };
+        let WakePayload::Notification {
+            mut notification, ..
+        } = long
+        else {
+            unreachable!()
+        };
+        notification.text = "語".repeat(750);
+        notification.buttons = vec![button("0", true)];
+        notification
+            .buttons
+            .extend((1..9).map(|i| button(&i.to_string(), false)));
+        let sent = notification.clamped();
+        assert_eq!(sent.buttons.len(), MAX_BUTTONS);
+        let body = engine
+            .inner
+            .inline(&WakePayload::Notification {
+                from_name: "Ana".into(),
+                notification: sent.clone(),
+            })
+            .await
+            .unwrap();
+        assert!(body.len() < MAX_INLINE);
+        let Some(WakePayload::Notification { notification, .. }) = decode_wake_payload(&body)
+        else {
+            panic!("not a notification");
+        };
+        assert_eq!(notification.text, sent.text);
+        assert!(notification.buttons.len() < MAX_BUTTONS);
+        assert_eq!(
+            notification.buttons,
+            sent.buttons[..notification.buttons.len()]
+        );
+        assert_eq!(notification.buttons[0].title.chars().count(), 40);
         engine.shutdown().await;
     }
 

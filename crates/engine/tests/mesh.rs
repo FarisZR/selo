@@ -11,13 +11,14 @@ use iroh::{
     endpoint::{Connection, ConnectionError, presets},
 };
 use selo_engine::{
-    CallAlert, CallPhase, Clipboard, Config, DeviceKind, EndpointId, Engine, Event, Features,
-    Network, Phase, RemoteNotification, Transfer, WakePayload, content, decode_wake_payload,
-    dispatch_inline, needs_sync, wake_is_ready_notice, wake_sender,
+    ActionEvent, CallAlert, CallPhase, Clipboard, Config, DeviceKind, EndpointId, Engine, Event,
+    Features, Network, NotificationAction, NotificationButton, Phase, RemoteNotification, Transfer,
+    WakePayload, content, decode_wake_payload, dispatch_inline, needs_sync, wake_is_ready_notice,
+    wake_sender,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use tokio::sync::broadcast::Receiver;
+use tokio::sync::{broadcast::Receiver, mpsc};
 
 const PATIENCE: Duration = Duration::from_secs(20);
 /// Long enough for something unwanted to arrive over loopback.
@@ -525,6 +526,7 @@ fn message(id: &str, text: &str) -> RemoteNotification {
         title: "Dana".into(),
         text: text.into(),
         timestamp_ms: 1,
+        buttons: Vec::new(),
     }
 }
 
@@ -805,6 +807,7 @@ async fn per_device_sharing_filters_continuity_targets() {
         title: "Dana".into(),
         text: "Hi".into(),
         timestamp_ms: 1,
+        buttons: Vec::new(),
     });
     phone.engine.push_call(CallAlert {
         id: "c1".into(),
@@ -870,6 +873,7 @@ async fn receiver_feature_advertisement_stops_sender() {
         title: "Dana".into(),
         text: "No".into(),
         timestamp_ms: 2,
+        buttons: Vec::new(),
     });
     phone.engine.push_call(CallAlert {
         id: "c2".into(),
@@ -1196,6 +1200,192 @@ fn older_notifications_keep_their_package_identity() {
     }))
     .unwrap();
     assert_eq!(old.clamped().app_id, "org.example.chat");
+}
+
+/// A message with a reply field and a plain button.
+fn answerable(id: &str) -> RemoteNotification {
+    let button = |id: &str, title: &str, reply| NotificationButton {
+        id: id.into(),
+        title: title.into(),
+        reply,
+    };
+    RemoteNotification {
+        buttons: vec![
+            button("0", "Reply", true),
+            button("1", "Mark as read", false),
+        ],
+        ..message(id, "Lunch?")
+    }
+}
+
+fn reply(id: &str, text: &str) -> NotificationAction {
+    NotificationAction {
+        id: id.into(),
+        notification: "m1".into(),
+        button: "0".into(),
+        text: Some(text.into()),
+    }
+}
+
+/// Runs what a phone's client does, with `answer` as its outcome.
+fn client(phone: &Device, answer: Result<(), String>) -> mpsc::UnboundedReceiver<ActionEvent> {
+    let mut events = phone.engine.events();
+    let (tx, rx) = mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        while let Ok(event) = events.recv().await {
+            if let Event::NotificationAction(event) = event {
+                event.finish(answer.clone());
+                let _ = tx.send(event);
+            }
+        }
+    });
+    rx
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reply_reaches_the_phone_exactly_once() {
+    let [mut phone, laptop] = devices(["Phone", "Laptop"]).await;
+    let acts = [content::NOTIFICATION_ACTION];
+    phone.engine.set_receivable(&acts, true);
+    pair(&phone, &laptop).await;
+    let mut shown = laptop.engine.events();
+    phone.engine.push_notification(answerable("m1"));
+    let got = until(&mut shown, |e| match e {
+        Event::Notification(n) => Some(n.notification),
+        _ => None,
+    })
+    .await;
+    assert_eq!(got, answerable("m1"));
+
+    let mut pressed = client(&phone, Ok(()));
+    let act = |action| laptop.engine.act_on_notification(phone.id(), action);
+    act(reply("r1", "Yes")).await.unwrap();
+    let event = pressed.recv().await.unwrap();
+    assert_eq!(event.peer, laptop.id());
+    assert_eq!(event.action, reply("r1", "Yes"));
+
+    // The laptop missed the answer and asks again: at the same time as another
+    // try, and after the phone has restarted.
+    let (first, second) = tokio::join!(act(reply("r2", "No")), act(reply("r2", "No")));
+    first.unwrap();
+    second.unwrap();
+    assert_eq!(pressed.recv().await.unwrap().action.id, "r2");
+    phone.engine.shutdown().await;
+    phone.engine = start("Phone", phone.home.path()).await;
+    phone.engine.set_receivable(&acts, true);
+    phone.reaches(&laptop, "back").await;
+    let mut pressed_again = client(&phone, Ok(()));
+    laptop
+        .engine
+        .act_on_notification(phone.id(), reply("r2", "No"))
+        .await
+        .unwrap();
+    assert!(pressed.try_recv().is_err());
+    assert!(pressed_again.try_recv().is_err());
+    assert!(!phone.state().to_string().contains("Yes"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_reply_says_so_and_can_be_repeated() {
+    let [phone, laptop] = devices(["Phone", "Laptop"]).await;
+    phone
+        .engine
+        .set_receivable(&[content::NOTIFICATION_ACTION], true);
+    pair(&phone, &laptop).await;
+    let act = async |action| {
+        let result = laptop.engine.act_on_notification(phone.id(), action).await;
+        result.map_err(|e| e.to_string())
+    };
+
+    // Nobody is there to do it.
+    assert!(
+        act(reply("r1", "Yes"))
+            .await
+            .unwrap_err()
+            .starts_with("Not sent.")
+    );
+    let mut pressed = client(&phone, Err("This notification is gone.".into()));
+    assert_eq!(
+        act(reply("r1", "Yes")).await.unwrap_err(),
+        "Not sent. This notification is gone."
+    );
+    // It was not done, so the same one may still go through later.
+    act(reply("r1", "Yes")).await.unwrap_err();
+    assert_eq!(pressed.recv().await.unwrap().action.id, "r1");
+    assert_eq!(pressed.recv().await.unwrap().action.id, "r1");
+
+    // A device that is no longer sent notifications cannot act on them.
+    phone
+        .engine
+        .set_peer_features(
+            laptop.id(),
+            Features {
+                notifications: false,
+                ..Features::default()
+            },
+        )
+        .unwrap();
+    act(reply("r2", "Yes")).await.unwrap_err();
+    assert!(pressed.try_recv().is_err());
+
+    phone.engine.shutdown().await;
+    assert_eq!(
+        act(reply("r3", "Yes")).await.unwrap_err(),
+        "Not sent. Phone can’t be reached."
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn buttons_only_come_from_devices_that_can_press_them() {
+    let [phone, laptop] = devices(["Phone", "Laptop"]).await;
+    pair(&phone, &laptop).await;
+    let mut shown = laptop.engine.events();
+    let buttons = |e: Event| match e {
+        Event::Notification(n) => Some(n.notification.buttons.len()),
+        _ => None,
+    };
+    let takes = || {
+        laptop.engine.peers()[0]
+            .receives
+            .contains(content::NOTIFICATION_ACTION)
+    };
+
+    // The default, and what every older version is.
+    assert!(!takes());
+    phone.engine.push_notification(answerable("m1"));
+    assert_eq!(until(&mut shown, buttons).await, 0);
+    let mut pressed = client(&phone, Ok(()));
+    let act = |id| {
+        laptop
+            .engine
+            .act_on_notification(phone.id(), reply(id, "Yes"))
+    };
+    let error = act("r1").await.unwrap_err().to_string();
+    assert!(error.contains("replies to notifications"), "{error}");
+
+    phone
+        .engine
+        .set_receivable(&[content::NOTIFICATION_ACTION], true);
+    eventually("the laptop hears about it", takes).await;
+    phone.engine.push_notification(answerable("m2"));
+    assert_eq!(until(&mut shown, buttons).await, 2);
+
+    // Switching notifications off on the phone takes this with it.
+    phone.engine.set_features(Features {
+        notifications: false,
+        ..Features::default()
+    });
+    eventually("the laptop hears about that too", || !takes()).await;
+    act("r2").await.unwrap_err();
+    assert!(pressed.try_recv().is_err());
+}
+
+#[test]
+fn versions_without_buttons_understand_each_other() {
+    let plain = serde_json::to_value(message("m1", "Hi")).unwrap();
+    assert!(plain.get("buttons").is_none());
+    let old: RemoteNotification = serde_json::from_value(plain).unwrap();
+    assert!(old.buttons.is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]

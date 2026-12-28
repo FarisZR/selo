@@ -13,7 +13,7 @@ use zbus::{Connection, fdo::DBusProxy, names::BusName, object_server::InterfaceR
 use crate::{
     audio::CallMuter,
     bus::{self, Service},
-    notify::Notifier,
+    notify::{Notifier, Replies},
     system,
 };
 
@@ -100,6 +100,9 @@ async fn forward(
 ) -> Result<()> {
     let mut events = engine.events();
     let notifier = Arc::new(Notifier::new(&bus, service.clone(), engine, muter).await?);
+    bus.object_server()
+        .at(bus::PATH, Replies(notifier.clone()))
+        .await?;
     tokio::spawn({
         let notifier = notifier.clone();
         async move {
@@ -191,6 +194,8 @@ async fn forward(
                 service.notification_sync_changed(emitter).await?;
                 service.call_alerts_changed(emitter).await?;
             }
+            // Nothing of this computer's own is sent to other devices.
+            Ok(Event::NotificationAction(_)) => {}
             Ok(Event::WakeKeyChanged) | Err(RecvError::Lagged(_)) => {}
             Err(RecvError::Closed) => return Ok(()),
         }

@@ -23,12 +23,15 @@ mod wake;
 
 use std::{collections::BTreeSet, path::PathBuf, sync::Arc};
 
+use tokio::sync::mpsc;
+
 pub use continuity::{decode_wake_payload, dispatch_inline, wake_sender};
 pub use engine::{Engine, needs_sync, queued_for_anyone, wake_is_ready_notice};
 pub use files::{Source, spool};
 pub use iroh::{EndpointId, RelayUrl};
 pub use proto::{
-    CallAlert, CallPhase, Clipboard, DeviceKind, Features, RemoteNotification, WakePayload, content,
+    CallAlert, CallPhase, Clipboard, DeviceKind, Features, NotificationAction, NotificationButton,
+    RemoteNotification, WakePayload, content,
 };
 pub use store::NotificationApps;
 
@@ -147,6 +150,22 @@ pub struct NotificationEvent {
     pub notification: RemoteNotification,
 }
 
+/// `peer` pressed a button of one of our notifications.
+#[derive(Debug, Clone)]
+pub struct ActionEvent {
+    pub peer: EndpointId,
+    pub action: NotificationAction,
+    pub(crate) done: mpsc::Sender<Result<(), String>>,
+}
+
+impl ActionEvent {
+    /// Tells `peer` what came of it. A reason is shown to the user there.
+    /// Dropping the event without an answer also refuses.
+    pub fn finish(&self, result: Result<(), String>) {
+        let _ = self.done.try_send(result);
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallEvent {
     pub peer: EndpointId,
@@ -172,6 +191,7 @@ pub enum Event {
         peer: EndpointId,
         id: String,
     },
+    NotificationAction(ActionEvent),
     Call(CallEvent),
     FeaturesChanged(Features),
 }

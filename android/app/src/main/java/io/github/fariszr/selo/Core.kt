@@ -23,6 +23,7 @@ import io.github.fariszr.selo.engine.Device
 import io.github.fariszr.selo.engine.DeviceKind
 import io.github.fariszr.selo.engine.Features
 import io.github.fariszr.selo.engine.Listener
+import io.github.fariszr.selo.engine.NotificationAction
 import io.github.fariszr.selo.engine.NotificationEvent
 import io.github.fariszr.selo.engine.OpenFile
 import io.github.fariszr.selo.engine.Phase
@@ -70,6 +71,7 @@ private const val KEY_NOTIFICATIONS = "notifications"
 private const val KEY_CALLS = "calls"
 private const val DEVICE_CACHE_PREFS = "selo_device_cache"
 private const val KEY_DEVICES_JSON = "devices_json"
+private val NOTIFICATION_ACTION = listOf("notification_action")
 
 class Core(context: Context) {
     private val appContext = context.applicationContext
@@ -324,6 +326,7 @@ class Core(context: Context) {
             throw t
         }
         engine = instance
+        instance.setReceivable(NOTIFICATION_ACTION, SeloNotificationListener.isAccessGranted(appContext))
         updatePeerWatch()
 
         val currentDevices = runCatching { instance.devices() }.getOrDefault(emptyList())
@@ -442,6 +445,9 @@ class Core(context: Context) {
             SeloNotificationListener.cancelRemoteKey(deviceId, id)
             Notifications.cancelMirroredNotification(appContext, deviceId, id)
         }
+
+        override fun onNotificationAction(deviceId: String, action: NotificationAction): String? =
+            SeloNotificationListener.press(deviceId, action)
 
         override fun onCall(event: CallEvent) {
             Notifications.handleCallAlert(appContext, event.deviceId, event.deviceName, event.call)
@@ -710,6 +716,23 @@ class Core(context: Context) {
     /** Dismisses a notification on the device it came from. */
     fun dismissRemoteNotification(deviceId: String, id: String, onDone: () -> Unit = {}) {
         sendEventBurst("dismiss-remote", onDone = onDone) { it.dismissNotification(deviceId, id) }
+    }
+
+    /** Tells the other devices whether they can press buttons of this phone's notifications. */
+    fun offerNotificationActions(on: Boolean) {
+        scope.launch(lifecycleDispatcher) { engine?.setReceivable(NOTIFICATION_ACTION, on) }
+    }
+
+    /** Presses a button of a notification on the device it came from. */
+    fun actOnNotification(deviceId: String, action: NotificationAction, onResult: (String?) -> Unit) {
+        sendEventBurst(
+            "notification-action",
+            keepAliveService = !isForeground(),
+            onFailure = { onResult(readableError(it)) },
+        ) {
+            it.actOnNotification(deviceId, action)
+            onResult(null)
+        }
     }
 
     fun pushCall(call: CallAlert, onDone: () -> Unit = {}) {

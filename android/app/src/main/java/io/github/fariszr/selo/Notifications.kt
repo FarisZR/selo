@@ -20,14 +20,18 @@ import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import io.github.fariszr.selo.engine.CallAlert
 import io.github.fariszr.selo.engine.CallPhase
+import io.github.fariszr.selo.engine.NotificationAction
+import io.github.fariszr.selo.engine.NotificationButton
 import io.github.fariszr.selo.engine.Phase
 import io.github.fariszr.selo.engine.RemoteNotification
 import io.github.fariszr.selo.engine.Transfer
 import java.io.File
+import java.util.UUID
 
 object Notifications {
     private const val CHANNEL_CONNECTION = "connection"
@@ -45,18 +49,30 @@ object Notifications {
     // Told apart by their tags.
     private const val MIRRORED_ID = 1003
     private const val CALL_ID = 1004
+    private const val PRESSED_ID = 1006
     private const val RESULT_ID_BASE = 2000
     private const val WAITING_ID_BASE = 3000
 
     const val ACTION_CANCEL_TRANSFER = "io.github.fariszr.selo.action.CANCEL_TRANSFER"
     const val ACTION_COPY_TEXT = "io.github.fariszr.selo.action.COPY_TEXT"
     const val ACTION_DISMISS_MIRRORED = "io.github.fariszr.selo.action.DISMISS_MIRRORED"
+    const val ACTION_PRESS_BUTTON = "io.github.fariszr.selo.action.PRESS_BUTTON"
     const val EXTRA_DEVICE_ID = "device_id"
     const val EXTRA_REMOTE_ID = "remote_id"
     const val EXTRA_TRANSFER_ID = "transfer_id"
     const val EXTRA_NOTIFICATION_ID = "notification_id"
     const val EXTRA_TEXT = "text"
+    private const val EXTRA_DEVICE_NAME = "device_name"
+    private const val EXTRA_TITLE = "title"
+    private const val EXTRA_MESSAGE_ID = "message_id"
+    private const val EXTRA_BUTTON_ID = "button_id"
+    private const val EXTRA_BUTTON_TITLE = "button_title"
+    private const val EXTRA_ATTEMPT_ID = "attempt_id"
+    private const val KEY_REPLY = "reply"
+    // Android shows three, and the last one is ours.
+    private const val MAX_REMOTE_BUTTONS = 2
 
+    private const val SENT_TIMEOUT_MS = 5 * 1000L
     private const val CLIPBOARD_TIMEOUT_MS = 2 * 60 * 1000L
     // In case the news that a call ended never arrives.
     private const val CALL_TIMEOUT_MS = 60 * 1000L
@@ -461,8 +477,105 @@ object Notifications {
             .setLocalOnly(true)
             .setAutoCancel(true)
             .setContentIntent(openAppPendingIntent(context))
-            .addAction(0, "Dismiss", dismissPi)
+        for (button in notification.buttons.take(MAX_REMOTE_BUTTONS)) {
+            builder.addAction(remoteButton(context, deviceId, deviceName, notification, button))
+        }
+        builder.addAction(0, "Dismiss", dismissPi)
         notifySafe(context, MIRRORED_ID, builder.build(), remoteTag(deviceId, notification.id))
+    }
+
+    private fun remoteButton(
+        context: Context,
+        deviceId: String,
+        deviceName: String,
+        notification: RemoteNotification,
+        button: NotificationButton,
+    ): NotificationCompat.Action {
+        val messageId = notification.dismissId ?: notification.id
+        val intent = Intent(context, NotificationActionReceiver::class.java).apply {
+            action = ACTION_PRESS_BUTTON
+            identifier = "${remoteTag(deviceId, messageId)}|${button.id}"
+            putExtra(EXTRA_DEVICE_ID, deviceId)
+            putExtra(EXTRA_DEVICE_NAME, deviceName)
+            putExtra(EXTRA_REMOTE_ID, notification.id)
+            putExtra(EXTRA_MESSAGE_ID, messageId)
+            putExtra(EXTRA_TITLE, notification.title.ifBlank { notification.app })
+            putExtra(EXTRA_BUTTON_ID, button.id)
+            putExtra(EXTRA_BUTTON_TITLE, button.title)
+        }
+        // The system can only add the typed text to a mutable one.
+        val mutability =
+            if (button.reply) PendingIntent.FLAG_MUTABLE else PendingIntent.FLAG_IMMUTABLE
+        val pending = PendingIntent.getBroadcast(
+            context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or mutability,
+        )
+        val action = NotificationCompat.Action.Builder(0, button.title, pending)
+        if (button.reply) {
+            action.addRemoteInput(RemoteInput.Builder(KEY_REPLY).setLabel(button.title).build())
+        }
+        return action.build()
+    }
+
+    /** Has the device that a notification came from press its button, and says how that went. */
+    fun pressRemoteButton(context: Context, intent: Intent) {
+        val deviceId = intent.getStringExtra(EXTRA_DEVICE_ID) ?: return
+        val remoteId = intent.getStringExtra(EXTRA_REMOTE_ID) ?: return
+        val messageId = intent.getStringExtra(EXTRA_MESSAGE_ID) ?: return
+        val buttonId = intent.getStringExtra(EXTRA_BUTTON_ID) ?: return
+        val typed = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(KEY_REPLY)?.toString()
+        val text = typed ?: intent.getStringExtra(EXTRA_TEXT)
+        // Stays the same when trying again, so that a reply is sent only once.
+        val attemptId = intent.getStringExtra(EXTRA_ATTEMPT_ID) ?: UUID.randomUUID().toString()
+        if (typed != null) cancelMirroredNotification(context, deviceId, remoteId)
+
+        val title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
+        val deviceName = intent.getStringExtra(EXTRA_DEVICE_NAME).orEmpty()
+        val builder = NotificationCompat.Builder(context, CHANNEL_MIRRORED)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setSubText(deviceName)
+            .setLocalOnly(true)
+            .setAutoCancel(true)
+            .setContentIntent(openAppPendingIntent(context))
+        fun show(state: String, body: String) {
+            builder.setContentTitle(state).setContentText(body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            if (canPost(context)) notifySafe(context, PRESSED_ID, builder.build(), attemptId)
+        }
+        // A reply is shown from here on, so that its text cannot get lost.
+        if (text != null) {
+            builder.setSilent(true)
+            show("Replying to $title", text)
+        }
+        val action = NotificationAction(attemptId, messageId, buttonId, text)
+        context.seloCore.actOnNotification(deviceId, action) { problem ->
+            builder.setSilent(false)
+            when {
+                problem == null && text != null -> {
+                    builder.setSilent(true).setTimeoutAfter(SENT_TIMEOUT_MS)
+                    show("Reply to $title sent", text)
+                }
+                problem == null ->
+                    NotificationManagerCompat.from(context).cancel(attemptId, PRESSED_ID)
+                else -> {
+                    val again = Intent(intent).apply {
+                        identifier = attemptId
+                        putExtra(EXTRA_ATTEMPT_ID, attemptId)
+                        putExtra(EXTRA_TEXT, text)
+                        clipData = null
+                    }
+                    val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    builder.addAction(
+                        0, "Try again", PendingIntent.getBroadcast(context, 0, again, flags),
+                    )
+                    if (text != null) {
+                        builder.addAction(0, "Copy", copyPendingIntent(context, text, attemptId.hashCode()))
+                        show("Reply to $title", "$problem\n\n$text")
+                    } else {
+                        show(intent.getStringExtra(EXTRA_BUTTON_TITLE).orEmpty(), problem)
+                    }
+                }
+            }
+        }
     }
 
     fun cancelMirroredNotification(context: Context, deviceId: String, id: String) {
@@ -643,6 +756,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
                     pending.finish()
                 }
             }
+            Notifications.ACTION_PRESS_BUTTON -> Notifications.pressRemoteButton(context, intent)
             Notifications.ACTION_COPY_TEXT -> {
                 val text = intent.getStringExtra(Notifications.EXTRA_TEXT) ?: return
                 val cm = context.getSystemService(ClipboardManager::class.java)

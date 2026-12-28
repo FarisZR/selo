@@ -7,6 +7,7 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
     private weak var client: Client?
     private let center = UNUserNotificationCenter.current()
     private var calls: [String: Timer] = [:]
+    private var categories: [String: UNNotificationCategory] = [:]
     private var output: AudioDeviceID?
     private var muted = Set<AudioDeviceID>()
     private var outputAddress = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice,
@@ -34,19 +35,28 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
             client.flash("Selo quit during a call. Check your sound output.")
             rememberMute()
         }
-        let actions = [
-            UNNotificationAction(identifier: "dismiss", title: "Dismiss on device"),
-            UNNotificationAction(identifier: "mute", title: "Mute app here")
-        ]
-        center.setNotificationCategories([
-            UNNotificationCategory(identifier: "mirror", actions: actions, intentIdentifiers: [],
-                                   options: .customDismissAction),
-            UNNotificationCategory(identifier: "text",
-                actions: [UNNotificationAction(identifier: "copy", title: "Copy text")], intentIdentifiers: []),
+        let copy = UNNotificationAction(identifier: "copy", title: "Copy text")
+        let retry = UNNotificationAction(identifier: "retry", title: "Try again")
+        for category in [
+            mirrorCategory("mirror", []),
+            UNNotificationCategory(identifier: "text", actions: [copy], intentIdentifiers: []),
             UNNotificationCategory(identifier: "files",
                 actions: [UNNotificationAction(identifier: "reveal", title: "Show in Finder", options: .foreground)],
-                intentIdentifiers: [])
-        ])
+                intentIdentifiers: []),
+            UNNotificationCategory(identifier: "reply", actions: [retry, copy], intentIdentifiers: []),
+            UNNotificationCategory(identifier: "button", actions: [retry], intentIdentifiers: [])
+        ] {
+            categories[category.identifier] = category
+        }
+        // Notifications from before a restart keep their buttons.
+        center.getNotificationCategories { known in
+            Task { @MainActor in
+                for category in known where category.identifier.hasPrefix("mirror/") {
+                    self.categories[category.identifier] = category
+                }
+                self.center.setNotificationCategories(Set(self.categories.values))
+            }
+        }
         center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 
@@ -56,14 +66,38 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
         checkCalls()
     }
 
-    private func post(_ id: String, _ title: String, _ body: String, info: [String: String] = [:]) {
+    private func mirrorCategory(_ id: String, _ buttons: [NotificationButton]) -> UNNotificationCategory {
+        let remote: [UNNotificationAction] = buttons.map {
+            let id = "button/\($0.id)"
+            // Whoever finds this Mac locked must not answer from it.
+            return $0.reply
+                ? UNTextInputNotificationAction(identifier: id, title: $0.title, options: .authenticationRequired,
+                                                textInputButtonTitle: "Send", textInputPlaceholder: "")
+                : UNNotificationAction(identifier: id, title: $0.title, options: .authenticationRequired)
+        }
+        let ours = [
+            UNNotificationAction(identifier: "dismiss", title: "Dismiss on device"),
+            UNNotificationAction(identifier: "mute", title: "Mute app here")
+        ]
+        return UNNotificationCategory(identifier: id, actions: remote + ours, intentIdentifiers: [],
+                                      options: .customDismissAction)
+    }
+
+    private func post(_ id: String, _ title: String, _ body: String, info: [String: String] = [:],
+                      silent: Bool = false, newCategory: Bool = false) {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = String(body.prefix(300))
         content.userInfo = info
         content.categoryIdentifier = info["category"] ?? ""
-        content.sound = .default
-        center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) { _ in }
+        content.sound = silent ? nil : .default
+        let request = UNNotificationRequest(identifier: id, content: content, trigger: nil)
+        if newCategory {
+            // The answer only comes once the category is in place.
+            center.getNotificationCategories { [center] _ in center.add(request) { _ in } }
+        } else {
+            center.add(request) { _ in }
+        }
     }
 
     func warning(_ text: String) {
@@ -89,9 +123,48 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
 
     func mirror(_ event: NotificationEvent) {
         let n = event.notification
+        // The system takes buttons only as part of a category that it knows beforehand.
+        let category = (["mirror"] + n.buttons.map { "\($0.id) \($0.reply) \($0.title)" }).joined(separator: "/")
+        let isNew = categories[category] == nil
+        if isNew {
+            // Some apps put names in their buttons. Older notifications then lose theirs.
+            if categories.count > 100 { categories = categories.filter { !$0.key.hasPrefix("mirror/") } }
+            categories[category] = mirrorCategory(category, n.buttons)
+            center.setNotificationCategories(Set(categories.values))
+        }
         post("mirror/\(event.deviceId)/\(n.id)", "\(n.app) · \(event.deviceName)",
              [n.title, n.text].filter { !$0.isEmpty }.joined(separator: "\n"),
-             info: ["category": "mirror", "device": event.deviceId, "id": n.dismissId ?? n.id, "app": n.appId])
+             info: ["category": category, "device": event.deviceId, "id": n.dismissId ?? n.id,
+                    "app": n.appId, "title": n.title.isEmpty ? n.app : n.title], newCategory: isNew)
+    }
+
+    // Presses a button on the device that the notification came from, and says how that went.
+    private func press(_ action: NotificationAction, info: [String: String]) {
+        guard let client, let device = info["device"] else { return }
+        let id = "action/\(action.id)"
+        let title = info["title"] ?? ""
+        let text = action.text ?? ""
+        let name = client.devices.first { $0.id == device }?.name ?? "the other device"
+        let waiting = Task {
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled { post(id, "Waiting for \(name)", text, silent: true) }
+        }
+        Task {
+            let problem = await client.act(device, action)
+            waiting.cancel()
+            if let problem {
+                post(id, text.isEmpty ? title : "Reply to \(title)",
+                     [problem, text].filter { !$0.isEmpty }.joined(separator: "\n"),
+                     info: ["category": text.isEmpty ? "button" : "reply", "device": device, "title": title,
+                            "id": action.notification, "button": action.button, "attempt": action.id, "text": text])
+                return
+            }
+            if !text.isEmpty {
+                post(id, "Reply to \(title) sent", text, silent: true)
+                try? await Task.sleep(for: .seconds(5))
+            }
+            center.removeDeliveredNotifications(withIdentifiers: [id])
+        }
     }
 
     func remove(_ device: String, _ id: String) {
@@ -107,10 +180,20 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
         withCompletionHandler completion: @escaping () -> Void) {
         let info = response.notification.request.content.userInfo as? [String: String] ?? [:]
         let action = response.actionIdentifier
+        let typed = (response as? UNTextInputNotificationResponse)?.userText
         Task { @MainActor in
             defer { completion() }
             guard let client else { return }
-            if action == "copy", let id = info["transfer"],
+            if action.hasPrefix("button/"), let id = info["id"] {
+                if let typed, typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return }
+                press(NotificationAction(id: UUID().uuidString, notification: id,
+                                         button: String(action.dropFirst("button/".count)), text: typed), info: info)
+            } else if action == "retry", let id = info["id"], let button = info["button"], let attempt = info["attempt"] {
+                let text = info["text"].flatMap { $0.isEmpty ? nil : $0 }
+                press(NotificationAction(id: attempt, notification: id, button: button, text: text), info: info)
+            } else if action == "copy", let text = info["text"] {
+                client.copy(text)
+            } else if action == "copy", let id = info["transfer"],
                let text = client.transfers.first(where: { $0.id == id })?.text {
                 client.copy(text)
             } else if action == UNNotificationDefaultActionIdentifier || action == "reveal" {

@@ -27,7 +27,7 @@ enum Request: Codable {
     case clipboard(String, [String]?, explicit: Bool), latestClipboard
     case pair(String), unpair(String), startPairing, stopPairing
     case receive, stopReceiving(String)
-    case apps(String), filter(String, String?, Bool), dismiss(String, String)
+    case apps(String), filter(String, String?, Bool), dismiss(String, String), act(String, NotificationAction)
 }
 
 // Both clients use this protocol. The agent alone opens the identity and queue.
@@ -174,6 +174,7 @@ final class AgentSession: @unchecked Sendable {
         case .filter(let device, let app, let enabled):
             try engine.setNotificationApp(device: device, app: app, enabled: enabled)
         case .dismiss(let device, let id): try engine.dismissNotification(device: device, id: id)
+        case .act(let device, let action): try engine.actOnNotification(device: device, action: action)
         }
         return try encoder.encode(true)
     }
