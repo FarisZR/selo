@@ -355,8 +355,11 @@ impl Engine {
             proto::write_msg(&mut send, &hello).await?;
             anyhow::Ok((proto::read_msg(&mut recv).await?, send, recv))
         };
-        let reply = tokio::time::timeout(REPLY_TIMEOUT, exchange).await;
-        let Ok(Ok((Msg::Paired { device, mesh }, mut send, mut recv))) = reply else {
+        // Closing the main endpoint doesn't stop a temporary socket.
+        let shutdown = &self.inner.shutdown;
+        let reply = tokio::time::timeout(REPLY_TIMEOUT, exchange);
+        let reply = shutdown.run_until_cancelled(reply).await;
+        let Some(Ok(Ok((Msg::Paired { device, mesh }, mut send, mut recv)))) = reply else {
             bail!("The pairing code has expired. Show a new one on the other device");
         };
         let (peer, joined) = self.inner.join(host, device, mesh.as_ref())?;
@@ -373,7 +376,8 @@ impl Engine {
                 self.inner.mark_synced(&host, &[theirs, &ours]);
                 Ok(())
             };
-            if let Ok(Err(e)) = tokio::time::timeout(REPLY_TIMEOUT, answer).await {
+            let answer = tokio::time::timeout(REPLY_TIMEOUT, answer);
+            if let Some(Ok(Err(e))) = shutdown.run_until_cancelled(answer).await {
                 debug!("the host does not know our mesh yet: {e:#}");
             }
         }
@@ -2364,6 +2368,44 @@ mod tests {
             host.close().await;
         }
         a.shutdown().await;
+        b.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn shutdown_stops_a_pairing_on_a_temporary_socket() {
+        let (a, b, _home) = unpaired_engines(crate::DeviceKind::Laptop).await;
+        let host = Endpoint::builder(presets::Minimal)
+            .alpns(vec![ALPN_PAIR.to_vec()])
+            .bind()
+            .await
+            .unwrap();
+        let dead = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let addrs = [loopback(&host), dead.local_addr().unwrap()];
+        let addr = EndpointAddr::from_parts(host.id(), addrs.map(TransportAddr::Ip));
+        let code = PairLink::new(addr, [7; 16]).encode().unwrap();
+
+        let serve = async {
+            // Holding the first dial leaves the win to the isolated one.
+            let _first = host.accept().await.unwrap();
+            let conn = host.accept().await.unwrap().await.unwrap();
+            let (_send, mut recv) = conn.accept_bi().await.unwrap();
+            let hello = proto::read_msg(&mut recv).await.unwrap();
+            assert!(matches!(hello, Msg::Pair { .. }));
+            a.shutdown().await;
+            let stopped = Instant::now();
+            conn.closed().await;
+            stopped
+        };
+        let (result, stopped) = tokio::join!(a.pair(&code), serve);
+        assert!(result.is_err());
+        assert!(
+            stopped.elapsed() < Duration::from_secs(3),
+            "outlived shutdown"
+        );
+        assert!(a.peers().is_empty());
+        host.close().await;
         b.shutdown().await;
     }
 
