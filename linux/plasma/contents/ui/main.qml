@@ -38,14 +38,22 @@ PlasmoidItem {
 
     function sendClipboard(id) {
         const formats = clipboard.formats;
+        const shareable = !formats.includes("text/uri-list") && !formats.includes("x-kde-passwordManagerHint");
         const plain = formats.some(format => format.startsWith("text/plain"));
-        const text = plain && !formats.includes("text/uri-list") && !formats.includes("x-kde-passwordManagerHint")
-            ? clipboard.contentFormat("text/plain") : "";
-        if (!text) {
-            selo.error = i18n("Clipboard has no shareable text");
+        const text = shareable && plain ? clipboard.contentFormat("text/plain") : "";
+        const image = shareable && (formats.includes("image/png") || formats.includes("image/jpeg"));
+        if (!text && !image) {
+            selo.error = i18n("Clipboard has nothing to share");
             return;
         }
         selo.error = "";
+        const ids = id ? [id] : selo.devices.map(d => d.id);
+        // Browsers add the address of a copied picture.
+        const address = /^(https?|file|data):\S*$/.test(text.trim());
+        if (image && (!text || address && ids.some(selo.takesImages))) {
+            selo.call("SendCopiedImage", "(as)", [id ? [id] : []]);
+            return;
+        }
         if (id)
             selo.call("SendText", "(ss)", [id, text]);
         else
@@ -177,7 +185,7 @@ PlasmoidItem {
                         }
                         PC.ToolButton {
                             icon.name: "edit-paste"
-                            text: i18n("Send clipboard text to %1", row.modelData.name)
+                            text: i18n("Send clipboard to %1", row.modelData.name)
                             display: PC.ToolButton.IconOnly
                             PC.ToolTip.text: text
                             PC.ToolTip.visible: hovered || activeFocus

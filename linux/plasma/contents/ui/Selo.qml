@@ -16,7 +16,7 @@ Item {
     readonly property alias transfers: running
     property string error: ""
 
-    function call(member, signature, args, done) {
+    function call(member, signature, args, done, failed) {
         if (!online)
             return;
         DBus.SessionBus.asyncCall({
@@ -24,7 +24,7 @@ Item {
         }, reply => {
             if (online && done)
                 done(reply.value);
-        }, reply => root.error = reply.error.message);
+        }, failed ?? (reply => root.error = reply.error.message));
     }
 
     function refreshDevices() {
@@ -33,6 +33,12 @@ Item {
                 id: String(row[0]), name: String(row[1]), kind: String(row[2]), connected: row[3]
             }));
         });
+        call("DeviceReceives", "()", [], names => receives = names, () => receives = {});
+    }
+
+    property var receives: ({})
+    function takesImages(id) {
+        return Array.from(receives[id] ?? [], String).includes("clipboard_image");
     }
 
     function send(ids, urls) {
@@ -74,6 +80,9 @@ Item {
             root.error = "";
             if (registered) {
                 root.refreshDevices();
+                // Klipper only offers copied text here. The service handles
+                // images, except in an X11 session.
+                root.call("UseWaylandClipboard", "()", [], null, () => {});
                 root.call("ListTransfers", "()", [], rows => rows.forEach(t => root.updateTransfer(t)));
             }
         }

@@ -11,13 +11,18 @@ use std::{
 
 use anyhow::{Context, Result};
 use selo_engine::{
-    CallPhase, DeviceKind, Direction, EndpointId, Engine, Features, Phase, Transfer,
+    CallPhase, DeviceKind, Direction, EndpointId, Engine, Features, Phase, Transfer, content,
 };
+use tokio::sync::Mutex;
 use zbus::{
     Connection, OwnedVariant, Variant, connection, fdo, interface, object_server::SignalEmitter,
 };
 
-use crate::audio::{self, CallMuter};
+use crate::{
+    audio::{self, CallMuter},
+    clipboard::Clipboard,
+    system,
+};
 
 pub const NAME: &str = "io.github.fariszr.Selo";
 pub const PATH: &str = "/io/github/fariszr/Selo";
@@ -83,6 +88,7 @@ const MAX_CLIPBOARD: usize = 256 * 1024;
 pub struct Service {
     pub engine: Engine,
     pub muter: Arc<CallMuter>,
+    pub clipboard: Arc<Mutex<Option<Arc<Clipboard>>>>,
 }
 
 fn failed(e: anyhow::Error) -> fdo::Error {
@@ -273,6 +279,55 @@ impl Service {
         check_clipboard(&text)?;
         self.engine
             .set_clipboard(text, Some(devices(&device_ids)?), true)
+            .map_err(failed)
+    }
+
+    /// Like `PushClipboard`, for a PNG or JPEG image.
+    fn push_clipboard_image(&self, image: Vec<u8>, explicit: bool) -> fdo::Result<()> {
+        self.engine
+            .set_clipboard_image(image, None, explicit)
+            .map_err(failed)
+    }
+
+    fn push_clipboard_image_to(&self, device_ids: Vec<String>, image: Vec<u8>) -> fdo::Result<()> {
+        self.engine
+            .set_clipboard_image(image, Some(devices(&device_ids)?), true)
+            .map_err(failed)
+    }
+
+    /// Called by a shell that puts images from `ClipboardImageReceived` on the
+    /// clipboard. Without one there is no use in receiving any.
+    fn receive_clipboard_images(&self) -> fdo::Result<()> {
+        system::set_marker(&system::takes_images(), true)
+            .map_err(|e| fdo::Error::Failed(e.to_string()))?;
+        self.engine
+            .set_receivable(&[content::CLIPBOARD_IMAGE], true);
+        Ok(())
+    }
+
+    /// For a shell that cannot handle images: this service then shares and
+    /// receives them itself, through the Wayland compositor.
+    async fn use_wayland_clipboard(&self) -> fdo::Result<()> {
+        let mut current = self.clipboard.lock().await;
+        if current.as_ref().is_none_or(|c| !c.is_open()) {
+            let clipboard = Arc::new(blocking(Clipboard::connect).await?);
+            *current = Some(clipboard.clone());
+            let engine = self.engine.clone();
+            tokio::spawn(async move { clipboard.share(&engine).await });
+        }
+        self.receive_clipboard_images()
+    }
+
+    /// Sends the image on the Wayland clipboard to all devices, or to those
+    /// given.
+    async fn send_copied_image(&self, device_ids: Vec<String>) -> fdo::Result<()> {
+        let ids = devices(&device_ids)?;
+        let clipboard = self.clipboard.lock().await.clone();
+        let clipboard =
+            clipboard.ok_or_else(|| fdo::Error::Failed("The clipboard is unavailable".into()))?;
+        let image = clipboard.image().await.map_err(failed)?;
+        self.engine
+            .set_clipboard_image(image, (!ids.is_empty()).then_some(ids), true)
             .map_err(failed)
     }
 
@@ -529,6 +584,16 @@ impl Service {
         device_name: &str,
         text: &str,
         timestamp_ms: u64,
+    ) -> zbus::Result<()>;
+
+    /// An image was copied on another device. `path` is a PNG file that stays
+    /// until something else arrives for the clipboard.
+    #[zbus(signal)]
+    pub async fn clipboard_image_received(
+        emitter: &SignalEmitter<'_>,
+        device_id: &str,
+        device_name: &str,
+        path: &str,
     ) -> zbus::Result<()>;
 
     #[zbus(signal)]
