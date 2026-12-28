@@ -224,6 +224,9 @@ pub struct State {
     pub revocations: Vec<Revocation>,
     #[serde(default)]
     pub features: Features,
+    /// What we last told the others that we take.
+    #[serde(default)]
+    pub receives: Option<BTreeSet<String>>,
 }
 
 impl Default for State {

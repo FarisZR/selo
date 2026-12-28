@@ -316,6 +316,7 @@ class Core(context: Context) {
                 downloadDir = downloads.absolutePath,
                 defaultName = defaultDeviceName(appContext),
                 kind = deviceKind(appContext),
+                receives = CONTENT,
                 listener = engineListener,
             )
         } catch (t: Throwable) {
@@ -378,7 +379,7 @@ class Core(context: Context) {
 
     // Inline pushes use the same callbacks even when the engine is asleep.
     fun dispatchPush(body: ByteArray): Boolean =
-        dispatchInline(body, cachedDevices().map { it.id }, features.value, engineListener)
+        dispatchInline(body, cachedDevices().map { it.id }, CONTENT, features.value, engineListener)
 
     private val engineListener = object : Listener {
         override fun onRelayWarning(message: String) {
@@ -1034,6 +1035,9 @@ class Core(context: Context) {
     }
 
     companion object {
+        /** What this app can make use of. Others send only this. */
+        val CONTENT = listOf("file", "text", "clipboard", "notification", "call")
+
         private val nativeInitialized = AtomicBoolean(false)
 
         fun ensureNativeInit(context: Context) {
@@ -1105,7 +1109,7 @@ class Core(context: Context) {
                                     notifications = obj.optBoolean("shareNotifications", true),
                                     calls = obj.optBoolean("shareCalls", true),
                                 ),
-                                receives = obj.optString("receives", Shortcuts.USUAL_CONTENT).split(' '),
+                                receives = obj.optString("receives", CONTENT.joinToString(" ")).split(' '),
                             )
                         )
                     }

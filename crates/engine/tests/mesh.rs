@@ -98,7 +98,15 @@ impl Device {
     }
 }
 
+fn basic() -> Vec<String> {
+    content::BASIC.map(Into::into).into()
+}
+
 async fn start(name: &str, home: &Path) -> Engine {
+    start_with(name, home, basic()).await
+}
+
+async fn start_with(name: &str, home: &Path, receives: Vec<String>) -> Engine {
     let _ = tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .with_test_writer()
@@ -108,6 +116,7 @@ async fn start(name: &str, home: &Path) -> Engine {
         download_dir: home.join("in"),
         default_name: name.into(),
         kind: DeviceKind::Laptop,
+        receives,
         network: Network::Local,
         resident: true,
     })
@@ -662,12 +671,15 @@ async fn inline_wake_payload_round_trip_and_topic_isolation() {
         };
         assert!(dispatch_inline(
             &body(&stranger, payload),
+            &basic(),
             Features::default(),
             paired,
             |_| panic!("unpaired sender")
         ));
         let mut delivered = false;
-        assert!(dispatch_inline(&bytes, disabled, paired, |_| delivered = true));
+        assert!(dispatch_inline(&bytes, &basic(), disabled, paired, |_| {
+            delivered = true
+        }));
         // Dismissals still clear old alerts after sync is disabled.
         assert_eq!(
             delivered,
@@ -677,6 +689,7 @@ async fn inline_wake_payload_round_trip_and_topic_isolation() {
         let mut inline = None;
         assert!(dispatch_inline(
             &bytes,
+            &basic(),
             Features::default(),
             paired,
             |event| inline = Some(event)
@@ -703,6 +716,7 @@ async fn inline_wake_payload_round_trip_and_topic_isolation() {
     assert!(wake_is_ready_notice(plain.as_bytes()));
     assert!(!dispatch_inline(
         plain.as_bytes(),
+        &basic(),
         Features::default(),
         |_| true,
         |_| panic!("no payload")
@@ -906,9 +920,12 @@ async fn receiver_feature_advertisement_stops_sender() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_server_only_gets_what_it_has_a_use_for() {
-    let [phone, server] = devices(["Phone", "Server"]).await;
-    let shown = [content::NOTIFICATION, content::CALL];
-    server.engine.set_receivable(&shown, false);
+    let phone = Device::new("Phone").await;
+    let home = tempfile::tempdir().unwrap();
+    let mut list = basic();
+    list.retain(|name| name != content::NOTIFICATION && name != content::CALL);
+    let engine = start_with("Server", home.path(), list).await;
+    let server = Device { engine, home };
     pair(&phone, &server).await;
     let takes = |name: &str| phone.engine.peers()[0].receives.contains(name);
     assert!(takes(content::FILE) && takes(content::CLIPBOARD));
@@ -920,17 +937,50 @@ async fn a_server_only_gets_what_it_has_a_use_for() {
     stays_quiet(&mut events, |e| matches!(e, Event::Notification(_))).await;
 
     // Someone started a desktop on it, and named a thing of their own.
-    server.engine.set_receivable(&shown, true);
-    server.engine.set_receivable(&["org.example.todo"], true);
+    let more = [content::NOTIFICATION, "org.example.todo", "Not a name"];
+    server.engine.set_receivable(&more, true);
     eventually("the phone hears about it", || {
         takes(content::NOTIFICATION) && takes("org.example.todo")
     })
     .await;
+    assert!(!takes("Not a name"));
     phone.engine.push_notification(message("n2", "Hi"));
     until(&mut events, |e| {
         matches!(e, Event::Notification(n) if n.notification.id == "n2").then_some(())
     })
     .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_that_was_away_hears_what_changed() {
+    let [phone, mut laptop] = devices(["Phone", "Laptop"]).await;
+    pair(&phone, &laptop).await;
+    phone.reaches(&laptop, "warm").await;
+    let takes = |name: &str| phone.engine.peers()[0].receives.contains(name);
+    let away = |device: &Device| {
+        let id = device.id();
+        let known = phone.engine.peers();
+        !known.iter().any(|p| p.id == id && p.connected)
+    };
+
+    laptop.engine.set_features(Features {
+        notifications: false,
+        ..Features::default()
+    });
+    eventually("it is off", || !takes(content::NOTIFICATION)).await;
+    // An update that takes something new, and nobody sends a thing.
+    laptop.engine.shutdown().await;
+    eventually("it is away", || away(&laptop)).await;
+    let mut list = basic();
+    list.push("org.example.todo".into());
+    laptop.engine = start_with("Laptop", laptop.home.path(), list).await;
+    laptop.engine.set_features(Features::default());
+    eventually("the phone knows", || {
+        takes(content::NOTIFICATION) && takes("org.example.todo")
+    })
+    .await;
+    // Nor does a peer that never comes back keep a phone busy.
+    assert!(!needs_sync(&laptop.data()));
 }
 
 #[tokio::test(flavor = "multi_thread")]

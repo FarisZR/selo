@@ -34,7 +34,9 @@ actor Session {
             if exporting { try log.recover() }
             let client = try Selo.start(dataDir: root.path, downloadDir: log.inbox.path,
                                         defaultName: tablet ? "iPad" : "iPhone",
-                                        kind: tablet ? .tablet : .phone, listener: events)
+                                        kind: tablet ? .tablet : .phone,
+                                        receives: ["file", "text", "clipboard", "notification", "call"],
+                                        listener: events)
             lock = fd
             engine = client
             history = log

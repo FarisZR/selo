@@ -185,13 +185,7 @@ impl Inner {
                 .iter()
                 .any(|claim| claim.id == id && claim.peer == peer && claim.until > now());
         if !valid {
-            return reply(
-                &mut send,
-                &Msg::Reject {
-                    reason: INVALID.into(),
-                },
-            )
-            .await;
+            return reply(&mut send, &Msg::reject(INVALID)).await;
         }
         let _pending = self.pending();
         proto::write_msg(&mut send, &Msg::Ack).await?;
@@ -203,13 +197,7 @@ impl Inner {
             bail!("expected one transfer");
         };
         if offer.files.is_empty() != offer.text.is_some() || !self.claim(&id, peer, &offer)? {
-            return reply(
-                &mut send,
-                &Msg::Reject {
-                    reason: INVALID.into(),
-                },
-            )
-            .await;
+            return reply(&mut send, &Msg::reject(INVALID)).await;
         }
         offer.id = id;
         self.receive(conn, send, recv, offer).await

@@ -514,7 +514,7 @@ impl Inner {
                 .map_err(anyhow::Error::from)?;
             match read_reply(&mut recv).await? {
                 Msg::Ack => {}
-                Msg::Reject { reason } => return Err(Stop::Fatal(reason)),
+                Msg::Reject { reason, .. } => return Err(Stop::Fatal(reason)),
                 _ => return Err(Stop::Fatal("Invalid transfer code".into())),
             }
         }
@@ -528,7 +528,7 @@ impl Inner {
                 job.moved.store(total, Ordering::Relaxed);
                 return Ok(());
             }
-            Msg::Reject { reason } => return Err(Stop::Fatal(reason)),
+            Msg::Reject { reason, .. } => return Err(Stop::Fatal(reason)),
             Msg::Accept { offsets } if offsets.len() == offered.len() => offsets,
             _ => return Err(Stop::Fatal("The other device answered unexpectedly".into())),
         };
@@ -570,7 +570,7 @@ impl Inner {
                     WriteError::Stopped(code) if code == RESET_CANCELLED => Stop::Cancelled,
                     // The receiver explains itself before it stops reading.
                     WriteError::Stopped(_) => match read_reply(&mut recv).await {
-                        Ok(Msg::Reject { reason }) => Stop::Fatal(reason),
+                        Ok(Msg::Reject { reason, .. }) => Stop::Fatal(reason),
                         _ => Stop::Link(anyhow!("the other device stopped reading")),
                     },
                     e => Stop::Link(e.into()),
@@ -585,7 +585,7 @@ impl Inner {
             .map_err(cancelled_or_link)?
         {
             Msg::Done => Ok(()),
-            Msg::Reject { reason } => Err(Stop::Fatal(reason)),
+            Msg::Reject { reason, .. } => Err(Stop::Fatal(reason)),
             _ => Err(Stop::Fatal("The other device answered unexpectedly".into())),
         }
     }
@@ -781,7 +781,7 @@ impl Inner {
             }
             Err(Stop::Fatal(reason)) => {
                 job.fail(self, reason.clone());
-                let _ = reply(&mut send, &Msg::Reject { reason }).await;
+                let _ = reply(&mut send, &Msg::reject(reason)).await;
                 let _ = recv.stop(proto::CLOSE_NORMAL);
                 Ok(())
             }
