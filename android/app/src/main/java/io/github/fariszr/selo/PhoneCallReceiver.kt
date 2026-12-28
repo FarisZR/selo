@@ -20,13 +20,13 @@ class PhoneCallReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != TelephonyManager.ACTION_PHONE_STATE_CHANGED) return
         val core = context.seloCore
-        if (!core.features.value.calls || core.cachedDevices().isEmpty()) return
-
         val state = intent.getStringExtra(TelephonyManager.EXTRA_STATE) ?: return
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val previousState = prefs.getString(KEY_STATE, TelephonyManager.EXTRA_STATE_IDLE)
         val activeCallId = prefs.getString(KEY_CALL_ID, null)
         if (state == previousState) return
+        // A call that was announced also has to end.
+        if (activeCallId == null && !core.isWanted("call") { it.calls }) return
 
         val now = System.currentTimeMillis()
         when (state) {

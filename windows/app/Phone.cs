@@ -28,8 +28,17 @@ public partial class MainWindow
         PeerClipboard.IsChecked = sharing.Share.Clipboard;
         PeerNotifications.IsChecked = sharing.Share.Notifications;
         PeerCalls.IsChecked = sharing.Share.Calls;
+        LabelSharing();
         Apps.Children.Clear();
         Run(LoadApps);
+    }
+
+    void LabelSharing()
+    {
+        foreach (var (check, label, content) in new[] { (PeerClipboard, "Clipboard", "clipboard"),
+            (PeerNotifications, "Notifications", "notification"), (PeerCalls, "Calls", "call") })
+            check.Content = sharing!.Receives.Contains(content) ? label
+                : $"{label} · {sharing.Name} doesn’t accept this right now";
     }
 
     void SavePeer(object sender, RoutedEventArgs e) => Run(async () =>

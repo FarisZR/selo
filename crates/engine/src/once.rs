@@ -2,6 +2,7 @@
 //! information, adopts a connection, or grants access to continuity events.
 use crate::{
     Engine, Source,
+    continuity::refuse,
     engine::{Inner, new_id},
     files,
     pairing::PairLink,
@@ -184,29 +185,19 @@ impl Inner {
                 .iter()
                 .any(|claim| claim.id == id && claim.peer == peer && claim.until > now());
         if !valid {
-            return reply(
-                &mut send,
-                &Msg::Reject {
-                    reason: INVALID.into(),
-                },
-            )
-            .await;
+            return reply(&mut send, &Msg::reject(INVALID)).await;
         }
         let _pending = self.pending();
         proto::write_msg(&mut send, &Msg::Ack).await?;
-        let Msg::Offer(mut offer) =
-            tokio::time::timeout_at(deadline, proto::read_msg(&mut recv)).await??
-        else {
+        let msg = tokio::time::timeout_at(deadline, proto::read_msg(&mut recv)).await??;
+        if self.refuses(&msg) {
+            return refuse(&mut send).await;
+        }
+        let Msg::Offer(mut offer) = msg else {
             bail!("expected one transfer");
         };
         if offer.files.is_empty() != offer.text.is_some() || !self.claim(&id, peer, &offer)? {
-            return reply(
-                &mut send,
-                &Msg::Reject {
-                    reason: INVALID.into(),
-                },
-            )
-            .await;
+            return reply(&mut send, &Msg::reject(INVALID)).await;
         }
         offer.id = id;
         self.receive(conn, send, recv, offer).await

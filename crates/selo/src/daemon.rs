@@ -2,13 +2,13 @@ use std::{collections::HashSet, sync::Arc};
 
 use anyhow::{Context, Result};
 use futures_util::StreamExt;
-use selo_engine::{Config, Engine, Event, Network, Phase};
+use selo_engine::{Config, Engine, Event, Network, Phase, content};
 use tokio::{
     signal::unix::{SignalKind, signal},
-    sync::broadcast::error::RecvError,
+    sync::broadcast::{self, error::RecvError},
 };
 use tracing::{info, warn};
-use zbus::{Connection, object_server::InterfaceRef, proxy};
+use zbus::{Connection, fdo::DBusProxy, names::BusName, object_server::InterfaceRef, proxy};
 
 use crate::{
     audio::CallMuter,
@@ -32,16 +32,32 @@ pub async fn run() -> Result<()> {
         Ok(url) if !url.is_empty() => vec![url.parse().context("SELO_RELAY is not a URL")?],
         _ => Vec::new(),
     };
+    let bus = bus::session_builder().build().await?;
+    let mut receives: Vec<String> = content::BASIC.map(Into::into).into();
+    let desktop = system::has_desktop() || shows_notifications(&bus).await.unwrap_or(true);
+    if !desktop {
+        receives.retain(|name| !ON_SCREEN.contains(&name.as_str()));
+    }
     let engine = Engine::start(Config {
         data_dir: system::data_dir(),
         download_dir: system::download_dir(),
         default_name: system::device_name(),
         kind: system::device_kind(),
+        receives,
         network: Network::Internet { relays },
         resident: true,
     })
     .await?;
-    let bus = bus::session_builder().build().await?;
+    let events = engine.events();
+    if !desktop {
+        let (engine, bus) = (engine.clone(), bus.clone());
+        tokio::spawn(async move {
+            match until_desktop(&bus).await {
+                Ok(()) => engine.set_receivable(&ON_SCREEN, true),
+                Err(e) => warn!("a desktop will not be noticed: {e}"),
+            }
+        });
+    }
     let muter = Arc::new(CallMuter::with_bus(bus.clone()));
     bus.object_server()
         .at(
@@ -59,7 +75,7 @@ pub async fn run() -> Result<()> {
         .context("Selo is already running")?;
     info!("{} is ready", engine.name());
 
-    let events = tokio::spawn(forward(engine.clone(), bus, service, muter.clone()));
+    let events = tokio::spawn(forward(engine.clone(), events, bus, service, muter.clone()));
     tokio::spawn({
         let engine = engine.clone();
         async move {
@@ -86,11 +102,11 @@ pub async fn run() -> Result<()> {
 /// Turns engine events into D-Bus signals and notifications.
 async fn forward(
     engine: Engine,
+    mut events: broadcast::Receiver<Event>,
     bus: Connection,
     service: InterfaceRef<Service>,
     muter: Arc<CallMuter>,
 ) -> Result<()> {
-    let mut events = engine.events();
     let notifier = Arc::new(Notifier::new(&bus, service.clone(), engine, muter).await?);
     tokio::spawn({
         let notifier = notifier.clone();
@@ -187,6 +203,33 @@ async fn forward(
             Err(RecvError::Closed) => return Ok(()),
         }
     }
+}
+
+/// Nobody sees these on a server, so phones need not send them. A desktop keeps
+/// them through logins and logouts, so that nobody hears about each of those.
+const ON_SCREEN: [&str; 2] = [content::NOTIFICATION, content::CALL];
+const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
+
+async fn shows_notifications(bus: &Connection) -> Result<bool> {
+    let dbus = DBusProxy::new(bus).await?;
+    // One that starts on demand has no owner yet.
+    let on_demand = dbus.list_activatable_names().await?;
+    Ok(on_demand.iter().any(|name| name.as_str() == NOTIFICATIONS)
+        || dbus
+            .name_has_owner(BusName::try_from(NOTIFICATIONS)?)
+            .await?)
+}
+
+/// Waits for a desktop on a machine that seemed to have none.
+async fn until_desktop(bus: &Connection) -> Result<()> {
+    let dbus = DBusProxy::new(bus).await?;
+    let mut appears = dbus
+        .receive_name_owner_changed_with_args(&[(0, NOTIFICATIONS)])
+        .await?;
+    if !shows_notifications(bus).await? {
+        appears.next().await.context("the bus is gone")?;
+    }
+    Ok(())
 }
 
 /// After a suspend every connection is stale and phones may be holding files

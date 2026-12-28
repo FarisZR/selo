@@ -10,7 +10,7 @@ using System.Threading.Tasks;
 namespace Selo;
 
 record Features(bool Clipboard, bool Notifications, bool Calls);
-record Peer(string Id, string Name, string Kind, bool Connected, Features Share)
+record Peer(string Id, string Name, string Kind, bool Connected, Features Share, string[] Receives)
 {
     public string Status => Connected ? "Connected" : "Available on demand";
     public string Icon => Kind switch { "phone" => "\uE8EA", "tablet" => "\uE70A", "laptop" => "\uE7F8", _ => "\uE7F4" };

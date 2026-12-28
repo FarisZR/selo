@@ -105,14 +105,26 @@ private struct FeatureToggles: View {
     @State private var choices = Features(clipboard: true, notifications: true, calls: true)
 
     var body: some View {
-        Toggle(isOn: $choices.clipboard) { Label("Shared clipboard", systemImage: "doc.on.clipboard") }
-        Toggle(isOn: $choices.notifications) { Label("Notifications", systemImage: "bell") }
-        Toggle(isOn: $choices.calls) { Label("Call alerts", systemImage: "phone") }
+        Toggle(isOn: $choices.clipboard) { label("Shared clipboard", "doc.on.clipboard", "clipboard") }
+        Toggle(isOn: $choices.notifications) { label("Notifications", "bell", "notification") }
+        Toggle(isOn: $choices.calls) { label("Call alerts", "phone", "call") }
             .onAppear { choices = device?.share ?? client.state.features }
             .onChange(of: choices) {
                 let current = client.state.devices.first { $0.id == device?.id }?.share ?? client.state.features
                 if choices != current { client.setFeatures(choices, device: device) }
             }
+    }
+
+    private func label(_ title: String, _ image: String, _ content: String) -> some View {
+        Label {
+            VStack(alignment: .leading) {
+                Text(title)
+                if let device = client.state.devices.first(where: { $0.id == device?.id }), !device.receives.contains(content) {
+                    Text("\(device.name) doesn’t accept this right now")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+        } icon: { Image(systemName: image) }
     }
 }
 

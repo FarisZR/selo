@@ -2,7 +2,9 @@
 //! with a length-prefixed JSON message; file bytes follow raw. QUIC already
 //! encrypts and authenticates, so there is no second layer of hashing.
 
-use anyhow::{Context, Result, bail};
+use std::collections::BTreeSet;
+
+use anyhow::{Result, bail};
 use iroh::{
     EndpointAddr, EndpointId,
     endpoint::{
@@ -11,6 +13,7 @@ use iroh::{
     },
 };
 use serde::{Deserialize, Serialize};
+use tracing::debug;
 
 use crate::mesh::MeshSync;
 
@@ -59,12 +62,76 @@ pub const RESET_CANCELLED: VarInt = VarInt::from_u32(1);
 
 const MAX_MESSAGE: usize = 8 * 1024 * 1024;
 
+/// The answer to content that is turned off, or newer than this version.
+pub const NOT_TAKEN: &str = "The other device doesn’t accept this. It may need a newer Selo.";
+
+/// The `code` of a refusal, for programs. The `reason` is for people.
+pub const CODE_NOT_TAKEN: &str = "not_taken";
+
+/// Names for what one device can send another. See docs/extending.md before
+/// adding one.
+pub mod content {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use serde_json::{Map, Value};
+
+    pub const FILE: &str = "file";
+    pub const TEXT: &str = "text";
+    pub const CLIPBOARD: &str = "clipboard";
+    pub const NOTIFICATION: &str = "notification";
+    pub const CALL: &str = "call";
+    /// What a device takes that sends no list. Those versions are out there,
+    /// so this never changes.
+    pub const BASIC: [&str; 5] = [FILE, TEXT, CLIPBOARD, NOTIFICATION, CALL];
+    /// Something newer than this version. Nobody takes it.
+    pub(crate) const UNKNOWN: &str = "";
+
+    const MAX_NAMES: usize = 64;
+
+    /// Ours are plain words. Another client puts a domain in front of its own,
+    /// like `org.example.todo`, so that no two mean different things.
+    pub(crate) fn is_name(name: &str) -> bool {
+        let allowed = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b);
+        (1..=64).contains(&name.len()) && name.bytes().all(allowed)
+    }
+
+    /// Each name comes with an object, still empty, so that a later version
+    /// can say more about one, such as the largest image it takes.
+    pub(crate) fn serialize<S: Serializer>(
+        names: &Option<BTreeSet<String>>,
+        to: S,
+    ) -> Result<S::Ok, S::Error> {
+        let details = |name| (name, Map::new());
+        let names = names.iter().flatten().map(details);
+        names.collect::<BTreeMap<_, _>>().serialize(to)
+    }
+
+    /// Skips what it cannot read. Failing here would refuse the whole device.
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
+        from: D,
+    ) -> Result<Option<BTreeSet<String>>, D::Error> {
+        let Value::Object(names) = Value::deserialize(from)? else {
+            return Ok(None);
+        };
+        let names = names.into_iter().filter(|(_, v)| v.is_object());
+        let names = names.map(|(name, _)| name).filter(|name| is_name(name));
+        let mut names: Vec<_> = names.collect();
+        // Ours first, so that a long list of others cannot push them out.
+        names.sort_by_key(|name| name.contains('.'));
+        names.truncate(MAX_NAMES);
+        Ok(Some(names.into_iter().collect()))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeviceKind {
     Phone,
     Tablet,
     Laptop,
+    /// Also a kind that this version does not know yet.
+    #[serde(other)]
     Desktop,
 }
 
@@ -109,6 +176,10 @@ pub struct DeviceInfo {
     /// Absent from older devices, which means everything is accepted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accepts: Option<Features>,
+    /// Everything this device takes, by the names in [`content`] and any that
+    /// only its client knows. Devices without it go by `accepts`.
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "content")]
+    pub receives: Option<BTreeSet<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -132,6 +203,17 @@ pub struct Offer {
     pub text: Option<String>,
 }
 
+impl Offer {
+    pub fn content(&self) -> &'static str {
+        match (self.files.is_empty(), &self.text) {
+            (false, None) => content::FILE,
+            (true, Some(_)) => content::TEXT,
+            // Nobody sends both, and one could hide behind the other.
+            _ => content::UNKNOWN,
+        }
+    }
+}
+
 /// What this device shares with the others, and shows from them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Features {
@@ -149,10 +231,29 @@ fn default_true() -> bool {
 
 impl Default for Features {
     fn default() -> Self {
+        Self::of(|_| true)
+    }
+}
+
+impl Features {
+    pub(crate) fn of(allowed: impl Fn(&str) -> bool) -> Self {
         Self {
-            clipboard: true,
-            notifications: true,
-            calls: true,
+            clipboard: allowed(content::CLIPBOARD),
+            notifications: allowed(content::NOTIFICATION),
+            calls: allowed(content::CALL),
+        }
+    }
+
+    /// Whether the user's switches let `content` through.
+    pub(crate) fn allow(self, content: &str) -> bool {
+        match content {
+            content::FILE | content::TEXT => true,
+            content::CLIPBOARD => self.clipboard,
+            content::NOTIFICATION => self.notifications,
+            content::CALL => self.calls,
+            // Another client's own. A name of ours needs a line above: without
+            // one it is not sent, rather than sent despite a switch.
+            other => other.contains('.'),
         }
     }
 }
@@ -250,7 +351,10 @@ pub enum Msg {
         offsets: Vec<u64>,
     },
     Reject {
+        /// For the user.
         reason: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<String>,
     },
     /// Everything is on the receiver's disk under its final name.
     Done,
@@ -279,6 +383,28 @@ pub enum Msg {
         id: String,
     },
     Call(CallAlert),
+    /// From a newer version, which should hear that we do not take it.
+    #[serde(other)]
+    Unknown,
+}
+
+impl Msg {
+    pub fn reject(reason: impl Into<String>) -> Self {
+        let (reason, code) = (reason.into(), None);
+        Self::Reject { reason, code }
+    }
+
+    /// What this delivers to the user, unless it only concerns the engines.
+    pub fn content(&self) -> Option<&'static str> {
+        match self {
+            Self::Offer(offer) => Some(offer.content()),
+            Self::Clipboard(_) => Some(content::CLIPBOARD),
+            Self::Notification(_) => Some(content::NOTIFICATION),
+            Self::Call(_) => Some(content::CALL),
+            Self::Unknown => Some(content::UNKNOWN),
+            _ => None,
+        }
+    }
 }
 
 /// Body of a wake-up push.
@@ -312,9 +438,22 @@ pub enum WakePayload {
         from_name: String,
         call: CallAlert,
     },
+    /// From a newer version. A push has no reply, so it is only ignored.
+    #[serde(other)]
+    Unknown,
 }
 
 impl WakePayload {
+    pub fn content(&self) -> Option<&'static str> {
+        match self {
+            Self::Clipboard { .. } => Some(content::CLIPBOARD),
+            Self::Notification { .. } => Some(content::NOTIFICATION),
+            Self::NotificationDismiss { .. } => None,
+            Self::Call { .. } => Some(content::CALL),
+            Self::Unknown => Some(content::UNKNOWN),
+        }
+    }
+
     /// While a phone is offline, a push replaces an earlier one with the same
     /// topic. A copied text must not replace the news of a waiting file.
     pub fn topic(&self) -> &'static str {
@@ -323,6 +462,7 @@ impl WakePayload {
             Self::Notification { .. } => "selo-note",
             Self::NotificationDismiss { .. } => "selo-dismiss",
             Self::Call { .. } => TOPIC_CALL,
+            Self::Unknown => TOPIC_WAKE,
         }
     }
 }
@@ -351,5 +491,10 @@ pub async fn read_msg(recv: &mut RecvStream) -> Result<Msg> {
     }
     let mut body = vec![0u8; len];
     recv.read_exact(&mut body).await?;
-    serde_json::from_slice(&body).context("unreadable message")
+    // Something in it is newer than this version, so it gets the same answer
+    // as an unknown message. The error itself could quote private text.
+    Ok(serde_json::from_slice(&body).unwrap_or_else(|e| {
+        debug!(column = e.column(), "unreadable message");
+        Msg::Unknown
+    }))
 }
