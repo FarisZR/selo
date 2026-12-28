@@ -15,7 +15,8 @@ use iroh::{
     Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey, TransportAddr, Watcher,
     address_lookup::AddressLookup,
     endpoint::{
-        Connection, ConnectionError, QuicTransportConfig, RecvStream, SendStream, VarInt, presets,
+        ConnectError, Connection, ConnectionError, PortmapperConfig, QuicTransportConfig,
+        RecvStream, SendStream, VarInt, presets,
     },
 };
 use iroh_mdns_address_lookup::{DiscoveryEvent, MdnsAddressLookup};
@@ -45,6 +46,7 @@ const LAN_DIAL_TIMEOUT: Duration = Duration::from_secs(3);
 /// How long to look for a peer that can only be dialled.
 const LINK_TIMEOUT: Duration = Duration::from_secs(20);
 const PAIR_RETRY_AFTER: Duration = Duration::from_secs(3);
+const MAX_DIRECT_ADDRS: usize = 8;
 /// A sleeping phone needs time for the push, its start, and its dial back.
 const WAKE_TIMEOUT: Duration = Duration::from_secs(45);
 pub(crate) const REPLY_TIMEOUT: Duration = Duration::from_secs(8);
@@ -89,8 +91,8 @@ struct DialInFlight {
     wake: Arc<Notify>,
 }
 
-// A timeout, network change or incoming connection can cancel a LAN retry
-// at either await. The normal link task takes ownership only after greeting.
+// A cancelled or losing direct dial must close its temporary socket.
+// Only a normal link takes ownership of it after greeting.
 struct LocalDial(Option<Endpoint>);
 
 impl Drop for LocalDial {
@@ -335,7 +337,7 @@ impl Engine {
         if link.addr.id == self.id() {
             bail!("This is the code of this device. Scan the one on the other device");
         }
-        let conn = self.inner.connect_pairing(&link.addr).await?;
+        let (conn, _socket) = self.inner.connect_pairing(&link.addr).await?;
         let host = conn.remote_id();
         let exchange = async {
             let (mut send, mut recv) = conn.open_bi().await?;
@@ -1120,13 +1122,41 @@ impl Inner {
 
     // Connections
 
-    async fn connect_pairing(&self, addr: &EndpointAddr) -> Result<Connection> {
+    async fn pairing_handshake(
+        &self,
+        addr: &EndpointAddr,
+        isolate: bool,
+    ) -> Result<(Connection, LocalDial), ConnectError> {
+        // iroh combines known routes, even when given just one address.
+        // If Initials arrive together or the host doesn't use Retry, give
+        // each direct address its own socket, one at a time. Two seconds
+        // each fits a full invitation in the remaining 17 seconds.
+        if isolate {
+            for &ip in addr.ip_addrs().take(MAX_DIRECT_ADDRS) {
+                let Ok((socket, cleanup)) = self.direct_socket(PortmapperConfig::Disabled).await
+                else {
+                    break;
+                };
+                let target = EndpointAddr::from_parts(addr.id, [TransportAddr::Ip(ip)]);
+                let dial = socket.connect(target, ALPN_PAIR);
+                match tokio::time::timeout(Duration::from_secs(2), dial).await {
+                    Ok(Ok(conn)) => return Ok((conn, cleanup)),
+                    Ok(Err(e)) if proto::incompatible(&e) => return Err(e),
+                    _ => {}
+                }
+            }
+        }
+        let conn = self.endpoint.connect(addr.clone(), ALPN_PAIR).await?;
+        Ok((conn, LocalDial(None)))
+    }
+
+    async fn connect_pairing(&self, addr: &EndpointAddr) -> Result<(Connection, LocalDial)> {
         // A host that accepts the first QUIC Initial can get stuck on a
         // one-way path. Give a fresh connection ID a chance without cutting
         // short a slow handshake. Only the winner gets the pairing secret.
-        let dial = || self.endpoint.connect(addr.clone(), ALPN_PAIR);
         let mut attempts = futures_util::stream::FuturesUnordered::new();
-        attempts.push(dial());
+        attempts.push(self.pairing_handshake(addr, false));
+        let mut isolate = addr.ip_addrs().nth(1).is_some();
         let mut delay = PAIR_RETRY_AFTER;
         let deadline = tokio::time::Instant::now() + LINK_TIMEOUT;
         loop {
@@ -1146,7 +1176,8 @@ impl Inner {
                     }
                 },
                 _ = tokio::time::sleep(delay), if attempts.len() < 2 => {
-                    attempts.push(dial());
+                    let direct = !attempts.is_empty() && std::mem::take(&mut isolate);
+                    attempts.push(self.pairing_handshake(addr, direct));
                     delay = PAIR_RETRY_AFTER;
                 }
             }
@@ -1650,13 +1681,18 @@ impl Inner {
     /// Reusing the same endpoint also reuses its selected path, even if a new
     /// address is supplied. A fresh, outgoing-only socket can bypass a stuck
     /// path without resetting any other transfers or registering a second relay.
-    async fn dial_local(self: &Arc<Self>, addr: EndpointAddr) -> Result<Connection> {
+    async fn direct_socket(&self, portmapper: PortmapperConfig) -> Result<(Endpoint, LocalDial)> {
         let direct = Endpoint::builder(presets::Minimal)
             .secret_key(self.secret_key.clone())
             .relay_mode(RelayMode::Disabled)
+            .portmapper_config(portmapper)
             .bind()
             .await?;
-        let mut cleanup = LocalDial(Some(direct.clone()));
+        Ok((direct.clone(), LocalDial(Some(direct))))
+    }
+
+    async fn dial_local(self: &Arc<Self>, addr: EndpointAddr) -> Result<Connection> {
+        let (direct, mut cleanup) = self.direct_socket(PortmapperConfig::default()).await?;
         let conn = direct.connect(addr, ALPN_LINK).await?;
         self.greet(&conn).await?;
         info!(peer = %conn.remote_id().fmt_short(), "reconnected directly on the local network");
@@ -2069,12 +2105,11 @@ fn compact(addr: EndpointAddr) -> EndpointAddr {
     let mut ips: Vec<_> = addr.ip_addrs().copied().collect();
     ips.sort_by_key(|a| ip_priority(a.ip()));
     let relay = addr.relay_urls().next().cloned().map(TransportAddr::Relay);
-    EndpointAddr::from_parts(
-        addr.id,
-        relay
-            .into_iter()
-            .chain(ips.into_iter().take(8).map(TransportAddr::Ip)),
-    )
+    let direct = ips
+        .into_iter()
+        .take(MAX_DIRECT_ADDRS)
+        .map(TransportAddr::Ip);
+    EndpointAddr::from_parts(addr.id, relay.into_iter().chain(direct))
 }
 
 fn ip_priority(ip: std::net::IpAddr) -> u8 {
@@ -2294,7 +2329,17 @@ mod tests {
                 .await
                 .unwrap();
 
-            let addr = EndpointAddr::from_parts(host.id(), [TransportAddr::Ip(loopback(&host))]);
+            let mut addr =
+                EndpointAddr::from_parts(host.id(), [TransportAddr::Ip(loopback(&host))]);
+            // With two candidates the second handshake must get a fresh
+            // socket, not just a new connection ID on the same routes.
+            let dead = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+                .await
+                .unwrap();
+            if !slow_first {
+                addr.addrs
+                    .insert(TransportAddr::Ip(dead.local_addr().unwrap()));
+            }
             let serve = async {
                 let first = host.accept().await.unwrap();
                 let second = host.accept().await.unwrap();
@@ -2311,8 +2356,11 @@ mod tests {
             })
             .await
             .expect("no second handshake or cancelled the first");
-            assert_eq!(conn.unwrap().remote_id(), host.id());
+            let (conn, socket) = conn.unwrap();
+            assert_eq!(conn.remote_id(), host.id());
             assert_eq!(remote.remote_id(), dialer.id());
+            assert_eq!(socket.0.is_some(), !slow_first);
+            drop(socket);
             host.close().await;
         }
         a.shutdown().await;
