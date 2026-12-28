@@ -60,7 +60,8 @@ simulator builds can run with private storage when groups are unavailable.
   link. On the other device, choose **Receive** and leave the screen open.
   A code accepts one transfer and expires after ten minutes.
 - Tap a device or **All devices** to pick files. The menu also sends photos,
-  videos, text and clipboard contents. From other apps choose **Share → Selo**.
+  videos, text and clipboard contents, and lets you ring a paired Android
+  device to find it. From other apps choose **Share → Selo**.
   If no device is paired yet, save the items and select a recipient in Selo
   after pairing.
 - Received files appear in **Files → On My iPhone → Selo** (or **On My iPad**).
@@ -88,8 +89,11 @@ retry queued sends. It checks for local clipboard changes before applying
 older text from a reconnect. Reading the clipboard automatically is opt-in.
 
 There is no push provider server. Android Web Push subscriptions cannot wake
-a suspended native iOS app. A send can continue with system-granted background
-time. The queue retries when iOS schedules processing or when Selo reopens.
+a suspended native iOS app. Because iOS also restricts loud background alerts
+to apps with Apple’s critical alerts entitlement, iPhone and iPad can ring
+paired Android devices but cannot be rung themselves. A send can continue with
+system-granted background time. The queue retries when iOS schedules processing
+or when Selo reopens.
 
 Your other devices see the battery of this one only while Selo is connected.
 

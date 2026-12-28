@@ -96,6 +96,8 @@ pub enum Command {
         #[arg(long)]
         text: Option<String>,
     },
+    /// Make a phone ring loudly until you find it, even if it is on silent
+    Ring { device: String },
     /// List paired devices
     Devices,
     /// List transfers, including queued sends

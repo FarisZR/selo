@@ -33,7 +33,7 @@ pub fn follow(
             client.next_event(timeout)?
         };
         let t = match event {
-            CliEvent::Paired(_) => continue,
+            CliEvent::Paired(_) | CliEvent::Devices => continue,
             CliEvent::Transfer(t) if !pending.contains(t.id.as_str()) => continue,
             CliEvent::Transfer(t) => t,
             CliEvent::Timeout => bail!("Receive code expired. Run selo receive again."),

@@ -159,7 +159,10 @@ async fn forward(
                 Service::relay_warning(emitter, &message).await?;
                 notifier.relay_warning(&message).await;
             }
-            Ok(Event::PeersChanged) => Service::devices_changed(emitter).await?,
+            Ok(Event::PeersChanged) => {
+                Service::devices_changed(emitter).await?;
+                notifier.rings().await;
+            }
             Ok(Event::Paired(peer)) => {
                 Service::paired(emitter, &peer.name).await?;
                 notifier.paired(&peer.name).await;
@@ -239,7 +242,7 @@ async fn forward(
             }
             // Nothing of this computer's own is sent to other devices.
             Ok(Event::NotificationAction(_)) => {}
-            Ok(Event::WakeKeyChanged) | Err(RecvError::Lagged(_)) => {}
+            Ok(Event::Ring(_) | Event::WakeKeyChanged) | Err(RecvError::Lagged(_)) => {}
             Err(RecvError::Closed) => return Ok(()),
         }
     }

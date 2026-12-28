@@ -31,6 +31,7 @@ selo send -d Phone report.pdf
 selo text --background --json -d Phone "Build finished"
 selo transfers --json
 selo cancel TRANSFER_ID --json
+selo ring Phone
 ```
 
 Linux and macOS run the same command code from `crates/commands`. The Linux
@@ -72,7 +73,11 @@ Omit `release` for a development build. Both local modes use ad hoc signatures f
 - Closing the window leaves Selo available in the menu bar. Quitting the app leaves file transfers and the CLI running through the background agent. Keep the app open for clipboard monitoring, notifications, call muting and automatic update checks.
 - Open **Selo → Settings** (⌘,) for relay and continuity preferences. Automatic clipboard sending starts off. When enabled, Selo checks for changes once a second while there is an eligible device. It skips invitations, items marked private or transient, text over 256 KB, and automatic images over 16 MiB. You can also send clipboard text or images (up to 64 MiB) manually.
 - Allow local network access for direct transfers and notifications for phone alerts. Use the menu beside a device to change **Sharing**, filter notification apps or remove the device from your network. Muting a mirrored app leaves its notifications on the phone. Dismissing one tells the phone to dismiss it too.
-- This client receives other devices’ notifications and call alerts. It does not collect notifications or call state from other Mac apps. Call muting uses the current audio output’s mute control when supported.
+- This client receives other devices’ notifications and call alerts, and can
+  ring a paired Android device from its menu, the menu bar popover or
+  `selo ring`. It does not collect notifications or call state from other Mac
+  apps, and Macs cannot be rung. Call muting uses the current audio output’s
+  mute control when supported.
 
 ## Local checks
 

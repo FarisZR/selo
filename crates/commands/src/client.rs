@@ -19,6 +19,18 @@ pub struct CliDevice {
     /// Only while connected, and only if it has one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub battery: Option<CliBattery>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "swift", uniffi(default = None))]
+    pub ring: Option<CliRing>,
+}
+
+/// How it goes with a device that was asked to ring.
+#[derive(Debug, Serialize)]
+#[cfg_attr(feature = "swift", derive(uniffi::Record))]
+pub struct CliRing {
+    pub on: bool,
+    pub failed: bool,
+    pub note: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -94,6 +106,8 @@ pub struct Invitation {
 pub enum CliEvent {
     Transfer(CliTransfer),
     Paired(String),
+    /// Something about a device changed, such as whether it rings.
+    Devices,
     Interrupted,
     Timeout,
 }
@@ -112,6 +126,7 @@ pub trait CliClient {
         link: Option<String>,
     ) -> Result<Vec<String>, CliError>;
     fn cancel(&self, id: String) -> Result<(), CliError>;
+    fn ring(&self, id: String, on: bool) -> Result<(), CliError>;
     fn clipboard(&self) -> Result<Option<String>, CliError>;
     fn push_clipboard(
         &self,

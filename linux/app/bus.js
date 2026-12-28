@@ -226,6 +226,7 @@ export class SeloClient {
         const notes = await optional('DeviceVersionNotes', '(a{ss})');
         const receives = await optional('DeviceReceives', '(a{sas})');
         const batteries = await optional('DeviceBatteries', '(a{s(yb)})');
+        const rings = await optional('DeviceRings', '(a{s(bbs)})');
         return rows.map(([id, name, kind, connected]) => ({
             id,
             name,
@@ -234,7 +235,13 @@ export class SeloClient {
             versionNote: notes[id] ?? '',
             receives: receives[id],
             battery: batteries[id],
+            // Undefined if it cannot ring.
+            ring: rings[id],
         }));
+    }
+
+    async ring(deviceId, on) {
+        await this._call(IFACE_NAME, 'Ring', new GLib.Variant('(sb)', [deviceId, on]), null);
     }
 
     async listTransfers() {

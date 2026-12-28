@@ -14,6 +14,8 @@
     <string name="channel_mirrored_desc">Notifications from your other devices</string>
     <string name="channel_calls">Calls</string>
     <string name="channel_calls_desc">Calls ringing on your other devices</string>
+    <string name="channel_ring">Find this device</string>
+    <string name="channel_ring_desc">Shown while another device makes this one ring</string>
     <string name="tile_clipboard">Send clipboard</string>
     <string name="action_copy_to_devices">Copy to devices</string>
     <string name="shared_clipboard_indicator">Selo · Shared clipboard</string>

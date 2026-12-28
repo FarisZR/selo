@@ -224,6 +224,7 @@ struct DeviceRow: View {
                     if !device.versionNote.isEmpty {
                         Text(device.versionNote).font(.caption).foregroundStyle(.secondary)
                     }
+                    RingNote(device: device)
                 }
             } icon: { Image(systemName: device.icon) }
             Spacer(minLength: 0)
@@ -245,8 +246,33 @@ struct DeviceRow: View {
         Button("Send files…") { client.chooseFiles(for: [device.id]) }
         Button("Send text…") { client.panel = .send([], "", device.id) }
         Button("Send clipboard") { client.sendClipboard(to: [device.id]) }
+        RingButton(client: client, device: device)
         Divider()
         Button("Sharing…") { client.panel = .sharing(device) }
+    }
+}
+
+struct RingButton: View {
+    let client: Client
+    let device: Device
+
+    var body: some View {
+        let ringing = device.ring?.on == true
+        if ringing || device.receives.contains("ring") {
+            Button { client.run { try $0.perform(.ring(device.id, !ringing)) } } label: {
+                Label(ringing ? "Stop ringing" : "Ring", systemImage: ringing ? "bell.slash" : "bell")
+            }.help(ringing ? "Stop ringing" : "Ring to find it")
+        }
+    }
+}
+
+struct RingNote: View {
+    let device: Device
+
+    var body: some View {
+        if let ring = device.ring {
+            Text(ring.note).font(.caption).foregroundStyle(ring.failed ? Color.red : Color.secondary)
+        }
     }
 }
 

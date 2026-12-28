@@ -11,10 +11,10 @@ use iroh::{
     endpoint::{Connection, ConnectionError, presets},
 };
 use selo_engine::{
-    Battery, ActionEvent, CallAlert, CallPhase, Clipboard, ClipboardImageEvent, Config, DeviceKind, EndpointId, Engine, Event,
-    Features, Network, NotificationAction, NotificationButton, Phase, RemoteNotification, Transfer,
-    WakePayload, content, decode_wake_payload, dispatch_inline, needs_sync, wake_is_ready_notice,
-    wake_sender,
+    ActionEvent, Battery, CallAlert, CallPhase, Clipboard, ClipboardImageEvent, Config, DeviceKind,
+    EndpointId, Engine, Event, Features, Network, NotificationAction, NotificationButton, Phase,
+    RemoteNotification, Transfer, WakePayload, content, decode_wake_payload, dispatch_inline,
+    needs_sync, wake_is_ready_notice, wake_sender,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -961,7 +961,7 @@ fn battery(percent: u8, charging: bool) -> Option<Battery> {
 
 async fn start_with_battery(name: &str, home: &Path) -> Engine {
     let list = [basic(), vec![content::BATTERY.into()]].concat();
-    start_with(name, home, list).await
+    start_with(name, home, DeviceKind::Laptop, list).await
 }
 
 /// What `device` shows for the only device it is paired with.
@@ -1387,7 +1387,7 @@ fn answerable(id: &str) -> RemoteNotification {
 async fn start_answering(home: &Path) -> Engine {
     let mut list = basic();
     list.push(content::NOTIFICATION_ACTION.into());
-    start_with("Phone", home, list).await
+    start_with("Phone", home, DeviceKind::Phone, list).await
 }
 
 async fn answering_phone() -> Device {

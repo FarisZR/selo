@@ -18,6 +18,7 @@ mod once;
 mod pairing;
 mod proto;
 mod relay;
+mod ringing;
 mod store;
 mod transfer;
 mod wake;
@@ -33,8 +34,8 @@ pub use engine::{Engine, needs_sync, queued_for_anyone, wake_is_ready_notice};
 pub use files::{Source, spool};
 pub use iroh::{EndpointId, RelayUrl};
 pub use proto::{
-    Battery, CallAlert, CallPhase, Clipboard, DeviceKind, Features, NotificationAction, NotificationButton,
-    RemoteNotification, WakePayload, content,
+    Battery, CallAlert, CallPhase, Clipboard, DeviceKind, Features, NotificationAction,
+    NotificationButton, RemoteNotification, WakePayload, content,
 };
 pub use store::NotificationApps;
 
@@ -75,6 +76,18 @@ pub struct Peer {
     pub receives: BTreeSet<String>,
     /// Only while connected, and only if it has one.
     pub battery: Option<Battery>,
+    /// Set while it rings because we asked it to, and shortly after.
+    pub ring: Option<RingStatus>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RingStatus {
+    /// Asked to ring and not known to have stopped, so offer to stop it.
+    pub on: bool,
+    /// The last thing we asked for did not work.
+    pub failed: bool,
+    /// How it goes, for the user.
+    pub note: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -191,6 +204,16 @@ pub struct CallEvent {
     pub call: CallAlert,
 }
 
+/// `peer` wants this device to ring, or to stop. Answer with
+/// [`Engine::report_ring`] and the same id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RingEvent {
+    pub peer: EndpointId,
+    pub peer_name: String,
+    pub id: String,
+    pub on: bool,
+}
+
 #[derive(Debug, Clone)]
 pub enum Event {
     PeersChanged,
@@ -212,6 +235,7 @@ pub enum Event {
     },
     NotificationAction(ActionEvent),
     Call(CallEvent),
+    Ring(RingEvent),
     FeaturesChanged(Features),
 }
 

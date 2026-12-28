@@ -35,6 +35,7 @@ use crate::{
         self, ALPN_INTRO, ALPN_LINK, ALPN_PAIR, DeviceInfo, Features, Msg, TOPIC_WAKE, Wake,
         WakeTarget, content,
     },
+    ringing::Rings,
     store::{FailedSend, PeerVersion, Queued, Store, clean_name, load_or_create_key},
     transfer::Job,
     wake::{self, PushResult, Urgency},
@@ -128,6 +129,7 @@ pub(crate) struct Inner {
     pairing_secret: Mutex<Option<[u8; 16]>>,
     pub continuity: Continuity,
     pub batteries: Batteries,
+    pub rings: Rings,
     /// What this client can make use of, whatever the user switched off.
     pub receivable: Mutex<BTreeSet<String>>,
     pending: AtomicUsize,
@@ -238,6 +240,7 @@ impl Engine {
             pairing_secret: Default::default(),
             continuity: Default::default(),
             batteries: Default::default(),
+            rings: Default::default(),
             receivable: Mutex::new(receivable),
             pending: AtomicUsize::new(0),
             last_activity: Mutex::new(Instant::now()),
@@ -322,6 +325,7 @@ impl Engine {
                     name: p.name.clone(),
                     kind: p.kind,
                     connected,
+                    ring: self.inner.ring_status(&p.id),
                     version_note: p.version.note(),
                     share: p.share,
                     receives: p.takes_all(),
@@ -1491,6 +1495,18 @@ impl Inner {
                 self.on_battery(id, battery);
                 acknowledge(&mut send).await?;
             }
+            Msg::Ring { id: ring, on, .. } => {
+                self.on_ring(id, ring, on);
+                acknowledge(&mut send).await?;
+            }
+            Msg::Ringing {
+                id: ring,
+                on,
+                problem,
+            } => {
+                self.on_ringing(id, ring, on, problem);
+                acknowledge(&mut send).await?;
+            }
             Msg::Offer(offer) => self.receive(conn, send, recv, offer).await?,
             Msg::Unpair => self.remove_peer(&id),
             _ => bail!("unexpected message"),
@@ -2290,7 +2306,7 @@ fn ip_priority(ip: std::net::IpAddr) -> u8 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
     use super::*;
@@ -2653,7 +2669,9 @@ mod tests {
         (a, b, dir)
     }
 
-    async fn paired_engines(kind: crate::DeviceKind) -> (Engine, Engine, tempfile::TempDir) {
+    pub(crate) async fn paired_engines(
+        kind: crate::DeviceKind,
+    ) -> (Engine, Engine, tempfile::TempDir) {
         let (a, b, dir) = unpaired_engines(kind).await;
         a.pair(&b.start_pairing().await.unwrap()).await.unwrap();
         (a, b, dir)
@@ -2939,7 +2957,7 @@ mod tests {
     }
 
     /// Sends a message as another version or client would.
-    async fn raw(conn: &Connection, msg: serde_json::Value) -> Msg {
+    pub(crate) async fn raw(conn: &Connection, msg: serde_json::Value) -> Msg {
         let (mut send, mut recv) = conn.open_bi().await.unwrap();
         let body = msg.to_string().into_bytes();
         let len = (body.len() as u32).to_be_bytes();

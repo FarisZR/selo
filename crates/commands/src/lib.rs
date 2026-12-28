@@ -253,6 +253,10 @@ pub fn run(args: Args, client: &dyn CliClient) -> Result<String> {
             }
             Ok(out)
         }
+        Command::Ring { device } => {
+            let devices = client.devices()?;
+            ring(client, &pick(&devices, Some(&device))?.id)
+        }
         Command::Unpair { device } => {
             let devices = client.devices()?;
             let d = pick(&devices, Some(&device))?;
@@ -411,6 +415,37 @@ fn wait_for_pair(client: &dyn CliClient, link: &str) -> Result<String> {
     }
 }
 
+/// Follows the ringing until it stops, here or on the device.
+fn ring(client: &dyn CliClient, id: &str) -> Result<String> {
+    client.ring(id.into(), true)?;
+    let mut hint = ". Ctrl+C stops it";
+    let mut shown = String::new();
+    let mut stopping = false;
+    loop {
+        let devices = client.devices()?;
+        let status = devices.into_iter().find(|d| d.id == id);
+        let Some(status) = status.and_then(|d| d.ring) else {
+            bail!("The Selo service restarted. The device may still ring.");
+        };
+        if status.failed && (stopping || !status.on) {
+            bail!(status.note);
+        }
+        if !status.on {
+            return Ok(status.note);
+        }
+        if status.note != shown {
+            eprintln!("{}{hint}", status.note);
+            hint = "";
+            shown = status.note;
+        }
+        if let CliEvent::Interrupted = client.next_event(None)? {
+            ensure!(!stopping, "Stopped waiting. The device may still ring.");
+            client.ring(id.into(), false)?;
+            stopping = true;
+        }
+    }
+}
+
 fn show_link(link: &str, hint: &str) -> Result<()> {
     let mut out = std::io::stdout().lock();
     if out.is_terminal() {
@@ -441,6 +476,7 @@ mod tests {
             connected: false,
             version_note: String::new(),
             battery: None,
+            ring: None,
         }
     }
 

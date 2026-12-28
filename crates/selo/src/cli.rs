@@ -6,7 +6,7 @@ use anyhow::{Result, bail};
 use futures_util::StreamExt;
 use selo_commands::{
     Args, CliApp, CliApps, CliBattery, CliChanges, CliClient, CliDevice, CliError, CliEvent,
-    CliFeatures, CliSettings, CliTransfer, Command, Invitation, Parser,
+    CliFeatures, CliRing, CliSettings, CliTransfer, Command, Invitation, Parser,
 };
 use std::collections::HashMap;
 use std::{cell::RefCell, process::ExitCode, time::Duration};
@@ -23,6 +23,8 @@ trait Selo {
     fn list_transfers(&self) -> zbus::Result<Vec<Dict>>;
     fn device_version_notes(&self) -> zbus::Result<HashMap<String, String>>;
     fn device_batteries(&self) -> zbus::Result<HashMap<String, (u8, bool)>>;
+    fn ring(&self, device_id: &str, on: bool) -> zbus::Result<()>;
+    fn device_rings(&self) -> zbus::Result<HashMap<String, (bool, bool, String)>>;
     fn send_many(&self, devices: &[&str], files: &[String]) -> zbus::Result<Vec<String>>;
     fn send_text_many(&self, devices: &[&str], text: &str) -> zbus::Result<Vec<String>>;
     fn push_clipboard(&self, text: &str, explicit: bool) -> zbus::Result<()>;
@@ -81,6 +83,8 @@ trait Selo {
     fn mute_on_call(&self) -> zbus::Result<bool>;
     #[zbus(property)]
     fn set_mute_on_call(&self, enabled: bool) -> zbus::Result<()>;
+    #[zbus(signal)]
+    fn devices_changed(&self) -> zbus::Result<()>;
     #[zbus(signal)]
     fn paired(&self, name: String) -> zbus::Result<()>;
     #[zbus(signal)]
@@ -182,6 +186,11 @@ async fn connect(args: &Args, tx: mpsc::Sender<CliEvent>) -> Result<SeloProxy<'s
                 }
             }
         });
+    } else if matches!(args.command, Command::Ring { .. }) {
+        let mut changes = selo.receive_devices_changed().await?;
+        tokio::spawn(async move {
+            while changes.next().await.is_some() && tx.send(CliEvent::Devices).await.is_ok() {}
+        });
     } else if matches!(args.command, Command::Pair { link: None }) {
         let mut paired = selo.receive_paired().await?;
         tokio::spawn(async move {
@@ -246,6 +255,7 @@ impl CliClient for Linux<'_> {
             .call(self.proxy.device_version_notes())
             .unwrap_or_default();
         let mut batteries = self.call(self.proxy.device_batteries()).unwrap_or_default();
+        let mut rings = self.call(self.proxy.device_rings()).unwrap_or_default();
         Ok(devices
             .into_iter()
             .map(|(id, name, kind, connected)| CliDevice {
@@ -253,6 +263,10 @@ impl CliClient for Linux<'_> {
                 battery: batteries
                     .remove(&id)
                     .map(|(percent, charging)| CliBattery { percent, charging }),
+                ring: rings
+                    .remove(&id)
+                    .filter(|(_, _, note)| !note.is_empty())
+                    .map(|(on, failed, note)| CliRing { on, failed, note }),
                 id,
                 name,
                 kind,
@@ -286,6 +300,9 @@ impl CliClient for Linux<'_> {
     }
     fn cancel(&self, id: String) -> Result<(), CliError> {
         self.call(self.proxy.cancel(&id))
+    }
+    fn ring(&self, id: String, on: bool) -> Result<(), CliError> {
+        self.call(self.proxy.ring(&id, on))
     }
     fn clipboard(&self) -> Result<Option<String>, CliError> {
         Ok(Some(self.call(self.proxy.get_clipboard())?.0))

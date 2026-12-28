@@ -154,6 +154,7 @@ PlasmoidItem {
                         // Plasma wraps the byte.
                         readonly property int percent: battery ? battery[0].value : 0
                         readonly property bool charging: battery ? battery[1] : false
+                        readonly property var ring: selo.rings[modelData.id]
                         Layout.fillWidth: true
                         PC.ItemDelegate {
                             Layout.fillWidth: true
@@ -177,8 +178,8 @@ PlasmoidItem {
                                     elide: Text.ElideRight
                                 }
                                 PlasmaExtras.DescriptiveLabel {
-                                    visible: row.modelData.connected
-                                    text: i18n("Connected")
+                                    visible: text !== ""
+                                    text: row.ring?.note || (row.modelData.connected ? i18n("Connected") : "")
                                 }
                                 Kirigami.Icon {
                                     visible: !!row.battery
@@ -209,6 +210,15 @@ PlasmoidItem {
                             PC.ToolTip.text: text
                             PC.ToolTip.visible: hovered || activeFocus
                             onClicked: root.sendClipboard(row.modelData.id)
+                        }
+                        PC.ToolButton {
+                            visible: row.ring !== undefined
+                            icon.name: row.ring?.on ? "media-playback-stop" : "notifications"
+                            text: row.ring?.on ? i18n("Stop ringing %1", row.modelData.name) : i18n("Ring %1", row.modelData.name)
+                            display: PC.ToolButton.IconOnly
+                            PC.ToolTip.text: text
+                            PC.ToolTip.visible: hovered || activeFocus
+                            onClicked: selo.call("Ring", "(sb)", [row.modelData.id, !row.ring?.on])
                         }
                     }
                 }

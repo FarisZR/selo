@@ -10,12 +10,16 @@ using System.Threading.Tasks;
 namespace Selo;
 
 record Features(bool Clipboard, bool Notifications, bool Calls);
+record RingStatus(bool On, bool Failed, string Note);
 record Battery(int Percent, bool Charging);
-record Peer(string Id, string Name, string Kind, bool Connected, Features Share, string[] Receives, Battery? Battery)
+record Peer(string Id, string Name, string Kind, bool Connected, Features Share, string[] Receives, Battery? Battery, RingStatus? Ring)
 {
-    public string Status => !Connected ? "Available on demand"
+    public string Status => Ring?.Note ?? (!Connected ? "Available on demand"
         : Battery == null ? "Connected"
-        : $"Connected · Battery {Battery.Percent}%{(Battery.Charging ? ", charging" : "")}";
+        : $"Connected · Battery {Battery.Percent}%{(Battery.Charging ? ", charging" : "")}");
+    public bool Ringing => Ring?.On == true;
+    public bool CanRing => Ringing || Receives.Contains("ring");
+    public string RingAction => Ringing ? "Stop ringing" : "Ring";
     public string Icon => Kind switch { "phone" => "\uE8EA", "tablet" => "\uE70A", "laptop" => "\uE7F8", _ => "\uE7F4" };
 }
 

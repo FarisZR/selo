@@ -34,6 +34,7 @@ import io.github.fariszr.selo.engine.NotificationEvent
 import io.github.fariszr.selo.engine.OpenFile
 import io.github.fariszr.selo.engine.Phase
 import io.github.fariszr.selo.engine.RemoteNotification
+import io.github.fariszr.selo.engine.RingEvent
 import io.github.fariszr.selo.engine.Transfer
 import io.github.fariszr.selo.engine.Selo
 import io.github.fariszr.selo.engine.SeloException
@@ -103,6 +104,7 @@ class Core(context: Context) {
     private var restartJob: Job? = null
     @Volatile
     private var connectionLease: Lease? = null
+    private var ringLease: Lease? = null
 
     private val foreground = AtomicBoolean(false)
 
@@ -326,9 +328,9 @@ class Core(context: Context) {
                 defaultName = defaultDeviceName(appContext),
                 kind = deviceKind(appContext),
                 receives = if (SeloNotificationListener.isAccessGranted(appContext)) {
-                    CONTENT + NOTIFICATION_ACTION
+                    receivable() + NOTIFICATION_ACTION
                 } else {
-                    CONTENT
+                    receivable()
                 },
                 listener = engineListener,
             )
@@ -374,7 +376,7 @@ class Core(context: Context) {
             .onFailure { Log.w(TAG, "close failed", it) }
         releaseBurstWakeLock()
 
-        _devices.value = _devices.value.map { it.copy(connected = false, battery = null) }
+        _devices.value = _devices.value.map { it.copy(connected = false, battery = null, ring = null) }
     }
 
     /** Only while a connected device shows it: Android reports every change of the voltage, too. */
@@ -412,7 +414,19 @@ class Core(context: Context) {
         _devices.value = list
         Shortcuts.update(appContext, list)
         writeDeviceCacheIfChanged(appContext, list)
+        keepWhileRinging(list.any { it.ring?.on == true })
         if (firstPair && isForeground()) ConnectionService.refresh(appContext)
+    }
+
+    /** Hears how it goes, and can still stop it, after the app was closed. */
+    @Synchronized
+    private fun keepWhileRinging(ringing: Boolean) {
+        if (ringing && ringLease == null) {
+            ringLease = acquire("ring-other")
+        } else if (!ringing) {
+            ringLease?.close()
+            ringLease = null
+        }
     }
 
     private fun publishFeatures(features: Features) {
@@ -423,7 +437,9 @@ class Core(context: Context) {
 
     // Inline pushes use the same callbacks even when the engine is asleep.
     fun dispatchPush(body: ByteArray): Boolean =
-        dispatchInline(body, cachedDevices().map { it.id }, CONTENT, features.value, engineListener)
+        dispatchInline(body, cachedDevices().map { it.id }, receivable(), features.value, engineListener)
+
+    private fun receivable() = if (Ringer.enabled(appContext)) CONTENT + "ring" else CONTENT
 
     private val engineListener = object : Listener {
         override fun onRelayWarning(message: String) {
@@ -503,6 +519,10 @@ class Core(context: Context) {
 
         override fun onCall(event: CallEvent) {
             Notifications.handleCallAlert(appContext, event.deviceId, event.deviceName, event.call)
+        }
+
+        override fun onRing(event: RingEvent) {
+            Ringer.handle(appContext, event)
         }
 
         override fun onFeaturesChanged(features: Features) {
@@ -789,6 +809,24 @@ class Core(context: Context) {
     fun pushCall(call: CallAlert, onDone: () -> Unit = {}) {
         sendEventBurst("call", keepAliveService = !isForeground(), onDone = onDone) {
             it.pushCall(call)
+        }
+    }
+
+    /** Makes a device ring, or stop. [Device.ring] tells how it goes. */
+    fun ring(deviceId: String, on: Boolean, onFailure: (String) -> Unit) {
+        sendEventBurst("ring", onFailure = { onFailure(readableError(it)) }) { it.ring(deviceId, on) }
+    }
+
+    /** Whether the others can make this device ring. */
+    fun setRingable(enabled: Boolean) {
+        Ringer.setEnabled(appContext, enabled)
+        scope.launch {
+            // One at a time and always the latest choice, so quick taps cannot swap places.
+            featuresMutex.withLock {
+                val current = Ringer.enabled(appContext)
+                runCatching { withEngine("set-ringable") { it.setReceivable(listOf("ring"), current) } }
+                    .onFailure { Log.e(TAG, "setRingable failed", it) }
+            }
         }
     }
 

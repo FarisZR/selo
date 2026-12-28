@@ -13,6 +13,8 @@ Item {
     readonly property bool syncClipboard: online && settings.properties.ClipboardSync === true
     onSyncClipboardChanged: lastRemote = ""
     property var devices: []
+    // Only holds devices that can ring.
+    property var rings: ({})
     // By device: percent, and whether it is charging.
     property var batteries: ({})
     readonly property alias transfers: running
@@ -38,6 +40,12 @@ Item {
             if (JSON.stringify(next) !== JSON.stringify(devices))
                 devices = next;
         });
+        call("DeviceRings", "()", [], reply => {
+            const found = {};
+            for (const id in reply)
+                found[id] = { on: reply[id][0], failed: reply[id][1], note: String(reply[id][2]) };
+            rings = found;
+        }, () => rings = {});
         // An older service does not know this one.
         call("DeviceBatteries", "()", [], found => batteries = found, () => batteries = {});
         call("DeviceReceives", "()", [], names => receives = names, () => receives = {});
@@ -85,6 +93,7 @@ Item {
             running.clear();
             root.devices = [];
             root.batteries = {};
+            root.rings = {};
             root.error = "";
             if (registered) {
                 root.refreshDevices();

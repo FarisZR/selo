@@ -28,6 +28,8 @@ final class Events: Listener {
     // Notifications of other apps are out of reach on iOS, so nobody asks.
     func onNotificationAction(deviceId: String, action: NotificationAction) -> String? { "This device can’t do that." }
     func onCall(event: CallEvent) { emit(.call(event)) }
+    // iOS gives apps no way to ring from the background, so this one only asks others.
+    func onRing(event: RingEvent) {}
 }
 
 func isImageAddress(_ text: String) -> Bool {

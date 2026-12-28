@@ -4,7 +4,10 @@ import Foundation
 enum CommandMain {
     static func main() {
         do {
-            let result = try runCli(arguments: Array(CommandLine.arguments.dropFirst()), client: CLI(connect: connect))
+            let result = try runCli(
+                arguments: Array(CommandLine.arguments.dropFirst()),
+                client: CLI(handleInterrupt: true, connect: connect)
+            )
             if !result.isEmpty { print(result, terminator: result.hasSuffix("\n") ? "" : "\n") }
         } catch {
             let text: String

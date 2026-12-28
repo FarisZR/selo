@@ -30,6 +30,7 @@ final class Events: Listener {
     // A Mac has no notifications of its own to share, so nobody asks.
     func onNotificationAction(deviceId: String, action: NotificationAction) -> String? { "This Mac can’t do that." }
     func onCall(event: CallEvent) { emit(.call(event)) }
+    func onRing(event: RingEvent) {} // Computers only ask others to ring.
     func onFeaturesChanged(features: Features) {}
     func onWakeKeyChanged() {}
 }

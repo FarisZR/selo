@@ -82,6 +82,10 @@ enum Command {
     Unpair {
         peer: EndpointId,
     },
+    Ring {
+        peer: EndpointId,
+        on: bool,
+    },
     Receive,
     StopReceiving {
         id: String,
@@ -179,6 +183,7 @@ async fn command(engine: &Engine, body: &[u8]) -> Result<Value> {
             engine.pair(&link).await?;
         }
         Unpair { peer } => engine.unpair(peer).await,
+        Ring { peer, on } => engine.ring(peer, on)?,
         Receive => {
             let (link, id) = engine.start_receiving().await?;
             let result = code(&link, Some(&id));
@@ -238,6 +243,7 @@ fn peers(engine: &Engine) -> Value {
     Value::Array(engine.peers().iter().map(|p| json!({
         "id":p.id, "name":p.name, "kind":p.kind, "connected":p.connected, "share":p.share,
         "receives":p.receives, "battery":p.battery,
+        "ring":p.ring.as_ref().map(|r| json!({"on":r.on, "failed":r.failed, "note":r.note})),
     })).collect())
 }
 
@@ -252,6 +258,7 @@ fn event(engine: &Engine, message: Event) -> Option<Value> {
         Event::WakeKeyChanged => return None, // Windows has no push subscription.
         // This computer's own notifications are not shared.
         Event::NotificationAction(_) => return None,
+        Event::Ring(_) => return None, // Computers only ask others to ring.
         Event::PeersChanged => json!({"event":"peers", "peers":peers(engine)}),
         Event::Paired(p) => json!({"event":"paired", "name":p.name}),
         Event::FeaturesChanged(f) => json!({"event":"features", "features":f}),
@@ -284,9 +291,11 @@ async fn run(options: Options, callback: Emit) -> Result<()> {
         download_dir: options.downloads,
         default_name: options.name,
         kind: options.kind,
-        receives: (content::BASIC.into_iter().chain([content::BATTERY, content::CLIPBOARD_IMAGE]))
-            .map(Into::into)
-            .collect(),
+        receives: (content::BASIC
+            .into_iter()
+            .chain([content::BATTERY, content::CLIPBOARD_IMAGE]))
+        .map(Into::into)
+        .collect(),
         resident: true,
         network: if options.local {
             Network::Local
@@ -303,7 +312,10 @@ async fn run(options: Options, callback: Emit) -> Result<()> {
     let commands = async {
         while let Some((id, bytes)) = rx.recv().await {
             // Waking another device can take a minute. Nothing else waits for that.
-            let slow = matches!(serde_json::from_slice(&bytes), Ok(Command::Act { .. } | Command::ClipboardImage { .. }));
+            let slow = matches!(
+                serde_json::from_slice(&bytes),
+                Ok(Command::Act { .. } | Command::ClipboardImage { .. })
+            );
             let engine = engine.clone();
             let work = async move {
                 let result = match command(&engine, &bytes).await {
@@ -495,6 +507,22 @@ mod tests {
             let call = next(&pc, &mut events, "call").await;
             assert_eq!(call["item"]["phase"], json!(phase));
             assert_eq!(call["item"]["caller"], "Sam");
+        }
+
+        phone.set_receivable(&["ring"], true);
+        while !pc.peers()[0].receives.contains("ring") {
+            next(&pc, &mut events, "peers").await;
+        }
+        request(json!({"op":"ring", "peer":peer, "on":true})).await;
+        let ring = loop {
+            if let Event::Ring(ring) = replies.recv().await.unwrap() {
+                break ring;
+            }
+        };
+        phone.report_ring(ring.peer, ring.id, true, None);
+        let ringing = json!({"on":true, "failed":false, "note":"Ringing"});
+        while peers(&pc)[0]["ring"] != ringing {
+            next(&pc, &mut events, "peers").await;
         }
         phone.shutdown().await;
         pc.shutdown().await;

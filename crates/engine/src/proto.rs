@@ -90,6 +90,8 @@ pub mod content {
     /// Presses of a button on one of this device's own notifications. Only a
     /// device that can carry them out lists it.
     pub const NOTIFICATION_ACTION: &str = "notification_action";
+    /// Rings loudly when asked, so that someone can find the device.
+    pub const RING: &str = "ring";
     /// What a device takes that sends no list. Those versions are out there,
     /// so this never changes.
     pub const BASIC: [&str; 5] = [FILE, TEXT, CLIPBOARD, NOTIFICATION, CALL];
@@ -262,6 +264,8 @@ impl Features {
             content::CALL => self.calls,
             // Without a switch. It says little, and only to one's own devices.
             content::BATTERY => true,
+            // Only phones can, and those have a switch of their own.
+            content::RING => true,
             // Another client's own. A name of ours needs a line above: without
             // one it is not sent, rather than sent despite a switch.
             other => other.contains('.'),
@@ -463,6 +467,21 @@ pub enum Msg {
     NotificationAction(NotificationAction),
     Call(CallAlert),
     Battery(Battery),
+    /// Asks a device to ring, or to stop ringing.
+    Ring {
+        id: String,
+        on: bool,
+        timestamp_ms: u64,
+    },
+    /// The answer, sent when that starts and ends. Any device can ask, so
+    /// this is not content that it has to list.
+    Ringing {
+        id: String,
+        on: bool,
+        /// Why it cannot ring, for the user.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        problem: Option<String>,
+    },
     /// From a newer version, which should hear that we do not take it.
     #[serde(other)]
     Unknown,
@@ -484,6 +503,7 @@ impl Msg {
             Self::NotificationAction(_) => Some(content::NOTIFICATION_ACTION),
             Self::Call(_) => Some(content::CALL),
             Self::Battery(_) => Some(content::BATTERY),
+            Self::Ring { .. } => Some(content::RING),
             Self::Unknown => Some(content::UNKNOWN),
             _ => None,
         }
@@ -521,6 +541,12 @@ pub enum WakePayload {
         from_name: String,
         call: CallAlert,
     },
+    Ring {
+        from_name: String,
+        id: String,
+        on: bool,
+        timestamp_ms: u64,
+    },
     /// From a newer version. A push has no reply, so it is only ignored.
     #[serde(other)]
     Unknown,
@@ -533,6 +559,7 @@ impl WakePayload {
             Self::Notification { .. } => Some(content::NOTIFICATION),
             Self::NotificationDismiss { .. } => None,
             Self::Call { .. } => Some(content::CALL),
+            Self::Ring { .. } => Some(content::RING),
             Self::Unknown => Some(content::UNKNOWN),
         }
     }
@@ -545,6 +572,8 @@ impl WakePayload {
             Self::Notification { .. } => "selo-note",
             Self::NotificationDismiss { .. } => "selo-dismiss",
             Self::Call { .. } => TOPIC_CALL,
+            Self::Ring { on: true, .. } => TOPIC_RING,
+            Self::Ring { on: false, .. } => TOPIC_RING_STOP,
             Self::Unknown => TOPIC_WAKE,
         }
     }
@@ -552,6 +581,8 @@ impl WakePayload {
 
 pub const TOPIC_WAKE: &str = "selo";
 pub const TOPIC_CALL: &str = "selo-call";
+pub const TOPIC_RING: &str = "selo-ring";
+pub const TOPIC_RING_STOP: &str = "selo-ring-stop";
 
 pub async fn write_msg(send: &mut SendStream, msg: &Msg) -> Result<()> {
     let body = serde_json::to_vec(msg)?;

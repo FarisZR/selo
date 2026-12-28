@@ -180,6 +180,9 @@ public partial class MainWindow : Window
 
     void SetPeers(Peer[] list)
     {
+        foreach (var item in list)
+            if (!IsVisible && item.Ring is { } ring && ring != peers.FirstOrDefault(p => p.Id == item.Id)?.Ring)
+                toasts.Show(item.Name, ring.Note, $"ring/{item.Id}");
         peers = list;
         DeviceList.ItemsSource = list;
         NoDevices.Visibility = Visible(list.Length == 0);
@@ -363,6 +366,11 @@ public partial class MainWindow : Window
             if (!stopped) Report(error.Message);
         }
     }
+    void Ring(object sender, RoutedEventArgs e) => Run(async () =>
+    {
+        var peer = (Peer)((Button)sender).DataContext;
+        await engine.Request(new { op = "ring", peer = peer.Id, on = !peer.Ringing });
+    });
 
     void SendClipboard(object sender, RoutedEventArgs e) => ShareClipboard(((Peer)((Button)sender).DataContext).Id);
     internal void ShareClipboard(string? peer = null) => Run(async () =>

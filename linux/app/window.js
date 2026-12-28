@@ -84,14 +84,15 @@ function isFinalPhase(phase) {
 }
 
 function devicesKey(devices) {
-    return JSON.stringify(devices.map(d => [d.id, d.name, d.kind, d.connected, d.versionNote, d.receives]));
+    return JSON.stringify(devices.map(d => [d.id, d.name, d.kind, d.connected, d.versionNote, d.receives, d.ring]));
 }
 
-function deviceStatus({connected, battery, versionNote}) {
+function deviceStatus({connected, battery, versionNote, ring}) {
     const [percent, charging] = battery ?? [];
     return [
         connected && 'Connected',
         battery && `Battery ${percent}%${charging ? ', charging' : ''}`,
+        ring?.[2],
         versionNote,
     ].filter(Boolean).join(' · ');
 }
@@ -859,6 +860,7 @@ class SeloWindow extends Adw.ApplicationWindow {
         this._sendAllBtn.visible = this._devices.length > 1;
 
         for (const device of this._devices) {
+            const [ringing] = device.ring ?? [];
             const row = new Adw.ActionRow({
                 title: device.name,
                 subtitle: deviceStatus(device),
@@ -888,6 +890,24 @@ class SeloWindow extends Adw.ApplicationWindow {
             );
             clipBtn.connect('clicked', () => this._sendClipboard(device));
             actions.append(clipBtn);
+
+            if (device.ring) {
+                const ringBtn = new Gtk.Button({
+                    icon_name: ringing ? 'media-playback-stop-symbolic' : 'alarm-symbolic',
+                    tooltip_text: ringing ? 'Stop ringing' : 'Ring to find it',
+                    valign: Gtk.Align.CENTER,
+                });
+                ringBtn.add_css_class('flat');
+                ringBtn.update_property(
+                    [Gtk.AccessibleProperty.LABEL],
+                    [ringing ? `Stop ringing ${device.name}` : `Ring ${device.name}`]
+                );
+                ringBtn.connect('clicked', () => {
+                    this._client.ring(device.id, !ringing)
+                        .catch(err => this._toast(cleanBusError(err)));
+                });
+                actions.append(ringBtn);
+            }
 
             const shareBtn = new Gtk.Button({
                 icon_name: 'emblem-system-symbolic',
