@@ -77,6 +77,8 @@ pub mod content {
     pub const CLIPBOARD: &str = "clipboard";
     pub const NOTIFICATION: &str = "notification";
     pub const CALL: &str = "call";
+    /// Rings loudly when asked, so that someone can find the device.
+    pub const RING: &str = "ring";
     /// What a client starts with, and what a device takes that sends no list.
     pub(crate) const BASIC: [&str; 5] = [FILE, TEXT, CLIPBOARD, NOTIFICATION, CALL];
     /// Something newer than this version. Nobody takes it.
@@ -335,6 +337,21 @@ pub enum Msg {
         id: String,
     },
     Call(CallAlert),
+    /// Asks a device to ring, or to stop ringing.
+    Ring {
+        id: String,
+        on: bool,
+        timestamp_ms: u64,
+    },
+    /// The answer, sent when that starts and ends. Any device can ask, so
+    /// this is not content that it has to list.
+    Ringing {
+        id: String,
+        on: bool,
+        /// Why it cannot ring, for the user.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        problem: Option<String>,
+    },
     /// From a newer version, which should hear that we do not take it.
     #[serde(other)]
     Unknown,
@@ -348,6 +365,7 @@ impl Msg {
             Self::Clipboard(_) => Some(content::CLIPBOARD),
             Self::Notification(_) => Some(content::NOTIFICATION),
             Self::Call(_) => Some(content::CALL),
+            Self::Ring { .. } => Some(content::RING),
             Self::Unknown => Some(content::UNKNOWN),
             _ => None,
         }
@@ -385,6 +403,12 @@ pub enum WakePayload {
         from_name: String,
         call: CallAlert,
     },
+    Ring {
+        from_name: String,
+        id: String,
+        on: bool,
+        timestamp_ms: u64,
+    },
     /// From a newer version. A push has no reply, so it is only ignored.
     #[serde(other)]
     Unknown,
@@ -399,6 +423,7 @@ impl WakePayload {
             Self::Notification { .. } => "selo-note",
             Self::NotificationDismiss { .. } => "selo-dismiss",
             Self::Call { .. } => TOPIC_CALL,
+            Self::Ring { .. } => TOPIC_RING,
             Self::Unknown => TOPIC_WAKE,
         }
     }
@@ -406,6 +431,7 @@ impl WakePayload {
 
 pub const TOPIC_WAKE: &str = "selo";
 pub const TOPIC_CALL: &str = "selo-call";
+pub const TOPIC_RING: &str = "selo-ring";
 
 pub async fn write_msg(send: &mut SendStream, msg: &Msg) -> Result<()> {
     let body = serde_json::to_vec(msg)?;

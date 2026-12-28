@@ -11,12 +11,13 @@ use ring::{
     signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair},
 };
 
-use crate::proto::{TOPIC_CALL, WakeTarget};
+use crate::proto::{TOPIC_CALL, TOPIC_RING, WakeTarget};
 
 /// A push service keeps an undelivered wake-up this long, so a phone that was
 /// switched off still collects its files when it comes back.
 const TTL_SECS: u32 = 3 * 24 * 3600;
-/// Nobody wants to hear about a call from yesterday.
+/// Nobody wants to hear about a call from yesterday, or have a phone ring that
+/// was found by then.
 const CALL_TTL_SECS: u32 = 60;
 const RECORD_SIZE: u32 = 4096;
 
@@ -84,7 +85,7 @@ fn request(
     if url.scheme() != "https" {
         bail!("push address is not https");
     }
-    let ttl = if topic == TOPIC_CALL {
+    let ttl = if matches!(topic, TOPIC_CALL | TOPIC_RING) {
         CALL_TTL_SECS
     } else {
         TTL_SECS
@@ -274,6 +275,10 @@ mod tests {
         assert_eq!(
             headers(TOPIC_CALL, Urgency::High),
             ["selo-call", "60", "high"]
+        );
+        assert_eq!(
+            headers(TOPIC_RING, Urgency::High),
+            ["selo-ring", "60", "high"]
         );
     }
 

@@ -122,7 +122,10 @@ async fn forward(
                 Service::relay_warning(emitter, &message).await?;
                 notifier.relay_warning(&message).await;
             }
-            Ok(Event::PeersChanged) => Service::devices_changed(emitter).await?,
+            Ok(Event::PeersChanged) => {
+                Service::devices_changed(emitter).await?;
+                notifier.rings().await;
+            }
             Ok(Event::Paired(peer)) => {
                 Service::paired(emitter, &peer.name).await?;
                 notifier.paired(&peer.name).await;
@@ -191,7 +194,8 @@ async fn forward(
                 service.notification_sync_changed(emitter).await?;
                 service.call_alerts_changed(emitter).await?;
             }
-            Ok(Event::WakeKeyChanged) | Err(RecvError::Lagged(_)) => {}
+            // Computers only ask others to ring.
+            Ok(Event::Ring(_) | Event::WakeKeyChanged) | Err(RecvError::Lagged(_)) => {}
             Err(RecvError::Closed) => return Ok(()),
         }
     }

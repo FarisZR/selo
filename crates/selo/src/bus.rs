@@ -212,6 +212,22 @@ impl Service {
             .collect()
     }
 
+    /// Makes a device ring until someone stops it, or stops it.
+    fn ring(&self, device_id: &str, on: bool) -> fdo::Result<()> {
+        self.engine.ring(device(device_id)?, on).map_err(failed)
+    }
+
+    /// Devices asked to ring lately: whether to offer to stop it, whether the
+    /// last request failed, and what to tell the user. `DevicesChanged`
+    /// covers this too.
+    fn device_rings(&self) -> HashMap<String, (bool, bool, String)> {
+        let peers = self.engine.peers().into_iter();
+        peers
+            .filter_map(|p| Some((p.id.to_string(), p.ring?)))
+            .map(|(id, ring)| (id, (ring.on, ring.failed, ring.note)))
+            .collect()
+    }
+
     fn list_transfers(&self) -> Vec<Dict> {
         self.engine
             .transfers()

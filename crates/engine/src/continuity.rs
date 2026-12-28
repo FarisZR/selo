@@ -15,12 +15,13 @@ use ring::digest::{SHA256, digest};
 use tracing::{debug, info, warn};
 
 use crate::{
-    CallEvent, ClipboardEvent, Engine, Event, NotificationApps, NotificationEvent,
+    CallEvent, ClipboardEvent, Engine, Event, NotificationApps, NotificationEvent, RingEvent,
     engine::{Inner, NotPaired, REPLY_TIMEOUT, new_id},
     proto::{
         self, CallAlert, CallPhase, Clipboard, Features, Msg, RemoteNotification, Wake,
         WakePayload, clamp, content,
     },
+    ringing::is_current,
     transfer::reply,
     wake::{PushResult, Urgency},
 };
@@ -45,7 +46,7 @@ struct LastClipboard {
 
 /// The peer answered that it does not take this.
 #[derive(Debug)]
-struct Refused(String);
+pub(crate) struct Refused(String);
 impl std::fmt::Display for Refused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
@@ -54,12 +55,12 @@ impl std::fmt::Display for Refused {
 impl std::error::Error for Refused {}
 
 /// The same news in both forms it can travel in.
-struct Parcel {
-    msg: Msg,
-    push: WakePayload,
-    urgency: Urgency,
+pub(crate) struct Parcel {
+    pub msg: Msg,
+    pub push: WakePayload,
+    pub urgency: Urgency,
     /// Worth waking a phone and connecting to it if a push cannot hold it.
-    insist: bool,
+    pub insist: bool,
 }
 
 impl Engine {
@@ -441,7 +442,7 @@ impl Inner {
         }
     }
 
-    async fn deliver(self: &Arc<Self>, id: EndpointId, parcel: &Parcel) -> Result<()> {
+    pub async fn deliver(self: &Arc<Self>, id: EndpointId, parcel: &Parcel) -> Result<()> {
         let can_wake = {
             let store = self.store.lock().unwrap();
             store.peer(&id).ok_or(NotPaired)?.wake.is_some()
@@ -543,6 +544,16 @@ impl Inner {
             }
             WakePayload::NotificationDismiss { id } => self.on_dismiss(from, id),
             WakePayload::Call { call, .. } => self.on_call(from, call),
+            WakePayload::Ring {
+                id,
+                on,
+                timestamp_ms,
+                ..
+            } => {
+                if self.takes(content::RING) && is_current(on, timestamp_ms) {
+                    self.on_ring(from, id, on);
+                }
+            }
             WakePayload::Unknown => debug!(peer = %from.fmt_short(), "push from a newer version"),
         }
     }
@@ -678,6 +689,9 @@ impl Inner {
         for id in ids {
             let peer = store.peer(id).context("this device is not paired")?;
             if !peer.takes(content) {
+                if content == content::RING {
+                    bail!("{} can’t ring right now", peer.name);
+                }
                 let what = match content {
                     content::FILE => "files",
                     content::CLIPBOARD => "copied text",
@@ -753,6 +767,22 @@ pub fn dispatch_inline(
                 call: call.clamped(),
             })
         }
+        WakePayload::Ring {
+            from_name,
+            id,
+            on,
+            timestamp_ms,
+        } => {
+            if !is_current(on, timestamp_ms) {
+                return true;
+            }
+            Event::Ring(RingEvent {
+                peer,
+                peer_name: from_name,
+                id,
+                on,
+            })
+        }
     };
     deliver(event);
     true
@@ -780,7 +810,7 @@ fn hash(text: &str) -> [u8; 32] {
         .expect("SHA-256 is 32 bytes")
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)

@@ -17,6 +17,7 @@ mod once;
 mod pairing;
 mod proto;
 mod relay;
+mod ringing;
 mod store;
 mod transfer;
 mod wake;
@@ -64,6 +65,18 @@ pub struct Peer {
     pub share: Features,
     /// What it takes right now, by the names in [`content`] or its own.
     pub receives: BTreeSet<String>,
+    /// Set while it rings because we asked it to, and shortly after.
+    pub ring: Option<RingStatus>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RingStatus {
+    /// Asked to ring and not known to have stopped, so offer to stop it.
+    pub on: bool,
+    /// The last thing we asked for did not work.
+    pub failed: bool,
+    /// How it goes, for the user.
+    pub note: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -154,6 +167,16 @@ pub struct CallEvent {
     pub call: CallAlert,
 }
 
+/// `peer` wants this device to ring, or to stop. Answer with
+/// [`Engine::report_ring`] and the same id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RingEvent {
+    pub peer: EndpointId,
+    pub peer_name: String,
+    pub id: String,
+    pub on: bool,
+}
+
 #[derive(Debug, Clone)]
 pub enum Event {
     PeersChanged,
@@ -173,6 +196,7 @@ pub enum Event {
         id: String,
     },
     Call(CallEvent),
+    Ring(RingEvent),
     FeaturesChanged(Features),
 }
 

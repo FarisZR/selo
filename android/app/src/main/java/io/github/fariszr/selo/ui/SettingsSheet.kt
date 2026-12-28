@@ -66,6 +66,7 @@ import io.github.fariszr.selo.seloCore
 import kotlinx.coroutines.launch
 import io.github.fariszr.selo.ClipboardAccess
 import io.github.fariszr.selo.Notifications
+import io.github.fariszr.selo.Ringer
 import io.github.fariszr.selo.SeloNotificationListener
 import io.github.fariszr.selo.engine.Features
 
@@ -90,6 +91,7 @@ fun SettingsSheet(
     var batteryStatus by remember(context) { mutableStateOf(inspectBatteryStatus(context)) }
     val vendorAutostart = remember(context) { resolveVendorAutostartIntent(context) }
 
+    var ringable by remember { mutableStateOf(Ringer.enabled(context)) }
     var automaticClipboard by remember { mutableStateOf(ClipboardAccess.enabled(context)) }
     var canReadNotifications by remember {
         mutableStateOf(SeloNotificationListener.isAccessGranted(context))
@@ -230,6 +232,15 @@ fun SettingsSheet(
                     onClick = { phonePermissionLauncher.launch(Manifest.permission.READ_PHONE_STATE) },
                 )
             }
+            SwitchRow(
+                title = "Find this device",
+                subtitle = "Let your paired devices make it ring loudly, even on silent",
+                checked = ringable,
+                onCheckedChange = {
+                    ringable = it
+                    context.seloCore.setRingable(it)
+                },
+            )
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 SettingsRow(
                     title = "Quick Settings clipboard tile",

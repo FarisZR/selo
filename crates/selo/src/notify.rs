@@ -6,7 +6,7 @@ use anyhow::Result;
 use futures_util::StreamExt;
 use selo_engine::{
     CallAlert, CallEvent, CallPhase, Direction, EndpointId, Engine, NotificationEvent, Phase,
-    Transfer,
+    RingStatus, Transfer,
 };
 use tokio::sync::Mutex;
 use zbus::{Connection, OwnedVariant, Variant, fdo::DBusProxy, object_server::InterfaceRef, proxy};
@@ -78,6 +78,8 @@ pub struct Notifier {
     /// Notifications of other devices that are on screen here.
     mirrored: Mutex<HashMap<RemoteId, (u32, String)>>,
     calls: Mutex<HashMap<RemoteId, u32>>,
+    /// Devices that were asked to ring.
+    rings: Mutex<HashMap<EndpointId, (u32, RingStatus)>>,
 }
 
 impl Notifier {
@@ -97,6 +99,7 @@ impl Notifier {
             waiting: Default::default(),
             mirrored: Default::default(),
             calls: Default::default(),
+            rings: Default::default(),
         })
     }
 
@@ -289,6 +292,35 @@ impl Notifier {
         }
     }
 
+    /// Tells how it goes with devices that were asked to ring, as whoever
+    /// asked is listening for them rather than watching a window.
+    pub async fn rings(&self) {
+        let mut rings = self.rings.lock().await;
+        for peer in self.engine.peers() {
+            let Some(status) = peer.ring else {
+                rings.remove(&peer.id);
+                continue;
+            };
+            let replaces = match rings.get(&peer.id) {
+                Some((_, shown)) if *shown == status => continue,
+                shown => shown.map_or(0, |(id, _)| *id),
+            };
+            let (actions, urgency): (&[&str], u8) = if status.on {
+                // Critical: stays on screen for as long as it rings.
+                (&["stop-ring", "Stop"], 2)
+            } else {
+                (&[], 1)
+            };
+            let hints = HashMap::from([("urgency", urgency.into())]);
+            if let Some(id) = self
+                .show_with(replaces, &peer.name, &status.note, actions, hints)
+                .await
+            {
+                rings.insert(peer.id, (id, status));
+            }
+        }
+    }
+
     async fn close(&self, id: Option<u32>) {
         if let Some(id) = id
             && let Err(e) = self.proxy.close_notification(id).await
@@ -330,6 +362,14 @@ impl Notifier {
     async fn clicked(&self, id: u32, action: &str) {
         if let Some(subject) = self.open.lock().await.remove(&id) {
             self.act(subject, action).await;
+        } else if action == "stop-ring" {
+            let rings = self.rings.lock().await;
+            let peer = rings.iter().find(|(_, (shown, _))| *shown == id);
+            if let Some((peer, _)) = peer
+                && let Err(e) = self.engine.ring(*peer, false)
+            {
+                tracing::warn!("could not stop the ringing: {e}");
+            }
         } else if matches!(action, "dismiss" | "mute-app")
             && let Some(((peer, key), app)) = self.take_mirrored(id).await
         {

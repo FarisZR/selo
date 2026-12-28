@@ -93,6 +93,7 @@ fun MainScreen(
     onSendText: (Device, String) -> Unit,
     onSendClipboard: (Device) -> Unit,
     onSendClipboardToAll: () -> Unit,
+    onRing: (Device, Boolean) -> Unit,
     onDeviceFeaturesChange: (Device, Features) -> Unit,
     onRemoveDevice: (Device) -> Unit,
     onCancelTransfer: (Transfer) -> Unit,
@@ -239,6 +240,7 @@ fun MainScreen(
                         onClick = { onDeviceClick(device) },
                         onSendTextClick = { sendTextTarget = device },
                         onSendClipboardClick = { onSendClipboard(device) },
+                        onRingClick = { on -> onRing(device, on) },
                         onSharingClick = { sharingTargetId = device.id },
                         onRemoveClick = { removeTarget = device },
                     )
@@ -560,6 +562,7 @@ internal fun DeviceTile(
     onClick: () -> Unit,
     onSendTextClick: (() -> Unit)? = null,
     onSendClipboardClick: (() -> Unit)? = null,
+    onRingClick: ((Boolean) -> Unit)? = null,
     onSharingClick: (() -> Unit)? = null,
     onRemoveClick: (() -> Unit)? = null,
 ) {
@@ -625,6 +628,17 @@ internal fun DeviceTile(
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }
+                device.ring?.let { ring ->
+                    Text(
+                        text = ring.note,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (ring.failed) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                    )
+                }
                 if (device.versionNote.isNotEmpty()) {
                     Text(
                         text = device.versionNote,
@@ -660,6 +674,16 @@ internal fun DeviceTile(
                                 onSendClipboardClick()
                             },
                         )
+                        val ringing = device.ring?.on == true
+                        if (onRingClick != null && (ringing || "ring" in device.receives)) {
+                            DropdownMenuItem(
+                                text = { Text(if (ringing) "Stop ringing" else "Ring") },
+                                onClick = {
+                                    menuOpen = false
+                                    onRingClick(!ringing)
+                                },
+                            )
+                        }
                         if (onSharingClick != null) {
                             DropdownMenuItem(
                                 text = { Text("Sharing") },

@@ -69,6 +69,10 @@ enum Command {
     Unpair {
         peer: EndpointId,
     },
+    Ring {
+        peer: EndpointId,
+        on: bool,
+    },
     Receive,
     StopReceiving {
         id: String,
@@ -155,6 +159,7 @@ async fn command(engine: &Engine, body: &[u8]) -> Result<Value> {
             engine.pair(&link).await?;
         }
         Unpair { peer } => engine.unpair(peer).await,
+        Ring { peer, on } => engine.ring(peer, on)?,
         Receive => {
             let (link, id) = engine.start_receiving().await?;
             let result = code(&link, Some(&id));
@@ -214,6 +219,7 @@ fn peers(engine: &Engine) -> Value {
     Value::Array(engine.peers().iter().map(|p| json!({
         "id":p.id, "name":p.name, "kind":p.kind, "connected":p.connected, "share":p.share,
         "receives":p.receives,
+        "ring":p.ring.as_ref().map(|r| json!({"on":r.on, "failed":r.failed, "note":r.note})),
     })).collect())
 }
 
@@ -226,6 +232,7 @@ fn snapshot(engine: &Engine) -> Value {
 fn event(engine: &Engine, message: Event) -> Option<Value> {
     Some(match message {
         Event::WakeKeyChanged => return None, // Windows has no push subscription.
+        Event::Ring(_) => return None,        // Computers only ask others to ring.
         Event::PeersChanged => json!({"event":"peers", "peers":peers(engine)}),
         Event::Paired(p) => json!({"event":"paired", "name":p.name}),
         Event::FeaturesChanged(f) => json!({"event":"features", "features":f}),
@@ -428,6 +435,22 @@ mod tests {
             let call = next(&pc, &mut events, "call").await;
             assert_eq!(call["item"]["phase"], json!(phase));
             assert_eq!(call["item"]["caller"], "Sam");
+        }
+
+        phone.set_receivable(&["ring"], true);
+        while !pc.peers()[0].receives.contains("ring") {
+            next(&pc, &mut events, "peers").await;
+        }
+        request(json!({"op":"ring", "peer":peer, "on":true})).await;
+        let ring = loop {
+            if let Event::Ring(ring) = replies.recv().await.unwrap() {
+                break ring;
+            }
+        };
+        phone.report_ring(ring.peer, ring.id, true, None);
+        let ringing = json!({"on":true, "failed":false, "note":"Ringing"});
+        while peers(&pc)[0]["ring"] != ringing {
+            next(&pc, &mut events, "peers").await;
         }
         phone.shutdown().await;
         pc.shutdown().await;

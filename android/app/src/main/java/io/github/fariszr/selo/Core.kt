@@ -27,6 +27,7 @@ import io.github.fariszr.selo.engine.NotificationEvent
 import io.github.fariszr.selo.engine.OpenFile
 import io.github.fariszr.selo.engine.Phase
 import io.github.fariszr.selo.engine.RemoteNotification
+import io.github.fariszr.selo.engine.RingEvent
 import io.github.fariszr.selo.engine.Transfer
 import io.github.fariszr.selo.engine.Selo
 import io.github.fariszr.selo.engine.SeloException
@@ -94,6 +95,7 @@ class Core(context: Context) {
     private var restartJob: Job? = null
     @Volatile
     private var connectionLease: Lease? = null
+    private var ringLease: Lease? = null
 
     private val foreground = AtomicBoolean(false)
 
@@ -323,6 +325,8 @@ class Core(context: Context) {
             releaseMulticastLock()
             throw t
         }
+        // Before anyone connects and asks what this device takes.
+        if (Ringer.enabled(appContext)) instance.setReceivable(listOf("ring"), true)
         engine = instance
         updatePeerWatch()
 
@@ -359,7 +363,7 @@ class Core(context: Context) {
             .onFailure { Log.w(TAG, "close failed", it) }
         releaseBurstWakeLock()
 
-        _devices.value = _devices.value.map { it.copy(connected = false) }
+        _devices.value = _devices.value.map { it.copy(connected = false, ring = null) }
     }
 
     private fun publishDevices(list: List<Device>) {
@@ -367,7 +371,19 @@ class Core(context: Context) {
         _devices.value = list
         Shortcuts.update(appContext, list)
         writeDeviceCacheIfChanged(appContext, list)
+        keepWhileRinging(list.any { it.ring?.on == true })
         if (firstPair && isForeground()) ConnectionService.refresh(appContext)
+    }
+
+    /** Hears how it goes, and can still stop it, after the app was closed. */
+    @Synchronized
+    private fun keepWhileRinging(ringing: Boolean) {
+        if (ringing && ringLease == null) {
+            ringLease = acquire("ring-other")
+        } else if (!ringing) {
+            ringLease?.close()
+            ringLease = null
+        }
     }
 
     private fun publishFeatures(features: Features) {
@@ -445,6 +461,10 @@ class Core(context: Context) {
 
         override fun onCall(event: CallEvent) {
             Notifications.handleCallAlert(appContext, event.deviceId, event.deviceName, event.call)
+        }
+
+        override fun onRing(event: RingEvent) {
+            Ringer.handle(appContext, event)
         }
 
         override fun onFeaturesChanged(features: Features) {
@@ -715,6 +735,20 @@ class Core(context: Context) {
     fun pushCall(call: CallAlert, onDone: () -> Unit = {}) {
         sendEventBurst("call", keepAliveService = !isForeground(), onDone = onDone) {
             it.pushCall(call)
+        }
+    }
+
+    /** Makes a device ring, or stop. [Device.ring] tells how it goes. */
+    fun ring(deviceId: String, on: Boolean, onFailure: (String) -> Unit) {
+        sendEventBurst("ring", onFailure = { onFailure(readableError(it)) }) { it.ring(deviceId, on) }
+    }
+
+    /** Whether the others can make this device ring. */
+    fun setRingable(enabled: Boolean) {
+        Ringer.setEnabled(appContext, enabled)
+        scope.launch {
+            runCatching { withEngine("set-ringable") { it.setReceivable(listOf("ring"), enabled) } }
+                .onFailure { Log.e(TAG, "setRingable failed", it) }
         }
     }
 

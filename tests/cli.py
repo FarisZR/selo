@@ -77,7 +77,7 @@ def link(invitation):
 
 
 def check(root):
-    with device(root, "Laptop") as (send, _):
+    with device(root, "Laptop") as (send, laptop):
         with device(root, "Phone") as (phone, env):
             with process(BINARY, "pair", env=env) as invite:
                 send("pair", link(invite))
@@ -87,6 +87,8 @@ def check(root):
             assert peer["name"] == "Phone"
             receipt = json.loads(send("text", "-d", peer["id"], "-d", "ph", "--json", data=b"Private text"))
             assert receipt["status"] == "done" and len(receipt["ids"]) == 1
+            refused = subprocess.run([BINARY, "ring", "Phone"], env=laptop, capture_output=True, text=True, timeout=30)
+            assert refused.returncode == 1 and refused.stderr == "Phone can’t ring right now\n", refused
             history = send("transfers", "--json")
             assert "Private text" not in history
             row, = json.loads(history)

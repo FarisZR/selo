@@ -46,6 +46,19 @@ pub struct Device {
     pub share: Features,
     /// Names of what it takes right now, such as "clipboard" or "call".
     pub receives: Vec<String>,
+    /// Set while it rings because we asked it to, and shortly after.
+    #[uniffi(default = None)]
+    pub ring: Option<RingStatus>,
+}
+
+#[derive(uniffi::Record)]
+pub struct RingStatus {
+    /// Asked to ring and not known to have stopped, so offer to stop it.
+    pub on: bool,
+    /// The last thing we asked for did not work.
+    pub failed: bool,
+    /// How it goes, for the user.
+    pub note: String,
 }
 
 #[derive(Clone, Copy, uniffi::Enum)]
@@ -144,6 +157,15 @@ pub struct CallEvent {
     pub call: CallAlert,
 }
 
+/// A device wants this one to ring, or to stop. Answer with `report_ring`.
+#[derive(uniffi::Record)]
+pub struct RingEvent {
+    pub device_id: String,
+    pub device_name: String,
+    pub id: String,
+    pub on: bool,
+}
+
 #[uniffi::export(with_foreign)]
 pub trait Listener: Send + Sync {
     fn on_devices_changed(&self);
@@ -157,6 +179,8 @@ pub trait Listener: Send + Sync {
     /// One of our notifications was dismissed on another device.
     fn on_notification_dismissed(&self, device_id: String, id: String);
     fn on_call(&self, event: CallEvent);
+    /// Only apps that turn on "ring" with `set_receivable` get this.
+    fn on_ring(&self, event: RingEvent);
     fn on_features_changed(&self, features: Features);
 }
 
@@ -180,6 +204,12 @@ fn dispatch(listener: &dyn Listener, event: Event) {
             device_id: e.peer.to_string(),
             device_name: e.peer_name,
             call: e.call.into(),
+        }),
+        Event::Ring(e) => listener.on_ring(RingEvent {
+            device_id: e.peer.to_string(),
+            device_name: e.peer_name,
+            id: e.id,
+            on: e.on,
         }),
         Event::FeaturesChanged(f) => listener.on_features_changed(f.into()),
     }
@@ -479,6 +509,28 @@ impl Selo {
         Ok(())
     }
 
+    /// Makes `device` ring until someone stops it, here with `on` false or
+    /// there. Returns at once; `Device.ring` tells how it goes.
+    pub fn ring(&self, device: String, on: bool) -> Result<()> {
+        let _guard = self.runtime.enter();
+        Ok(self.engine.ring(parse_id(&device)?, on)?)
+    }
+
+    /// Answers `on_ring` when this device starts or stops ringing, or cannot
+    /// ring because of `problem`, which is shown to the user there.
+    pub fn report_ring(
+        &self,
+        device: String,
+        id: String,
+        on: bool,
+        problem: Option<String>,
+    ) -> Result<()> {
+        let device = parse_id(&device)?;
+        let _guard = self.runtime.enter();
+        self.engine.report_ring(device, id, on, problem);
+        Ok(())
+    }
+
     pub fn cancel(&self, transfer: String) {
         self.engine.cancel(&transfer);
     }
@@ -673,6 +725,11 @@ impl From<engine::Peer> for Device {
             version_note: p.version_note,
             share: p.share.into(),
             receives: p.receives.into_iter().collect(),
+            ring: p.ring.map(|r| RingStatus {
+                on: r.on,
+                failed: r.failed,
+                note: r.note,
+            }),
         }
     }
 }

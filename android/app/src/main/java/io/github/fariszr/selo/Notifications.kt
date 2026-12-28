@@ -39,18 +39,21 @@ object Notifications {
     const val CHANNEL_CLIPBOARD = "clipboard"
     const val CHANNEL_MIRRORED = "mirrored"
     const val CHANNEL_CALLS = "calls"
+    private const val CHANNEL_RING = "ring"
 
     const val ONGOING_ID = 1001
     private const val CLIPBOARD_ID = 1002
     // Told apart by their tags.
     private const val MIRRORED_ID = 1003
     private const val CALL_ID = 1004
+    const val RING_ID = 1006
     private const val RESULT_ID_BASE = 2000
     private const val WAITING_ID_BASE = 3000
 
     const val ACTION_CANCEL_TRANSFER = "io.github.fariszr.selo.action.CANCEL_TRANSFER"
     const val ACTION_COPY_TEXT = "io.github.fariszr.selo.action.COPY_TEXT"
     const val ACTION_DISMISS_MIRRORED = "io.github.fariszr.selo.action.DISMISS_MIRRORED"
+    const val ACTION_STOP_RINGING = "io.github.fariszr.selo.action.STOP_RINGING"
     const val EXTRA_DEVICE_ID = "device_id"
     const val EXTRA_REMOTE_ID = "remote_id"
     const val EXTRA_TRANSFER_ID = "transfer_id"
@@ -122,6 +125,16 @@ object Notifications {
                     NotificationManager.IMPORTANCE_HIGH,
                 ).apply {
                     description = context.getString(R.string.channel_calls_desc)
+                    setShowBadge(false)
+                },
+                NotificationChannel(
+                    CHANNEL_RING,
+                    context.getString(R.string.channel_ring),
+                    NotificationManager.IMPORTANCE_HIGH,
+                ).apply {
+                    description = context.getString(R.string.channel_ring_desc)
+                    // The ringing itself is louder.
+                    setSound(null, null)
                     setShowBadge(false)
                 },
             )
@@ -497,6 +510,46 @@ object Notifications {
         notifySafe(context, CALL_ID, builder.build(), tag)
     }
 
+    fun buildRinging(context: Context, deviceName: String): Notification {
+        val stop = PendingIntent.getBroadcast(
+            context,
+            0,
+            Intent(context, NotificationActionReceiver::class.java).setAction(ACTION_STOP_RINGING),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+        val open = PendingIntent.getActivity(
+            context,
+            0,
+            Intent(context, RingActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Builder(context, CHANNEL_RING)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("This device is ringing")
+            .setContentText("$deviceName is looking for it")
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setLocalOnly(true)
+            .setOngoing(true)
+            // Newer versions let the user swipe it away regardless.
+            .setDeleteIntent(stop)
+            .setContentIntent(open)
+            // The lock screen may shrink a notification to its icon. Without the permission for
+            // this, which the user can take away, Android shows it on top for a minute.
+            .setFullScreenIntent(open, true)
+            .addAction(0, "Stop", stop)
+            .build()
+    }
+
+    fun showRinging(context: Context, deviceName: String) {
+        if (canPost(context)) notifySafe(context, RING_ID, buildRinging(context, deviceName))
+    }
+
+    fun cancelRinging(context: Context) {
+        NotificationManagerCompat.from(context).cancel(RING_ID)
+    }
+
     private fun remoteTag(deviceId: String, id: String) = "$deviceId|$id"
 
     fun itemSummary(transfer: Transfer): String {
@@ -633,6 +686,10 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 context.seloCore.cancelFromNotification(transferId) {
                     pending.finish()
                 }
+            }
+            Notifications.ACTION_STOP_RINGING -> {
+                val pending = goAsync()
+                Ringer.stop(context) { pending.finish() }
             }
             Notifications.ACTION_DISMISS_MIRRORED -> {
                 val deviceId = intent.getStringExtra(Notifications.EXTRA_DEVICE_ID) ?: return
