@@ -432,7 +432,7 @@ impl Inner {
             }
             let conn = tokio::time::timeout(
                 crate::engine::DIAL_TIMEOUT,
-                self.endpoint.connect(dest.addr.clone(), proto::ALPN_ONCE),
+                crate::engine::connect(&self.endpoint, &dest.addr, proto::ALPN_ONCE),
             )
             .await
             .map_err(anyhow::Error::from)?
