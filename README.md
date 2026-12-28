@@ -39,7 +39,7 @@ mobile data.
 <p align="center">
   <img src="docs/assets/kde-plasma.png" alt="Selo in the KDE Plasma system tray with a phone, laptop and two example transfers" width="640">
   <br>
-  <em>Send files and clipboard text, track progress and cancel transfers in the Plasma panel</em>
+  <em>Send files and your clipboard, track progress and cancel transfers in the Plasma panel</em>
 </p>
 
 ### Android — Material 3 Expressive
@@ -191,16 +191,19 @@ from a guest with a one-time code.
 
 ## Continuity
 
-- **Shared clipboard** syncs text on Windows and through the GNOME Shell extension or the
-  KDE Plasma widget. On Android 13 and later, choose **Settings → Automatic
+- **Shared clipboard** syncs text and images on Windows, macOS, Android, iOS, and
+  through the GNOME Shell extension or the KDE Plasma widget (Wayland). Images
+  up to 16 MiB sync automatically and up to 64 MiB when sent manually; an
+  automatic image never wakes a sleeping phone, and images are not re-sent on
+  reconnect. On Android 13 and later, choose **Settings → Automatic
   clipboard**, then enable
   **Selo automatic clipboard** in Accessibility. When Android shows a copy
-  preview, the service briefly displays a clipboard indicator and sends the
-  new text to the paired devices you enabled. Android keeps the optional
+  preview, the service briefly displays a clipboard indicator and sends what
+  you just copied to the paired devices you enabled. Android keeps the optional
   service bound. It does not inspect screen contents, poll, or keep a network
   connection open. Some keyboards and Android versions suppress the preview.
   Open Selo or use the **Send clipboard** Quick Settings tile if a copy was
-  missed. Automatic sync skips text marked sensitive and Selo invitation links.
+  missed. Automatic sync skips items marked sensitive and Selo invitation links.
   Only the device where you copied the text offers it when another device
   reconnects. To send clipboard text to a named device, update Selo there
   and reconnect first. Older versions can forward received text to other devices.
@@ -334,10 +337,11 @@ off before uninstalling the Flatpak to remove the links.
   Fedora and Arch, then restart Files. Preferences shows the package to
   install if it's missing. If needed, enable **Selo** in Extensions.
 - **KDE Plasma and Dolphin** supports Plasma 6.4 or later. Open **Selo** in
-  the system tray to send files or clipboard text to one device or all of
+  the system tray to send files or your clipboard to one device or all of
   them, track progress, cancel transfers or add a device. Look under hidden
-  icons when idle. The widget uses Plasma’s clipboard manager for automatic
-  sync while **Shared clipboard** is on. In Dolphin, right-click local files
+  icons when idle. The widget uses Plasma’s clipboard manager for text and the
+  Wayland clipboard protocol for images (text only on X11) while **Shared
+  clipboard** is on. In Dolphin, right-click local files
   or folders, choose **Send with Selo…** and select a device in Selo.
 
 ### Headless servers and scripts
