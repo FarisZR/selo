@@ -57,7 +57,8 @@ has no answer, so one that is not taken is dropped.
    `set_receivable` for a lasting change later on. A server lists nothing that
    needs a screen.
 5. Send it with `targets_for`, and show it only for devices that list it
-   (`Peer.receives`).
+   (`Peer.receives`). On a phone, look at the list before starting the engine for
+   something nobody asked for.
 6. Test it against a device that does not take it, one where it is turned off,
    and an older version.
 
