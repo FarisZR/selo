@@ -389,8 +389,7 @@ class Core(context: Context) {
                     percent = (level * 100 / scale).toUByte(),
                     charging = status == BatteryManager.BATTERY_STATUS_CHARGING,
                 )
-                // The engine may be closing on its own thread.
-                runCatching { engine?.setBattery(battery) }
+                scope.launch(lifecycleDispatcher) { engine?.setBattery(battery) }
             }
         }
         batteryReceiver = receiver

@@ -143,7 +143,8 @@ PlasmoidItem {
                         id: row
                         required property var modelData
                         readonly property var battery: modelData.connected ? selo.batteries[modelData.id] : undefined
-                        readonly property int percent: battery ? Number(battery[0]) : 0
+                        // Plasma wraps the byte.
+                        readonly property int percent: battery ? battery[0].value : 0
                         readonly property bool charging: battery ? battery[1] : false
                         Layout.fillWidth: true
                         PC.ItemDelegate {
