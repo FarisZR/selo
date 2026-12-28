@@ -132,10 +132,12 @@ struct QuickSend: View {
                             Label(device.name, systemImage: device.icon)
                                 .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                         }.buttonStyle(.plain).help("Send files")
+                        RingButton(client: client, device: device).labelStyle(.iconOnly)
                         Button { client.sendClipboard(to: [device.id]) } label: {
                             Image(systemName: "doc.on.clipboard")
                         }.help("Send clipboard")
                     }
+                    RingNote(device: device)
                 }
             }
             ForEach(client.transfers.filter { !$0.finished }, id: \.id) { item in

@@ -10,9 +10,13 @@ using System.Threading.Tasks;
 namespace Selo;
 
 record Features(bool Clipboard, bool Notifications, bool Calls);
-record Peer(string Id, string Name, string Kind, bool Connected, Features Share, string[] Receives)
+record RingStatus(bool On, bool Failed, string Note);
+record Peer(string Id, string Name, string Kind, bool Connected, Features Share, string[] Receives, RingStatus? Ring)
 {
-    public string Status => Connected ? "Connected" : "Available on demand";
+    public string Status => Ring?.Note ?? (Connected ? "Connected" : "Available on demand");
+    public bool Ringing => Ring?.On == true;
+    public bool CanRing => Ringing || Receives.Contains("ring");
+    public string RingAction => Ringing ? "Stop ringing" : "Ring";
     public string Icon => Kind switch { "phone" => "\uE8EA", "tablet" => "\uE70A", "laptop" => "\uE7F8", _ => "\uE7F4" };
 }
 

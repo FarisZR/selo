@@ -22,6 +22,8 @@ final class Events: Listener {
     func onNotification(event: NotificationEvent) { emit(.notification(event)) }
     func onNotificationDismissed(deviceId: String, id: String) { emit(.dismissed(deviceId, id)) }
     func onCall(event: CallEvent) { emit(.call(event)) }
+    // iOS gives apps no way to ring from the background, so this one only asks others.
+    func onRing(event: RingEvent) {}
 }
 
 // Like Android, the mobile client keeps only app names and choices, never alert contents.

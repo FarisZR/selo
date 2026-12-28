@@ -56,7 +56,7 @@ function isActivePhase(phase) {
 }
 
 function devicesKey(devices) {
-    return JSON.stringify(devices.map(d => [d.id, d.name, d.kind, d.connected]));
+    return JSON.stringify(devices.map(d => [d.id, d.name, d.kind, d.connected, d.ring]));
 }
 
 function unpackTransfer(variant) {
@@ -144,7 +144,7 @@ class SeloTransferItem extends PopupMenu.PopupBaseMenuItem {
         this.add_child(box);
 
         const cancelBtn = new St.Button({
-            style_class: 'selo-cancel-button icon-button',
+            style_class: 'selo-row-button icon-button',
             can_focus: true,
             y_align: Clutter.ActorAlign.CENTER,
             accessible_name: `Cancel ${transfer.title || 'transfer'}`,
@@ -312,14 +312,29 @@ class SeloQuickToggle extends QuickSettings.QuickMenuToggle {
                 device.name,
                 deviceIconName(device.kind)
             );
-            if (device.connected) {
-                item.label.x_expand = true;
+            item.label.x_expand = true;
+            const [ringing, , ringNote] = device.ring ?? [];
+            if (ringNote || device.connected) {
                 const status = new St.Label({
-                    text: 'Connected',
+                    text: ringNote || 'Connected',
                     style_class: 'selo-device-status',
                     y_align: Clutter.ActorAlign.CENTER,
                 });
                 item.add_child(status);
+            }
+            if (device.ring) {
+                const ringBtn = new St.Button({
+                    style_class: 'selo-row-button icon-button',
+                    can_focus: true,
+                    y_align: Clutter.ActorAlign.CENTER,
+                    accessible_name: ringing ? `Stop ringing ${device.name}` : `Ring ${device.name}`,
+                    child: new St.Icon({
+                        icon_name: ringing ? 'media-playback-stop-symbolic' : 'alarm-symbolic',
+                        icon_size: 16,
+                    }),
+                });
+                ringBtn.connect('clicked', () => this._callbacks.onRing(device.id, !ringing));
+                item.add_child(ringBtn);
             }
             item.connect('activate', () => {
                 Main.panel.statusArea.quickSettings?.menu.close();
@@ -399,6 +414,7 @@ class SeloIndicator extends QuickSettings.SystemIndicator {
 export default class SeloExtension extends Extension {
     enable() {
         this._devices = [];
+        this._rings = {};
         this._transfers = new Map();
         this._daemonOwner = null;
         this._daemonCancellable = null;
@@ -422,6 +438,7 @@ export default class SeloExtension extends Extension {
         this._indicator = new SeloIndicator(gicon, {
             onDeviceClicked: device => this._chooseAndSend(device),
             onCancelTransfer: id => this._cancelTransfer(id),
+            onRing: (id, on) => this._callDaemon('Ring', new GLib.Variant('(sb)', [id, on]), null, null),
             onSendClipboard: () => this._sendClipboard(),
             onAddDevice: () => this._launchPairWindow(),
             onMenuOpened: () => this._refreshTransfers(),
@@ -460,6 +477,7 @@ export default class SeloExtension extends Extension {
         }
 
         this._devices = null;
+        this._rings = null;
         this._transfers = null;
     }
 
@@ -766,6 +784,15 @@ export default class SeloExtension extends Extension {
                 this._syncDevices();
             }
         );
+        this._callDaemon(
+            'DeviceRings',
+            null,
+            new GLib.VariantType('(a{s(bbs)})'),
+            reply => {
+                [this._rings] = reply.deepUnpack();
+                this._syncDevices();
+            }
+        );
     }
 
     _refreshTransfers() {
@@ -799,7 +826,9 @@ export default class SeloExtension extends Extension {
     }
 
     _syncDevices() {
-        this._indicator?.toggle?.updateDevices(this._devices);
+        this._indicator?.toggle?.updateDevices(
+            this._devices.map(d => ({...d, ring: this._rings[d.id]}))
+        );
     }
 
     _syncTransfers() {

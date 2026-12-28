@@ -26,6 +26,7 @@ final class Events: Listener {
     func onNotification(event: NotificationEvent) { emit(.notification(event)) }
     func onNotificationDismissed(deviceId: String, id: String) { emit(.dismissed(deviceId, id)) }
     func onCall(event: CallEvent) { emit(.call(event)) }
+    func onRing(event: RingEvent) {} // Computers only ask others to ring.
     func onFeaturesChanged(features: Features) {}
     func onWakeKeyChanged() {}
 }

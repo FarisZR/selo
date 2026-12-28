@@ -13,6 +13,8 @@ Item {
     readonly property bool syncClipboard: online && settings.properties.ClipboardSync === true
     onSyncClipboardChanged: lastRemote = ""
     property var devices: []
+    // Only holds devices that can ring.
+    property var rings: ({})
     readonly property alias transfers: running
     property string error: ""
 
@@ -32,6 +34,12 @@ Item {
             devices = rows.map(row => ({
                 id: String(row[0]), name: String(row[1]), kind: String(row[2]), connected: row[3]
             }));
+        });
+        call("DeviceRings", "()", [], reply => {
+            const found = {};
+            for (const id in reply)
+                found[id] = { on: reply[id][0], failed: reply[id][1], note: String(reply[id][2]) };
+            rings = found;
         });
     }
 
@@ -71,6 +79,7 @@ Item {
         onRegisteredChanged: {
             running.clear();
             root.devices = [];
+            root.rings = {};
             root.error = "";
             if (registered) {
                 root.refreshDevices();

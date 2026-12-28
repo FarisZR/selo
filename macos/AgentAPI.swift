@@ -22,7 +22,7 @@ struct Snapshot: Codable {
 enum Request: Codable {
     case version, snapshot, devices, transfers, clear, wake
     case send([String], [String], String, String?)
-    case cancel(String)
+    case cancel(String), ring(String, Bool)
     case name(String), relay(String), features(Bool?, Bool?, Bool?, String?)
     case clipboard(String, [String]?, explicit: Bool), latestClipboard
     case pair(String), unpair(String), startPairing, stopPairing
@@ -134,6 +134,7 @@ final class AgentSession: @unchecked Sendable {
                 throw Problem("No pending transfer with that ID.")
             }
             engine.cancel(transfer: id)
+        case .ring(let device, let on): try engine.ring(device: device, on: on)
         case .name(let name):
             engine.setName(name: name)
             emit(.settings(engine.name(), engine.relayUrl(), engine.features()))

@@ -260,6 +260,7 @@ impl CliClient for Linux<'_> {
                 version_note: notes.remove(&id).unwrap_or_default(),
                 ring: rings
                     .remove(&id)
+                    .filter(|(_, _, note)| !note.is_empty())
                     .map(|(on, failed, note)| CliRing { on, failed, note }),
                 id,
                 name,

@@ -11,7 +11,7 @@ use std::{
 
 use anyhow::{Context, Result};
 use selo_engine::{
-    CallPhase, DeviceKind, Direction, EndpointId, Engine, Features, Phase, Transfer,
+    CallPhase, DeviceKind, Direction, EndpointId, Engine, Features, Phase, Transfer, content,
 };
 use zbus::{
     Connection, OwnedVariant, Variant, connection, fdo, interface, object_server::SignalEmitter,
@@ -217,14 +217,20 @@ impl Service {
         self.engine.ring(device(device_id)?, on).map_err(failed)
     }
 
-    /// Devices asked to ring lately: whether to offer to stop it, whether the
-    /// last request failed, and what to tell the user. `DevicesChanged`
-    /// covers this too.
+    /// Devices that can ring: whether to offer to stop it, whether the last
+    /// request failed, and what to tell the user, which is empty unless one
+    /// was made lately. `DevicesChanged` covers this too.
     fn device_rings(&self) -> HashMap<String, (bool, bool, String)> {
         let peers = self.engine.peers().into_iter();
         peers
-            .filter_map(|p| Some((p.id.to_string(), p.ring?)))
-            .map(|(id, ring)| (id, (ring.on, ring.failed, ring.note)))
+            .filter_map(|p| {
+                let ring = match p.ring {
+                    Some(ring) => (ring.on, ring.failed, ring.note),
+                    None if p.receives.contains(content::RING) => Default::default(),
+                    None => return None,
+                };
+                Some((p.id.to_string(), ring))
+            })
             .collect()
     }
 

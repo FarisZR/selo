@@ -198,6 +198,9 @@ struct HomeView: View {
                         if let one, !one.versionNote.isEmpty {
                             Text(one.versionNote).font(.footnote).foregroundStyle(.secondary)
                         }
+                        if let ring = one?.ring {
+                            Text(ring.note).font(.footnote).foregroundStyle(ring.failed ? Color.red : Color.secondary)
+                        }
                     }
                     Spacer(minLength: 0)
                 }
@@ -212,6 +215,12 @@ struct HomeView: View {
                 Button("Send clipboard", systemImage: "doc.on.clipboard") { client.sendClipboard(to: one == nil ? nil : targets) }
                     .disabled(client.sendingClipboard)
                 if let one {
+                    let ringing = one.ring?.on == true
+                    if ringing || one.receives.contains("ring") {
+                        Button(ringing ? "Stop ringing" : "Ring", systemImage: ringing ? "bell.slash" : "bell") {
+                            client.perform { try $0.ring(device: one.id, on: !ringing) }
+                        }
+                    }
                     Divider()
                     Button("Sharing", systemImage: "slider.horizontal.3") { client.sheet = .sharing(one) }
                     Button("Remove", systemImage: "trash", role: .destructive) { client.remove = one }
