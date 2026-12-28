@@ -165,9 +165,9 @@ public partial class MainWindow : Window
 
     void SetPeers(Peer[] list)
     {
-        foreach (var peer in list)
-            if (!IsVisible && peer.Ring is { } ring && ring != peers.FirstOrDefault(p => p.Id == peer.Id)?.Ring)
-                toasts.Show(peer.Name, ring.Note, $"ring/{peer.Id}");
+        foreach (var item in list)
+            if (!IsVisible && item.Ring is { } ring && ring != peers.FirstOrDefault(p => p.Id == item.Id)?.Ring)
+                toasts.Show(item.Name, ring.Note, $"ring/{item.Id}");
         peers = list;
         DeviceList.ItemsSource = list;
         NoDevices.Visibility = Visible(list.Length == 0);
