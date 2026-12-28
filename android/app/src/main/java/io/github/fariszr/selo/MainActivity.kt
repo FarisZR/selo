@@ -432,6 +432,7 @@ class MainActivity : ComponentActivity() {
         seloCore.setForeground(true)
         lease = seloCore.acquire("MainActivity")
         ConnectionService.refresh(this)
+        Ringer.recover(this)
         try {
             getSystemService(ClipboardManager::class.java)
                 ?.addPrimaryClipChangedListener(clipChangedListener)

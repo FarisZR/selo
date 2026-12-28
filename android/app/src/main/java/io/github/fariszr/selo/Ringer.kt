@@ -30,6 +30,7 @@ import kotlin.math.sin
 private const val TAG = "SeloRinger"
 // Long enough to search a home. The engine of whoever asked counts on it too.
 private const val LIMIT_MS = 5 * 60 * 1000L
+private const val PUSH_WAIT_MS = 10_000L
 private const val SAMPLE_RATE = 44_100
 
 /**
@@ -40,6 +41,7 @@ object Ringer {
     private const val KEY_ENABLED = "enabled"
     private const val KEY_VOLUME = "volume"
     private const val KEY_ASKERS = "askers"
+    private const val BLOCKED = "Android blocked it. Allow background activity for Selo there."
 
     private val main = Handler(Looper.getMainLooper())
 
@@ -85,6 +87,17 @@ object Ringer {
         // A push can be slower than the request to stop that came after it.
         if (event.id == stoppedId) return
         val problem = if (askers.isEmpty()) start(context, event.deviceName) else null
+        if (problem == BLOCKED) {
+            // The same request also comes as a push, which Android may let through.
+            val waiting = context.seloCore.acquire("ring-wait")
+            main.postDelayed({
+                if (askers[event.deviceId] != event.id && stoppedId != event.id) {
+                    report(context, event.deviceId, event.id, on = false, problem)
+                }
+                waiting.close()
+            }, PUSH_WAIT_MS)
+            return
+        }
         if (problem == null) {
             askers[event.deviceId] = event.id
             prefs(context).edit { putStringSet(KEY_ASKERS, askers.map { "${it.key} ${it.value}" }.toSet()) }
@@ -102,24 +115,39 @@ object Ringer {
             ContextCompat.startForegroundService(context, Intent(context, RingService::class.java))
         } catch (e: RuntimeException) {
             Log.w(TAG, "Android refused the ring service", e)
-            // The connection service keeps the process running just as well.
+            // The connection service keeps the process running and audible just as well.
             if (!context.seloCore.keepingConnections) {
                 _asker.value = null
-                return "Android blocked it. Allow background activity for Selo there."
+                return BLOCKED
             }
             Notifications.showRinging(context, deviceName)
+            makeNoise(context)
         }
         lease = context.seloCore.acquire("ring")
+        return null
+    }
+
+    /**
+     * Android 17 ignores apps that do this without a foreground service. One that targets it also
+     * needs the permission for exact alarms, if a push started the service.
+     */
+    internal fun makeNoise(context: Context) {
+        if (track != null) return
         val attributes = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_ALARM)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()
-        raiseVolume(context)
-        runCatching { track = play(context, attributes) }.onFailure { Log.e(TAG, "No sound", it) }
+        val audio = context.getSystemService(AudioManager::class.java)
+        val prefs = prefs(context)
+        // Saved before it changes, in case the process does not live to put it back.
+        if (!prefs.contains(KEY_VOLUME)) {
+            prefs.edit(commit = true) { putInt(KEY_VOLUME, audio.getStreamVolume(AudioManager.STREAM_ALARM)) }
+        }
+        setAlarmVolume(audio, audio.getStreamMaxVolume(AudioManager.STREAM_ALARM))
+        runCatching { track = play(audio, attributes) }.onFailure { Log.e(TAG, "No sound", it) }
         @Suppress("DEPRECATION") // The replacement needs Android 13.
         context.getSystemService(Vibrator::class.java)
             ?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 600, 400), 0), attributes)
-        return null
     }
 
     fun stop(context: Context, onDone: () -> Unit = {}) {
@@ -131,35 +159,45 @@ object Ringer {
         track?.release()
         track = null
         context.getSystemService(Vibrator::class.java)?.cancel()
+        // While the service still allows it.
+        restoreVolume(context)
         _asker.value = null
         RingService.running?.stopSelf()
         Notifications.cancelRinging(context)
-        val told = askers.toMap()
+        stoppedId = askers.values.last()
+        reportStopped(context, askers.toMap(), onDone)
         askers.clear()
-        stoppedId = told.values.last()
-        settle(context, told, onDone)
         lease?.close()
         lease = null
     }
 
     /** After the process was killed: the sound is gone, but not the volume that it needed. */
     fun recover(context: Context) {
-        val prefs = prefs(context)
-        if (!prefs.contains(KEY_VOLUME) && !prefs.contains(KEY_ASKERS)) return
-        val told = prefs.getStringSet(KEY_ASKERS, null).orEmpty()
-            .associate { it.substringBefore(' ') to it.substringAfter(' ') }
-        settle(context, told) {}
+        if (askers.isNotEmpty()) return
+        restoreVolume(context)
+        val told = prefs(context).getStringSet(KEY_ASKERS, null) ?: return
+        reportStopped(context, told.associate { it.substringBefore(' ') to it.substringAfter(' ') }) {}
     }
 
-    private fun settle(context: Context, told: Map<String, String>, onDone: () -> Unit) {
+    private fun restoreVolume(context: Context) {
         val prefs = prefs(context)
-        if (prefs.contains(KEY_VOLUME)) {
-            setAlarmVolume(context, prefs.getInt(KEY_VOLUME, 0))
-        }
-        prefs.edit { remove(KEY_VOLUME).remove(KEY_ASKERS) }
-        if (told.isEmpty()) return onDone()
+        if (!prefs.contains(KEY_VOLUME)) return
+        val audio = context.getSystemService(AudioManager::class.java)
+        val volume = prefs.getInt(KEY_VOLUME, 0)
+        setAlarmVolume(audio, volume)
+        // Android 17 may have ignored it. Then the next chance has to do.
+        if (audio.getStreamVolume(AudioManager.STREAM_ALARM) == volume) prefs.edit { remove(KEY_VOLUME) }
+    }
+
+    private fun setAlarmVolume(audio: AudioManager, volume: Int) {
+        runCatching { audio.setStreamVolume(AudioManager.STREAM_ALARM, volume, 0) }
+            .onFailure { Log.w(TAG, "Could not set the alarm volume", it) }
+    }
+
+    private fun reportStopped(context: Context, askers: Map<String, String>, onDone: () -> Unit) {
+        prefs(context).edit { remove(KEY_ASKERS) }
         context.seloCore.sendEventBurst("ring-report", onDone = onDone) { selo ->
-            told.forEach { (device, id) -> selo.reportRing(device, id, false, null) }
+            askers.forEach { (device, id) -> selo.reportRing(device, id, false, null) }
         }
     }
 
@@ -179,26 +217,11 @@ object Ringer {
         }
     }
 
-    private fun raiseVolume(context: Context) {
-        val audio = context.getSystemService(AudioManager::class.java)
-        val volume = audio.getStreamVolume(AudioManager.STREAM_ALARM)
-        // Saved before it changes, in case the process does not live to put it back.
-        prefs(context).edit(commit = true) { putInt(KEY_VOLUME, volume) }
-        setAlarmVolume(context, audio.getStreamMaxVolume(AudioManager.STREAM_ALARM))
-    }
-
-    private fun setAlarmVolume(context: Context, volume: Int) {
-        runCatching {
-            context.getSystemService(AudioManager::class.java)
-                .setStreamVolume(AudioManager.STREAM_ALARM, volume, 0)
-        }.onFailure { Log.w(TAG, "Could not set the alarm volume", it) }
-    }
-
     /**
      * Four short beeps and a pause, repeated by the system. The alarm sound of the user may be
      * soft, silent or gone, and these pitches carry well from a small speaker.
      */
-    private fun play(context: Context, attributes: AudioAttributes): AudioTrack {
+    private fun play(audio: AudioManager, attributes: AudioAttributes): AudioTrack {
         val beep = SAMPLE_RATE / 8
         val samples = ShortArray(SAMPLE_RATE)
         for (i in 0 until 4 * beep) {
@@ -224,8 +247,7 @@ object Ringer {
                 write(samples, 0, samples.size)
                 setLoopPoints(0, samples.size, -1)
                 // Not in someone's ears, or in earbuds that are in another room.
-                preferredDevice = context.getSystemService(AudioManager::class.java)
-                    .getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                preferredDevice = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
                     .firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
                 play()
             }
@@ -238,20 +260,25 @@ class RingService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val asker = Ringer.asker.value
-        // Android insists on this for every start, even if the ringing is over by now.
-        if (intent != null) {
-            startForeground(
-                Notifications.RING_ID,
-                Notifications.buildRinging(this, asker.orEmpty()),
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
-            )
+        val notification = if (asker != null) {
+            Notifications.buildRinging(this, asker)
+        } else {
+            Notifications.buildConnection(this, "Stopped ringing")
+        }
+        try {
+            // Android insists on this for every start, even if the ringing is over by now.
+            startForeground(Notifications.RING_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Android refused the ring service", e)
         }
         if (asker == null) {
+            Ringer.recover(this)
             stopSelf()
             return START_NOT_STICKY
         }
         running = this
-        // If the process gets killed, the next one puts the volume back.
+        Ringer.makeNoise(this)
+        // If the process gets killed, Android starts this again and the volume is put back.
         return START_STICKY
     }
 

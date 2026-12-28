@@ -88,7 +88,18 @@ impl Engine {
         let (inner, pending) = (self.inner.clone(), self.inner.pending());
         tokio::spawn(async move {
             let _pending = pending;
-            if let Err(e) = inner.deliver(peer, &parcel).await {
+            // The link of a phone that just fell asleep looks fine for a while, and Android lets a
+            // push start the sound where it refuses a message. So this does not rely on the link.
+            let push = async {
+                if inner.live(&peer).is_some()
+                    && let Some(body) = inner.inline(&parcel.push).await
+                {
+                    let topic = parcel.push.topic();
+                    inner.push_body(peer, &body, parcel.urgency, topic).await;
+                }
+            };
+            let (_, delivered) = tokio::join!(push, inner.deliver(peer, &parcel));
+            if let Err(e) = delivered {
                 info!(peer = %peer.fmt_short(), on, "ring request not delivered: {e:#}");
                 let refused = e.is::<Refused>().then(|| e.to_string());
                 inner.ring_undelivered(peer, &id, refused);

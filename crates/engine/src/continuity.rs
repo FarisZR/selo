@@ -517,7 +517,7 @@ impl Inner {
     }
 
     /// The push body that carries `payload`, if it fits in one.
-    async fn inline(&self, payload: &WakePayload) -> Option<Vec<u8>> {
+    pub async fn inline(&self, payload: &WakePayload) -> Option<Vec<u8>> {
         let mut wake = Wake {
             from: self.addr().await,
             ready: false,
