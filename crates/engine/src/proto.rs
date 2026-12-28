@@ -29,6 +29,16 @@ pub const UPDATE_BOTH: &str =
 /// Only the explicit TLS no_application_protocol alert indicates a mismatch.
 /// Losing connectivity or failing authentication is not an update signal.
 pub fn incompatible(error: &ConnectError) -> bool {
+    closed_with(error, TransportErrorCode::crypto(120))
+}
+
+/// The host validates one route, but the answer can reach it over another
+/// one first. That says nothing about the peer: dial again.
+pub fn route_changed(error: &ConnectError) -> bool {
+    closed_with(error, TransportErrorCode::INVALID_TOKEN)
+}
+
+fn closed_with(error: &ConnectError, code: TransportErrorCode) -> bool {
     let source = match error {
         ConnectError::Connecting {
             source: ConnectingError::ConnectionError { source, .. },
@@ -38,7 +48,7 @@ pub fn incompatible(error: &ConnectError) -> bool {
         _ => return false,
     };
     matches!(source, ConnectionError::ConnectionClosed(close)
-        if close.error_code == TransportErrorCode::crypto(120))
+        if close.error_code == code)
 }
 
 /// Connection close codes.
