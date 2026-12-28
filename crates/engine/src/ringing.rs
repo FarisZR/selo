@@ -437,7 +437,8 @@ mod tests {
     #[test]
     fn an_old_push_does_not_ring() {
         let from = iroh::SecretKey::from_bytes(&[7; 32]).public();
-        let delivers = |on: bool, timestamp_ms: u64| {
+        let ring = [content::RING.to_owned()];
+        let push = |receives: &[String], on: bool, timestamp_ms: u64| {
             let push = json!({"from": {"id": from, "addrs": []}, "payload": {
                 "kind": "ring", "from_name": "Laptop", "id": "r1", "on": on,
                 "timestamp_ms": timestamp_ms,
@@ -446,8 +447,9 @@ mod tests {
             let body = push.to_string();
             let known = |id| id == from;
             assert!(
-                dispatch_inline(body.as_bytes(), Features::default(), known, |e| event =
-                    Some(e)),
+                dispatch_inline(body.as_bytes(), receives, Features::default(), known, |e| {
+                    event = Some(e)
+                }),
                 "a push that is ignored must not start an engine either"
             );
             let Some(Event::Ring(ring)) = event else {
@@ -456,8 +458,10 @@ mod tests {
             assert_eq!((ring.on, ring.peer_name.as_str()), (on, "Laptop"));
             true
         };
-        assert!(delivers(true, now_ms()));
-        assert!(!delivers(true, now_ms() - MAX_AGE_MS - 1000));
-        assert!(delivers(false, now_ms() - MAX_AGE_MS - 1000));
+        let old = now_ms() - MAX_AGE_MS - 1000;
+        assert!(push(&ring, true, now_ms()));
+        assert!(!push(&ring, true, old));
+        assert!(push(&ring, false, old), "stopping is never too late");
+        assert!(!push(&[], true, now_ms()), "switched off");
     }
 }

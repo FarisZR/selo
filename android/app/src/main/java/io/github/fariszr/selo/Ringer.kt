@@ -84,11 +84,7 @@ object Ringer {
         }
         // A push can be slower than the request to stop that came after it.
         if (event.id == stoppedId) return
-        val problem = when {
-            !enabled(context) -> "Ringing is turned off there"
-            askers.isEmpty() -> start(context, event.deviceName)
-            else -> null
-        }
+        val problem = if (askers.isEmpty()) start(context, event.deviceName) else null
         if (problem == null) {
             askers[event.deviceId] = event.id
             prefs(context).edit { putStringSet(KEY_ASKERS, askers.map { "${it.key} ${it.value}" }.toSet()) }

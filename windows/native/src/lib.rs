@@ -10,6 +10,7 @@ use anyhow::{Result, ensure};
 use qrcode::{Color, QrCode};
 use selo_engine::{
     Config, DeviceKind, Direction, EndpointId, Engine, Event, Features, Network, Phase, Transfer,
+    content,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -262,6 +263,7 @@ async fn run(options: Options, callback: Emit) -> Result<()> {
         download_dir: options.downloads,
         default_name: options.name,
         kind: options.kind,
+        receives: content::BASIC.map(Into::into).into(),
         resident: true,
         network: if options.local {
             Network::Local
@@ -360,6 +362,7 @@ mod tests {
                 DeviceKind::Phone
             },
             resident: true,
+            receives: content::BASIC.map(Into::into).into(),
             network: Network::Local,
         })
         .await
