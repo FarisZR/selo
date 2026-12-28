@@ -36,7 +36,7 @@ struct SettingsView: View {
                     Section {
                         Toggle("Send clipboard on open", isOn: $automatic)
                     } footer: {
-                        Text("Allow pasting to send copied text when you open Selo. This can include passwords.")
+                        Text("Allow pasting to send what you copied when you open Selo. This can include passwords.")
                     }
                 }
                 Section {

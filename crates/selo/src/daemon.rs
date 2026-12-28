@@ -2,10 +2,13 @@ use std::{collections::HashSet, sync::Arc};
 
 use anyhow::{Context, Result};
 use futures_util::StreamExt;
-use selo_engine::{Config, Engine, Event, Network, Phase, content};
+use selo_engine::{ClipboardImageEvent, Config, Engine, Event, Network, Phase, content};
 use tokio::{
     signal::unix::{SignalKind, signal},
-    sync::broadcast::{self, error::RecvError},
+    sync::{
+        Mutex,
+        broadcast::{self, error::RecvError},
+    },
 };
 use tracing::{info, warn};
 use zbus::{Connection, fdo::DBusProxy, names::BusName, object_server::InterfaceRef, proxy};
@@ -14,6 +17,7 @@ use crate::{
     audio::CallMuter,
     battery,
     bus::{self, Service},
+    clipboard::{self, Clipboard},
     notify::{Notifier, Replies},
     system,
 };
@@ -39,6 +43,9 @@ pub async fn run() -> Result<()> {
     let desktop = system::has_desktop() || shows_notifications(&bus).await.unwrap_or(true);
     if !desktop {
         receives.retain(|name| !ON_SCREEN.contains(&name.as_str()));
+    }
+    if system::takes_images().exists() {
+        receives.push(content::CLIPBOARD_IMAGE.into());
     }
     let engine = Engine::start(Config {
         data_dir: system::data_dir(),
@@ -68,12 +75,14 @@ pub async fn run() -> Result<()> {
         }
     });
     let muter = Arc::new(CallMuter::with_bus(bus.clone()));
+    let clipboard = Arc::new(Mutex::new(None));
     bus.object_server()
         .at(
             bus::PATH,
             Service {
                 engine: engine.clone(),
                 muter: muter.clone(),
+                clipboard: clipboard.clone(),
             },
         )
         .await?;
@@ -84,7 +93,14 @@ pub async fn run() -> Result<()> {
         .context("Selo is already running")?;
     info!("{} is ready", engine.name());
 
-    let events = tokio::spawn(forward(engine.clone(), events, bus, service, muter.clone()));
+    let events = tokio::spawn(forward(
+        engine.clone(),
+        events,
+        bus,
+        service,
+        muter.clone(),
+        clipboard,
+    ));
     tokio::spawn({
         let engine = engine.clone();
         async move {
@@ -115,6 +131,7 @@ async fn forward(
     bus: Connection,
     service: InterfaceRef<Service>,
     muter: Arc<CallMuter>,
+    clipboard: Arc<Mutex<Option<Arc<Clipboard>>>>,
 ) -> Result<()> {
     let notifier = Arc::new(Notifier::new(&bus, service.clone(), engine, muter).await?);
     bus.object_server()
@@ -173,6 +190,15 @@ async fn forward(
                 )
                 .await?;
             }
+            Ok(Event::ClipboardImage(e)) => {
+                let (service, clipboard) = (service.clone(), clipboard.clone());
+                // Decoding a photo takes a moment, and a call should not wait.
+                tokio::spawn(async move {
+                    if let Err(e) = show_image(&service, &clipboard, e).await {
+                        warn!("could not put an image on the clipboard: {e:#}");
+                    }
+                });
+            }
             Ok(Event::Notification(e)) => {
                 let id = e.peer.to_string();
                 let n = &e.notification;
@@ -217,6 +243,25 @@ async fn forward(
             Err(RecvError::Closed) => return Ok(()),
         }
     }
+}
+
+async fn show_image(
+    service: &InterfaceRef<Service>,
+    clipboard: &Mutex<Option<Arc<Clipboard>>>,
+    image: ClipboardImageEvent,
+) -> Result<()> {
+    let path = image.path.clone();
+    let png = tokio::task::spawn_blocking(move || clipboard::as_png(&path)).await??;
+    if let Some(clipboard) = clipboard.lock().await.as_ref()
+        && clipboard.is_open()
+    {
+        clipboard.show(&image.path, &png)?;
+    }
+    let id = image.peer.to_string();
+    let emitter = service.signal_emitter();
+    let path = png.to_string_lossy();
+    Service::clipboard_image_received(emitter, &id, &image.peer_name, &path).await?;
+    Ok(())
 }
 
 /// Nobody sees these on a server, so phones need not send them. A desktop keeps

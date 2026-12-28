@@ -8,6 +8,8 @@ import Gtk from 'gi://Gtk?version=4.0';
 import {cleanBusError, SeloClient} from './bus.js';
 import {QrCodeWidget} from './qr.js';
 
+Gio._promisify(Gio.OutputStream.prototype, 'splice_async');
+
 const INSTALL_COMMANDS = `brew tap fariszr/tap
 brew trust --cask fariszr/tap/selo
 brew install --cask fariszr/tap/selo`;
@@ -876,13 +878,13 @@ class SeloWindow extends Adw.ApplicationWindow {
 
             const clipBtn = new Gtk.Button({
                 icon_name: 'edit-paste-symbolic',
-                tooltip_text: 'Send clipboard text',
+                tooltip_text: 'Send clipboard',
                 valign: Gtk.Align.CENTER,
             });
             clipBtn.add_css_class('flat');
             clipBtn.update_property(
                 [Gtk.AccessibleProperty.LABEL],
-                [`Send clipboard text to ${device.name}`]
+                [`Send clipboard to ${device.name}`]
             );
             clipBtn.connect('clicked', () => this._sendClipboard(device));
             actions.append(clipBtn);
@@ -1254,6 +1256,12 @@ class SeloWindow extends Adw.ApplicationWindow {
     }
 
     _sendClipboard(device) {
+        const formats = this.get_clipboard().get_formats();
+        const image = ['image/png', 'image/jpeg'].find(type => formats.contain_mime_type(type));
+        if (image && !formats.contain_gtype(GObject.TYPE_STRING)) {
+            this._sendImage(device, image);
+            return;
+        }
         this.get_clipboard().read_text_async(null, (clipboard, res) => {
             let text;
             try {
@@ -1262,7 +1270,13 @@ class SeloWindow extends Adw.ApplicationWindow {
                 text = null;
             }
             if (!text || !text.length) {
-                this._toast('Clipboard has no text');
+                this._toast('Clipboard has no text or image');
+                return;
+            }
+            // Browsers add the address of a copied picture.
+            if (image && device.receives?.includes('clipboard_image') &&
+                /^(https?|file|data):\S*$/.test(text.trim())) {
+                this._sendImage(device, image);
                 return;
             }
             this._client.sendText(device.id, text)
@@ -1271,6 +1285,25 @@ class SeloWindow extends Adw.ApplicationWindow {
                     return this._refreshTransfers();
                 })
                 .catch(err => this._toast(cleanBusError(err)));
+        });
+    }
+
+    _sendImage(device, type) {
+        this.get_clipboard().read_async([type], GLib.PRIORITY_DEFAULT, null, async (clipboard, res) => {
+            try {
+                const [input] = clipboard.read_finish(res);
+                const output = Gio.MemoryOutputStream.new_resizable();
+                await output.splice_async(
+                    input,
+                    Gio.OutputStreamSpliceFlags.CLOSE_SOURCE | Gio.OutputStreamSpliceFlags.CLOSE_TARGET,
+                    GLib.PRIORITY_DEFAULT,
+                    null
+                );
+                await this._client.pushClipboardImageTo([device.id], output.steal_as_bytes());
+                this._toast(`Sending image to ${device.name}`);
+            } catch (err) {
+                this._toast(cleanBusError(err));
+            }
         });
     }
 
@@ -1419,7 +1452,8 @@ class SeloWindow extends Adw.ApplicationWindow {
         });
         const current = {clipboard: true, notifications: true, calls: true};
         const items = [
-            {key: 'clipboard', content: 'clipboard', title: 'Shared clipboard', subtitle: 'Send copied text to this device'},
+            {key: 'clipboard', content: 'clipboard', title: 'Shared clipboard', subtitle: device.receives?.includes('clipboard_image')
+                ? 'Send copied text and images to this device' : 'Send copied text to this device'},
             {key: 'notifications', content: 'notification', title: 'Notifications', subtitle: 'Send notifications to this device'},
             {key: 'calls', content: 'call', title: 'Call alerts', subtitle: 'Send incoming call alerts to this device'},
         ];

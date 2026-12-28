@@ -1,5 +1,7 @@
+import ImageIO
 import ServiceManagement
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum Panel: Identifiable {
     case pair(String = "", UUID = UUID())
@@ -55,6 +57,10 @@ final class Client: ObservableObject {
     private var statusTask: Task<Void, Never>?
     private var clipboardTimer: Timer?
     private var lastCopy = 0
+    private var clipboardSeq = 0
+
+    nonisolated private static let autoImageLimit = 16 * 1024 * 1024
+    nonisolated private static let maxImageLimit = 64 * 1024 * 1024
 
     func start() {
         startupFailure = nil
@@ -218,6 +224,8 @@ final class Client: ObservableObject {
             }
         case .clipboard(let event):
             if allows(event.deviceId, \.clipboard), canSync(event.text) { copy(event.text) }
+        case .clipboardImage(let event):
+            if allows(event.deviceId, \.clipboard) { copyImage(path: event.path, mime: event.mime) }
         case .notification(let event):
             if allows(event.deviceId, \.notifications) { alerts.mirror(event) }
         case .dismissed(let device, let id):
@@ -261,15 +269,151 @@ final class Client: ObservableObject {
     }
 
     func copy(_ text: String) {
+        clipboardSeq += 1
         let board = NSPasteboard.general
         board.clearContents()
         board.setString(text, forType: .string)
         lastCopy = board.changeCount
     }
 
+    private func copyImage(path: String, mime: String) {
+        clipboardSeq += 1
+        let seq = clipboardSeq
+        Task {
+            let prepared = await Task.detached(priority: .userInitiated) { () -> (Data, Data?)? in
+                guard let raw = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return nil }
+                let png = mime == "image/jpeg" ? Self.convertToPNG(raw) : nil
+                return (raw, png)
+            }.value
+            guard !stopping, clipboardSeq == seq, let (raw, png) = prepared else { return }
+            let board = NSPasteboard.general
+            board.clearContents()
+            if mime == "image/jpeg" {
+                let item = NSPasteboardItem()
+                if let png { _ = item.setData(png, forType: .png) }
+                _ = item.setData(raw, forType: NSPasteboard.PasteboardType(UTType.jpeg.identifier))
+                _ = board.writeObjects([item])
+            } else {
+                _ = board.setData(raw, forType: .png)
+            }
+            lastCopy = board.changeCount
+        }
+    }
+
+    nonisolated private static func convertToPNG(_ data: Data) -> Data? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              CGImageSourceGetCount(source) > 0 else { return nil }
+        let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        let width = props?[kCGImagePropertyPixelWidth] as? Int ?? 0
+        let height = props?[kCGImagePropertyPixelHeight] as? Int ?? 0
+        let cgImage: CGImage?
+        if width > 0 && height > 0 {
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceThumbnailMaxPixelSize: max(width, height),
+                kCGImageSourceCreateThumbnailWithTransform: true,
+            ]
+            cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        } else {
+            cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil)
+        }
+        guard let cgImage else { return nil }
+        let out = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(out as CFMutableData, UTType.png.identifier as CFString, 1, nil) else {
+            return nil
+        }
+        CGImageDestinationAddImage(dest, cgImage, nil)
+        guard CGImageDestinationFinalize(dest) else { return nil }
+        return out as Data
+    }
+
+    nonisolated private static func writeClipboardImageFile(
+        data: Data,
+        typeIdentifier: String,
+        maxBytes: Int
+    ) throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+        if let mime = clipboardImageMime(data) {
+            guard data.count <= maxBytes else {
+                throw Problem("This image is too large for the clipboard. Send it as a file.")
+            }
+            let ext = mime == "image/jpeg" ? "jpg" : "png"
+            let url = dir.appendingPathComponent("selo-clip-\(UUID().uuidString).\(ext)")
+            try data.write(to: url, options: .atomic)
+            return url
+        }
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              CGImageSourceGetCount(source) > 0 else {
+            throw Problem("Couldn’t read that image.")
+        }
+        let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        let width = props?[kCGImagePropertyPixelWidth] as? Int ?? 0
+        let height = props?[kCGImagePropertyPixelHeight] as? Int ?? 0
+        let cgImage: CGImage?
+        if width > 0 && height > 0 {
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceThumbnailMaxPixelSize: max(width, height),
+                kCGImageSourceCreateThumbnailWithTransform: true,
+            ]
+            cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        } else {
+            cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil)
+        }
+        guard let cgImage else { throw Problem("Couldn’t read that image.") }
+        let ut = UTType(typeIdentifier)
+        let isPhoto = ut?.conforms(to: .heic) == true || ut?.conforms(to: .heif) == true
+            || typeIdentifier == "public.avif"
+        let targetType = (isPhoto ? UTType.jpeg : UTType.png).identifier as CFString
+        let ext = isPhoto ? "jpg" : "png"
+        let url = dir.appendingPathComponent("selo-clip-\(UUID().uuidString).\(ext)")
+        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, targetType, 1, nil) else {
+            throw Problem("Couldn’t prepare that image.")
+        }
+        let destOptions: CFDictionary? = isPhoto
+            ? [kCGImageDestinationLossyCompressionQuality: 0.92] as CFDictionary
+            : nil
+        CGImageDestinationAddImage(dest, cgImage, destOptions)
+        guard CGImageDestinationFinalize(dest) else {
+            try? FileManager.default.removeItem(at: url)
+            throw Problem("Couldn’t prepare that image.")
+        }
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        guard size > 0 && size <= maxBytes else {
+            try? FileManager.default.removeItem(at: url)
+            throw Problem("This image is too large for the clipboard. Send it as a file.")
+        }
+        return url
+    }
+
+    private func readImageData(from board: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> (Data, String)? {
+        let pngType = NSPasteboard.PasteboardType.png
+        if types.contains(pngType), let data = board.data(forType: pngType), !data.isEmpty {
+            return (data, UTType.png.identifier)
+        }
+        let jpegType = NSPasteboard.PasteboardType(UTType.jpeg.identifier)
+        if types.contains(jpegType), let data = board.data(forType: jpegType), !data.isEmpty {
+            return (data, UTType.jpeg.identifier)
+        }
+        // Prefer compressed formats over TIFF when an app puts both on the pasteboard.
+        let others = types.filter { type in
+            type != pngType && type != jpegType && UTType(type.rawValue)?.conforms(to: .image) == true
+        }
+        for type in others where type != .tiff {
+            if let data = board.data(forType: type), !data.isEmpty {
+                return (data, type.rawValue)
+            }
+        }
+        if types.contains(.tiff), let data = board.data(forType: .tiff), !data.isEmpty {
+            return (data, UTType.tiff.identifier)
+        }
+        return nil
+    }
+
     func updateClipboard() {
-        let shouldRead = features.clipboard && devices.contains { $0.share.clipboard && $0.receives.contains("clipboard") }
-            && UserDefaults.standard.bool(forKey: "autoCopy")
+        let shouldRead = features.clipboard && devices.contains {
+            $0.share.clipboard && ($0.receives.contains("clipboard") || $0.receives.contains("clipboard_image"))
+        } && UserDefaults.standard.bool(forKey: "autoCopy")
         guard shouldRead else {
             clipboardTimer?.invalidate()
             clipboardTimer = nil
@@ -288,11 +432,34 @@ final class Client: ObservableObject {
         let revision = board.changeCount
         guard lastCopy != revision else { return }
         lastCopy = revision
+        let types = board.types ?? []
         let privateTypes = ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType",
                             "org.nspasteboard.AutoGeneratedType", "com.agilebits.onepassword"]
-        guard !privateTypes.contains(where: { board.types?.contains(.init($0)) == true }),
-              let text = board.string(forType: .string), board.changeCount == revision, canSync(text) else { return }
-        run { try $0.perform(.clipboard(text, nil, explicit: false)) }
+        guard !privateTypes.contains(where: { types.contains(.init($0)) }) else { return }
+        let text = board.string(forType: .string)
+        if let text, board.changeCount == revision, canSync(text) {
+            run { try $0.perform(.clipboard(text, nil, explicit: false)) }
+        }
+        let wantsImages = devices.contains { $0.share.clipboard && $0.receives.contains("clipboard_image") }
+        guard wantsImages, !types.contains(.fileURL) else { return }
+        if let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !isImageAddress(text) {
+            return
+        }
+        guard let raw = readImageData(from: board, types: types), board.changeCount == revision else { return }
+        Task {
+            let fileTask = Task.detached(priority: .utility) {
+                try Self.writeClipboardImageFile(data: raw.0, typeIdentifier: raw.1, maxBytes: Self.autoImageLimit)
+            }
+            guard let url = try? await fileTask.value else { return }
+            if let engine = self.engine {
+                self.worker.async {
+                    defer { try? FileManager.default.removeItem(at: url) }
+                    try? engine.perform(.clipboardImage(url.path, nil, explicit: false))
+                }
+            } else {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
     }
 
     // Returns what went wrong. Waking a phone can take a minute, so other requests go on meanwhile.
@@ -305,19 +472,57 @@ final class Client: ObservableObject {
     }
 
     func sendClipboard(to ids: [String]? = nil) {
-        guard let text = NSPasteboard.general.string(forType: .string), canSync(text) else {
-            error("Copy some text first. Selo skips invitations and text over 256 KB.")
+        guard let engine else { return }
+        let board = NSPasteboard.general
+        let types = board.types ?? []
+        let text = board.string(forType: .string)
+        let validText = text.flatMap { canSync($0) ? $0 : nil }
+        let targetDevices = ids.map { idList in devices.filter { idList.contains($0.id) } } ?? devices
+        let imageTargets = targetDevices.filter { $0.receives.contains("clipboard_image") }
+        let image = !types.contains(.fileURL) ? readImageData(from: board, types: types) : nil
+        let hasText = text.map { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? false
+        let wantsImage = image != nil && (!hasText || isImageAddress(text ?? ""))
+        if validText == nil && !wantsImage {
+            if imageTargets.isEmpty {
+                error("Copy some text first. Selo skips invitations and text over 256 KB.")
+            } else {
+                error("Copy some text or an image first. Selo skips invitations and text over 256 KB.")
+            }
             return
         }
-        guard let engine else { return }
-        let expected = ids?.count ?? devices.count
+        if validText == nil && wantsImage && imageTargets.isEmpty {
+            if let one = targetDevices.first, targetDevices.count == 1 {
+                error("\(one.name) doesn’t accept copied images right now")
+            } else {
+                error("None of your devices can receive copied images right now")
+            }
+            return
+        }
+        let expectedText = ids?.count ?? devices.count
+        let expectedImage = ids?.count ?? imageTargets.count
         flash("Sending clipboard…")
         // Waiting for offline devices must not block cancellation or incoming events.
         Task {
             do {
-                let count = try await Task.detached {
-                    try engine.call(.clipboard(text, ids, explicit: true), as: UInt32.self)
-                }.value
+                var count: UInt32 = 0
+                var expected = expectedText
+                if let validText {
+                    count = try await Task.detached {
+                        try engine.call(.clipboard(validText, ids, explicit: true), as: UInt32.self)
+                    }.value
+                }
+                if wantsImage, let image, !imageTargets.isEmpty {
+                    expected = expectedImage
+                    count = try await Task.detached(priority: .userInitiated) {
+                        let url = try Self.writeClipboardImageFile(
+                            data: image.0,
+                            typeIdentifier: image.1,
+                            maxBytes: Self.maxImageLimit
+                        )
+                        defer { try? FileManager.default.removeItem(at: url) }
+                        return try engine.call(.clipboardImage(url.path, ids, explicit: true), as: UInt32.self)
+                    }.value
+                }
                 flash(count == expected ? "Clipboard sent" : "Clipboard sent to \(count) of \(expected) devices")
             } catch { self.error(message(error)) }
         }

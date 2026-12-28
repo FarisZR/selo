@@ -69,7 +69,8 @@ simulator builds can run with private storage when groups are unavailable.
 - Long-press the app icon to send to a paired device. Add Selo’s **Send
   clipboard** action to Shortcuts for use in Control Center. Automatic reads
   on open are opt-in because iOS may ask for paste access and copied secrets
-  cannot always be distinguished from ordinary text.
+  cannot always be distinguished from ordinary text. Both text and images are
+  supported (up to 16 MiB automatically, 64 MiB manually).
 - Under **Settings**, rename the device, set a relay server, review notification
   access and choose what to share. Select a device and open **Notification
   apps** to filter incoming alerts by app. Selo remembers names and choices
@@ -104,5 +105,5 @@ Run `ios/test.sh` on Linux with Swift 6 and Rust installed. It builds the
 host archive, generates Swift bindings, starts two real engines and checks
 pairing, preferences, exclusive access to a shared identity, delivering an
 import after the first session stops, preserving same-name downloads, clearing
-history, sending text, clipboard confirmation, notification filters, unpairing
+history, sending text, clipboard text and images, notification filters, unpairing
 and one-time file and text transfers.

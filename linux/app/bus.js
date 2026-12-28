@@ -289,6 +289,18 @@ export class SeloClient {
         );
     }
 
+    async pushClipboardImageTo(deviceIds, bytes) {
+        await this._call(
+            IFACE_NAME,
+            'PushClipboardImageTo',
+            GLib.Variant.new_tuple([
+                new GLib.Variant('as', deviceIds),
+                GLib.Variant.new_from_bytes(new GLib.VariantType('ay'), bytes, true),
+            ]),
+            null
+        );
+    }
+
     async getClipboard() {
         const reply = await this._call(
             IFACE_NAME,

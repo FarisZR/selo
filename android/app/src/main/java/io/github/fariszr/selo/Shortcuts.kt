@@ -108,7 +108,7 @@ object Shortcuts {
                 connected = false,
                 versionNote = "",
                 share = Features(clipboard = true, notifications = true, calls = true),
-                receives = Core.CONTENT, // Until the engine knows better.
+                receives = Core.BASIC_CONTENT, // Until the engine knows better.
             )
         }
     }

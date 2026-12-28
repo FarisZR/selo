@@ -114,6 +114,16 @@ pub struct ClipboardEvent {
 }
 
 #[derive(uniffi::Record)]
+pub struct ClipboardImageEvent {
+    pub device_id: String,
+    pub device_name: String,
+    /// The engine removes this file once something newer arrives.
+    pub path: String,
+    /// "image/png" or "image/jpeg".
+    pub mime: String,
+}
+
+#[derive(uniffi::Record)]
 pub struct RemoteNotification {
     pub id: String,
     pub dismiss_id: Option<String>,
@@ -184,6 +194,7 @@ pub trait Listener: Send + Sync {
     fn on_wake_key_changed(&self);
     fn on_transfer(&self, transfer: Transfer);
     fn on_clipboard(&self, event: ClipboardEvent);
+    fn on_clipboard_image(&self, event: ClipboardImageEvent);
     fn on_notification(&self, event: NotificationEvent);
     /// One of our notifications was dismissed on another device.
     fn on_notification_dismissed(&self, device_id: String, id: String);
@@ -206,6 +217,12 @@ fn dispatch(listener: &dyn Listener, event: Event) {
         Event::WakeKeyChanged => listener.on_wake_key_changed(),
         Event::Transfer(t) => listener.on_transfer((*t).clone().into()),
         Event::Clipboard(e) => listener.on_clipboard(e.into()),
+        Event::ClipboardImage(e) => listener.on_clipboard_image(ClipboardImageEvent {
+            device_id: e.peer.to_string(),
+            device_name: e.peer_name,
+            path: e.path.to_string_lossy().into_owned(),
+            mime: e.mime.into(),
+        }),
         Event::Notification(e) => listener.on_notification(NotificationEvent {
             device_id: e.peer.to_string(),
             device_name: e.peer_name,
@@ -501,6 +518,34 @@ impl Selo {
         let count = self
             .runtime
             .block_on(self.engine.send_clipboard_now(text, ids, explicit))?;
+        Ok(u32::try_from(count).unwrap_or(u32::MAX))
+    }
+
+    /// Like [`Selo::set_clipboard`], for a file with a PNG or JPEG image. It is only
+    /// needed until this returns.
+    pub fn set_clipboard_image(
+        &self,
+        path: String,
+        devices: Option<Vec<String>>,
+        explicit: bool,
+    ) -> Result<()> {
+        let ids = devices.as_deref().map(parse_ids).transpose()?;
+        let image = engine::read_clipboard_image(path.as_ref())?;
+        let _guard = self.runtime.enter();
+        Ok(self.engine.set_clipboard_image(image, ids, explicit)?)
+    }
+
+    /// Like [`Selo::push_clipboard_now`], for a file with a PNG or JPEG image.
+    pub fn push_clipboard_image_now(
+        &self,
+        path: String,
+        devices: Option<Vec<String>>,
+        explicit: bool,
+    ) -> Result<u32> {
+        let ids = devices.as_deref().map(parse_ids).transpose()?;
+        let image = engine::read_clipboard_image(path.as_ref())?;
+        let sending = self.engine.send_clipboard_image_now(image, ids, explicit);
+        let count = self.runtime.block_on(sending)?;
         Ok(u32::try_from(count).unwrap_or(u32::MAX))
     }
 

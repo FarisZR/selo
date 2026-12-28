@@ -255,6 +255,11 @@ impl Engine {
                 tokio::spawn(inner.clone().run_outgoing(job));
             }
         }
+        if inner.config.kind.mobile() {
+            inner.remember_image();
+        } else {
+            inner.discard_images(None);
+        }
         tokio::spawn(inner.clone().accept_loop());
         // An update can bring something that the others should start to send.
         inner.announce_list();
@@ -1376,7 +1381,9 @@ impl Inner {
                     _ = tokio::time::sleep(IDLE_LINK / 2), if expire_idle => {
                         if this.is_transferring(&id) {
                             idle_since = Instant::now();
-                        } else if idle_since.elapsed() > IDLE_LINK {
+                        } else if idle_since.elapsed() > IDLE_LINK
+                            && this.pending.load(Ordering::Relaxed) == 0
+                        {
                             conn.close(proto::CLOSE_NORMAL, b"idle");
                         }
                     }
@@ -1460,6 +1467,7 @@ impl Inner {
                 self.on_clipboard(id, item, false);
                 acknowledge(&mut send).await?;
             }
+            Msg::ClipboardImage(image) => self.receive_image(id, send, recv, image).await?,
             Msg::Notification(notification) => {
                 self.on_notification(id, notification);
                 acknowledge(&mut send).await?;
@@ -3080,5 +3088,89 @@ mod tests {
         assert!(a.transfers().is_empty());
         a.shutdown().await;
         b.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_slow_image_does_not_replace_newer_text() {
+        let (a, b, _home) = paired_engines(crate::DeviceKind::Laptop).await;
+        b.set_receivable(&[content::CLIPBOARD_IMAGE], true);
+        let conn = a.inner.link(b.id(), false).await.unwrap();
+        let image = b"\x89PNG\r\n\x1a\n and so on";
+        let header = |mime: &str| {
+            serde_json::from_value::<Msg>(serde_json::json!({
+                "type": "clipboard_image", "mime": mime, "size": image.len(), "timestamp_ms": 1,
+            }))
+            .unwrap()
+        };
+        let offer = async |mime| {
+            let (mut send, mut recv) = conn.open_bi().await.unwrap();
+            proto::write_msg(&mut send, &header(mime)).await.unwrap();
+            let answer = proto::read_msg(&mut recv).await.unwrap();
+            (send, recv, answer)
+        };
+        let mut events = b.events();
+        let (mut send, mut recv, answer) = offer("image/png").await;
+        assert!(matches!(answer, Msg::Accept { .. }), "{answer:?}");
+        assert_eq!(
+            a.send_clipboard_now("newer".into(), None, true)
+                .await
+                .unwrap(),
+            1
+        );
+        send.write_all(image).await.unwrap();
+        // The text has the later timestamp, unlike one that came with it.
+        assert!(matches!(proto::read_msg(&mut recv).await, Ok(Msg::Ack)));
+        while let Ok(event) = events.try_recv() {
+            assert!(!matches!(event, Event::ClipboardImage(_)));
+        }
+        let left = std::fs::read_dir(b.inner.images_dir()).unwrap().count();
+        assert_eq!(left, 0);
+
+        // A type from a newer version, and bytes that are not what they claim.
+        let (.., answer) = offer("image/avif").await;
+        assert!(matches!(answer, Msg::Reject { .. }), "{answer:?}");
+        let (mut send, mut recv, _) = offer("image/png").await;
+        send.write_all(&vec![0; image.len()]).await.unwrap();
+        let answer = proto::read_msg(&mut recv).await.unwrap();
+        assert!(matches!(answer, Msg::Reject { .. }), "{answer:?}");
+        assert!(conn.close_reason().is_none());
+        a.shutdown().await;
+        b.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn only_a_requested_image_wakes_a_phone() {
+        let (a, phone, _home) = paired_engines(crate::DeviceKind::Phone).await;
+        let id = phone.id();
+        // A push shows as a connection here.
+        let push = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        push.set_nonblocking(true).unwrap();
+        {
+            let mut store = a.inner.store.lock().unwrap();
+            let peer = store.peer_mut(&id).unwrap();
+            peer.receives = Some([content::CLIPBOARD_IMAGE.into()].into());
+            let url = format!("https://{}/", push.local_addr().unwrap());
+            peer.wake = Some(wake::target_for_test(url));
+        }
+        phone.shutdown().await;
+        while a.inner.live(&id).is_some() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let send = |byte, explicit| {
+            let image = [b"\x89PNG\r\n\x1a\n".as_slice(), &[byte]].concat();
+            a.set_clipboard_image(image, None, explicit).unwrap();
+        };
+        send(1, false);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(push.accept().is_err());
+        send(2, true);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while push.accept().is_err() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the phone was not woken");
+        a.shutdown().await;
     }
 }

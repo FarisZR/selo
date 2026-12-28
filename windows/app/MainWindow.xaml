@@ -89,7 +89,7 @@
                                     <Border Style="{StaticResource Row}" Padding="10">
                                         <DockPanel>
                                             <Button DockPanel.Dock="Right" Content="Sharing" Click="ShowSharing" Margin="6,0,0,0"/>
-                                            <Button DockPanel.Dock="Right" Content="Clipboard" Click="SendClipboard" ToolTip="Send clipboard text now"/>
+                                            <Button DockPanel.Dock="Right" Content="Clipboard" Click="SendClipboard" ToolTip="Send clipboard now"/>
                                             <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Margin="0,0,8,0"
                                                     Background="Transparent" BorderThickness="0" Click="SendToDevice"
                                                     AutomationProperties.Name="{Binding Name, StringFormat=Send to {0}}"
@@ -188,7 +188,7 @@
                             <TextBox x:Name="DeviceName" MaxLength="80" AutomationProperties.Name="Device name"/>
                         </DockPanel>
                         <TextBlock Text="Sharing" Style="{StaticResource Section}"/>
-                        <CheckBox x:Name="AutoClipboard" Content="Sync copied text automatically" Click="SaveFeatures"/>
+                        <CheckBox x:Name="AutoClipboard" Content="Sync clipboard automatically" Click="SaveFeatures"/>
                         <CheckBox x:Name="Mirror" Content="Show phone notifications" Click="SaveFeatures"/>
                         <CheckBox x:Name="Alerts" Content="Show phone calls" Click="SaveFeatures"/>
                         <CheckBox x:Name="Mute" Content="Mute this PC and pause media during calls" Click="SaveMute"/>

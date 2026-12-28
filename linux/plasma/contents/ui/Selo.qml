@@ -40,6 +40,12 @@ Item {
         });
         // An older service does not know this one.
         call("DeviceBatteries", "()", [], found => batteries = found, () => batteries = {});
+        call("DeviceReceives", "()", [], names => receives = names, () => receives = {});
+    }
+
+    property var receives: ({})
+    function takesImages(id) {
+        return Array.from(receives[id] ?? [], String).includes("clipboard_image");
     }
 
     function send(ids, urls) {
@@ -82,6 +88,9 @@ Item {
             root.error = "";
             if (registered) {
                 root.refreshDevices();
+                // Klipper only offers copied text here. The service handles
+                // images, except in an X11 session.
+                root.call("UseWaylandClipboard", "()", [], null, () => {});
                 root.call("ListTransfers", "()", [], rows => rows.forEach(t => root.updateTransfer(t)));
             }
         }

@@ -10,7 +10,7 @@ use anyhow::{Result, ensure};
 use qrcode::{Color, QrCode};
 use selo_engine::{
     Config, DeviceKind, Direction, EndpointId, Engine, Event, Features, Network,
-    NotificationAction, Phase, Transfer, content,
+    NotificationAction, Phase, Transfer, content, read_clipboard_image,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -66,6 +66,11 @@ enum Command {
     },
     Clipboard {
         text: String,
+        peer: Option<EndpointId>,
+        manual: bool,
+    },
+    ClipboardImage {
+        path: PathBuf,
         peer: Option<EndpointId>,
         manual: bool,
     },
@@ -152,6 +157,15 @@ async fn command(engine: &Engine, body: &[u8]) -> Result<Value> {
                 return Ok(json!(count));
             }
             engine.set_clipboard(text, None, false)?;
+        }
+        ClipboardImage { path, peer, manual } => {
+            let targets = peer.map(|p| vec![p]);
+            let image = read_clipboard_image(&path)?;
+            let count = engine
+                .send_clipboard_image_now(image, targets, manual)
+                .await?;
+            ensure!(!manual || count > 0, "No device received the clipboard");
+            return Ok(json!(count));
         }
         PairCode => {
             let result = code(&engine.start_pairing().await?, None);
@@ -244,6 +258,9 @@ fn event(engine: &Engine, message: Event) -> Option<Value> {
         Event::RelayWarning(message) => json!({"event":"warning", "message":message}),
         Event::Transfer(t) => json!({"event":"transfer", "transfer":transfer(&t)}),
         Event::Clipboard(c) => json!({"event":"clipboard", "peer":c.peer, "text":c.item.text}),
+        Event::ClipboardImage(c) => {
+            json!({"event":"clipboardImage", "peer":c.peer, "path":c.path, "mime":c.mime})
+        }
         Event::Notification(n) => {
             json!({"event":"notification", "peer":n.peer, "name":n.peer_name, "item":n.notification})
         }
@@ -267,7 +284,7 @@ async fn run(options: Options, callback: Emit) -> Result<()> {
         download_dir: options.downloads,
         default_name: options.name,
         kind: options.kind,
-        receives: (content::BASIC.into_iter().chain([content::BATTERY]))
+        receives: (content::BASIC.into_iter().chain([content::BATTERY, content::CLIPBOARD_IMAGE]))
             .map(Into::into)
             .collect(),
         resident: true,
@@ -286,7 +303,7 @@ async fn run(options: Options, callback: Emit) -> Result<()> {
     let commands = async {
         while let Some((id, bytes)) = rx.recv().await {
             // Waking another device can take a minute. Nothing else waits for that.
-            let slow = matches!(serde_json::from_slice(&bytes), Ok(Command::Act { .. }));
+            let slow = matches!(serde_json::from_slice(&bytes), Ok(Command::Act { .. } | Command::ClipboardImage { .. }));
             let engine = engine.clone();
             let work = async move {
                 let result = match command(&engine, &bytes).await {

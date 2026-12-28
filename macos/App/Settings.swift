@@ -58,7 +58,7 @@ struct Preferences: View {
                     Text("To change sharing for one device, use its menu in the sidebar.")
                 }
                 Section {
-                    Toggle("Automatically send copied text", isOn: $autoCopy)
+                    Toggle("Automatically send clipboard", isOn: $autoCopy)
                         .disabled(!client.features.clipboard)
                         .onChange(of: autoCopy) { client.updateClipboard() }
                     Toggle("Mute this Mac during calls", isOn: $mute)

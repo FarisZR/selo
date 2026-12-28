@@ -276,7 +276,7 @@ fun SetupSheet(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 SetupPermissionCard(
                     title = "Automatic clipboard",
-                    subtitle = "Enable Selo automatic clipboard in Accessibility to send copied text from other apps. Text marked sensitive stays here.",
+                    subtitle = "Enable Selo automatic clipboard in Accessibility to send what you copy in other apps. Anything marked sensitive stays here.",
                     done = state.automaticClipboard,
                     doneLabel = "On",
                     actionLabel = "Set up",

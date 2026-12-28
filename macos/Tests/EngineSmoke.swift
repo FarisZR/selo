@@ -20,6 +20,13 @@ enum EngineSmoke {
         precondition(!canSync("selo://receive/secret"))
         precondition(!canSync(String(repeating: "é", count: 140_000)))
         precondition(canSync("مساء الخير"))
+        precondition(isImageAddress("https://example.com/photo.jpg"))
+        precondition(isImageAddress("file:///tmp/pic.png"))
+        precondition(!isImageAddress("hello world"))
+        let samplePng = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 9, 8, 7, 6])
+        precondition(clipboardImageMime(samplePng) == "image/png")
+        precondition(clipboardImageMime(Data([0xFF, 0xD8, 0xFF, 0xE0])) == "image/jpeg")
+        precondition(clipboardImageMime(Data("GIF89a".utf8)) == nil)
 
         let files = FileManager.default
         let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -28,12 +35,13 @@ enum EngineSmoke {
             let data = root.appendingPathComponent(name)
             return try Selo.start(dataDir: data.path, downloadDir: data.appendingPathComponent("Downloads").path,
                                   defaultName: name, kind: .laptop,
-                                  receives: ["file", "text", "clipboard", "notification", "call", "notification_action"],
+                                  receives: ["file", "text", "clipboard", "clipboard_image", "notification", "call", "notification_action"],
                                   listener: events)
         }
         let notified = DispatchSemaphore(value: 0)
         let called = DispatchSemaphore(value: 0)
         let dismissed = DispatchSemaphore(value: 0)
+        let copiedImage = DispatchSemaphore(value: 0)
         let macEvents = CommandEvents(), phoneEvents = CommandEvents()
         var mac = try start("Mac", Events {
             macEvents.accept($0)
@@ -49,7 +57,14 @@ enum EngineSmoke {
         defer { mac.stop() }
         var phone = try start("Phone", Events {
             phoneEvents.accept($0)
-            if case .dismissed(_, "message-1") = $0 { dismissed.signal() }
+            switch $0 {
+            case .dismissed(_, "message-1"): dismissed.signal()
+            case .clipboardImage(let event) where event.mime == "image/png":
+                if (try? Data(contentsOf: URL(fileURLWithPath: event.path))) == samplePng {
+                    copiedImage.signal()
+                }
+            default: break
+            }
         })
         defer { phone.stop() }
         func cli(_ arguments: String...) throws -> String {
@@ -128,6 +143,13 @@ enum EngineSmoke {
 
         _ = try phone.pushClipboardNow(text: "Clipboard", devices: [id], explicit: true)
         try wait("clipboard") { mac.latestClipboard()?.text == "Clipboard" }
+        let imageFile = root.appendingPathComponent("clip.png")
+        try samplePng.write(to: imageFile)
+        let imageSession = AgentSession(mac) { _ in }
+        let imageRemote = Remote { try imageSession.reply($0) }
+        let imageCount = try imageRemote.call(.clipboardImage(imageFile.path, [peer.id], explicit: true), as: UInt32.self)
+        imageSession.close()
+        precondition(imageCount == 1 && copiedImage.wait(timeout: .now() + 10) == .success)
         _ = try cli("notifications", "-d", "Phone", "--all", "off")
         let filter = try cli("notifications", "--app", "chat", "on")
         precondition(filter.contains("New apps: off") && filter.contains("on  chat"))

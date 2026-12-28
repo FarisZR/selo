@@ -7,6 +7,7 @@ enum Event: Codable, Sendable {
     case paired(Device)
     case transfer(Transfer)
     case clipboard(ClipboardEvent)
+    case clipboardImage(ClipboardImageEvent)
     case notification(NotificationEvent)
     case dismissed(String, String)
     case call(CallEvent)
@@ -23,6 +24,7 @@ final class Events: Listener {
     func onRelayWarning(message: String) { emit(.warning(message)) }
     func onTransfer(transfer: Transfer) { emit(.transfer(transfer)) }
     func onClipboard(event: ClipboardEvent) { emit(.clipboard(event)) }
+    func onClipboardImage(event: ClipboardImageEvent) { emit(.clipboardImage(event)) }
     func onNotification(event: NotificationEvent) { emit(.notification(event)) }
     func onNotificationDismissed(deviceId: String, id: String) { emit(.dismissed(deviceId, id)) }
     // A Mac has no notifications of its own to share, so nobody asks.
@@ -50,4 +52,19 @@ func canSync(_ text: String) -> Bool {
     let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
     return !value.isEmpty && text.utf8.count <= 256 * 1024
         && !value.contains("selo://pair/") && !value.contains("selo://receive/")
+}
+
+func isImageAddress(_ text: String) -> Bool {
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let prefixes = ["http://", "https://", "file://", "data:"]
+    return prefixes.contains(where: { trimmed.hasPrefix($0) })
+        && !trimmed.contains(where: \.isWhitespace)
+}
+
+func clipboardImageMime(_ data: Data) -> String? {
+    let png: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+    let jpeg: [UInt8] = [0xFF, 0xD8, 0xFF]
+    if data.starts(with: png) { return "image/png" }
+    if data.starts(with: jpeg) { return "image/jpeg" }
+    return nil
 }

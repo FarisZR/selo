@@ -141,6 +141,18 @@ fn expand<const N: usize>(prk: &hkdf::Prk, info: &[&[u8]]) -> Result<[u8; N]> {
 }
 
 #[cfg(test)]
+pub(crate) fn target_for_test(url: String) -> WakeTarget {
+    use p256::elliptic_curve::sec1::ToSec1Point;
+    let public = p256::SecretKey::from_slice(&[7; 32]).unwrap().public_key();
+    WakeTarget {
+        url,
+        p256dh: B64.encode(public.to_sec1_point(false).as_bytes()),
+        auth: B64.encode(&[9; 16]),
+        vapid_pkcs8: generate_vapid().unwrap(),
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn encrypt_for_test(target: &WakeTarget, plaintext: &[u8]) -> Result<Vec<u8>> {
     encrypt(target, plaintext)
 }

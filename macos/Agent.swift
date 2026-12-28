@@ -31,7 +31,7 @@ final class Agent: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
                 dataDir: URL.applicationSupportDirectory.appending(path: "Selo").path,
                 downloadDir: URL.downloadsDirectory.appending(path: "Selo").path,
                 defaultName: Host.current().localizedName ?? "Mac", kind: .laptop,
-                receives: ["file", "text", "clipboard", "notification", "call", "battery"],
+                receives: ["file", "text", "clipboard", "clipboard_image", "notification", "call", "battery"],
                 listener: Events { [weak service] event in
                     // Here and not in the app, which may have been quit.
                     if case .transfer(let item) = event, let link = item.link.flatMap({ URL(string: $0) }) {

@@ -82,6 +82,13 @@ if (child)
     var clip = await Expect("clipboard");
     Check(clip.GetProperty("text").GetString() == "pc copy", "Automatic clipboard");
     await engine.Request(new { op = "clipboard", text = "phone copy", manual = true, peer = pc.Id });
+    var clipImage = await Expect("clipboardImage");
+    Check(clipImage.GetProperty("mime").GetString() == "image/png"
+        && File.ReadAllBytes(clipImage.GetProperty("path").GetString()!).SequenceEqual(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3 }),
+        "Automatic clipboard image");
+    var jpgPath = Path.Combine(dir, "phone.jpg");
+    File.WriteAllBytes(jpgPath, [0xFF, 0xD8, 0xFF, 0xE0, 4, 5, 6]);
+    await engine.Request(new { op = "clipboardImage", path = jpgPath, manual = true, peer = pc.Id });
     var folder = Path.Combine(dir, "Photos");
     Directory.CreateDirectory(folder);
     File.WriteAllText(Path.Combine(folder, "file ١.txt"), "contents");
@@ -109,12 +116,19 @@ try
     var pair = await MakeCode("pairCode");
     await phone.StandardInput.WriteLineAsync(pair.Link);
     var peer = await Paired();
-    Check(peer.Kind == "phone" && peer.Share.Clipboard, "Missing phone features");
+    Check(peer.Kind == "phone" && peer.Share.Clipboard && peer.Receives.Contains("clipboard_image"), "Missing phone features");
     await Expect("peers", m => m.GetProperty("peers")[0].Deserialize<Peer>(json)!.Status
         == "Connected · Battery 42%, charging");
     await engine.Request(new { op = "clipboard", text = "pc copy", manual = false });
     var clip = await Expect("clipboard");
     Check(clip.GetProperty("text").GetString() == "phone copy", "Explicit clipboard");
+    var pngPath = Path.Combine(dir, "pc.png");
+    File.WriteAllBytes(pngPath, [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3]);
+    await engine.Request(new { op = "clipboardImage", path = pngPath, manual = false });
+    var clipImage = await Expect("clipboardImage");
+    Check(clipImage.GetProperty("mime").GetString() == "image/jpeg"
+        && File.ReadAllBytes(clipImage.GetProperty("path").GetString()!).SequenceEqual(new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 4, 5, 6 }),
+        "Explicit clipboard image");
     var file = await Received();
     Check(file.CanReveal && file.Count == 1 && File.ReadAllText(Path.Combine(file.Saved.Single(), "file ١.txt")) == "contents", "Received folder");
     await phone.WaitForExitAsync(token);

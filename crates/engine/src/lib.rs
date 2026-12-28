@@ -26,7 +26,9 @@ use std::{collections::BTreeSet, path::PathBuf, sync::Arc};
 
 use tokio::sync::mpsc;
 
-pub use continuity::{decode_wake_payload, dispatch_inline, wake_sender};
+pub use continuity::{
+    MAX_CLIPBOARD_IMAGE, decode_wake_payload, dispatch_inline, read_clipboard_image, wake_sender,
+};
 pub use engine::{Engine, needs_sync, queued_for_anyone, wake_is_ready_notice};
 pub use files::{Source, spool};
 pub use iroh::{EndpointId, RelayUrl};
@@ -150,6 +152,16 @@ pub struct ClipboardEvent {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClipboardImageEvent {
+    pub peer: EndpointId,
+    pub peer_name: String,
+    /// Stays until something else arrives for the clipboard.
+    pub path: PathBuf,
+    /// "image/png" or "image/jpeg".
+    pub mime: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotificationEvent {
     pub peer: EndpointId,
     pub peer_name: String,
@@ -191,6 +203,7 @@ pub enum Event {
     RelayWarning(String),
     Transfer(Arc<Transfer>),
     Clipboard(ClipboardEvent),
+    ClipboardImage(ClipboardImageEvent),
     Notification(NotificationEvent),
     /// One of our notifications was dismissed on `peer`.
     NotificationDismissed {

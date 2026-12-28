@@ -205,7 +205,7 @@ fun SettingsSheet(
                 SettingsRow(
                     title = "Automatic clipboard",
                     subtitle = if (automaticClipboard) "On · Send when Android shows a copy preview"
-                    else "Enable Selo automatic clipboard in Accessibility to send text from other apps",
+                    else "Enable Selo automatic clipboard in Accessibility to send what you copy in other apps",
                     onClick = { openClipboardAccess(context) },
                 )
             }

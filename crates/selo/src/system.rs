@@ -48,6 +48,12 @@ pub fn set_marker(path: &Path, present: bool) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Left once a shell has offered to put images on the clipboard. It does so
+/// at every login, but the other devices should not hear about each of those.
+pub fn takes_images() -> PathBuf {
+    config_dir().join("clipboard-images")
+}
+
 pub fn data_dir() -> PathBuf {
     xdg_data_home().join("selo")
 }
