@@ -451,7 +451,7 @@ final class Client: ObservableObject {
         let board = UIPasteboard.general
         guard foreground, ready, lastChange != board.changeCount else { return }
         noteCopy()
-        guard state.features.clipboard, state.devices.contains(where: { $0.share.clipboard }),
+        guard state.features.clipboard, state.devices.contains(where: { $0.share.clipboard && $0.receives.contains("clipboard") }),
               UserDefaults.standard.bool(forKey: "automaticClipboard"), board.hasStrings,
               !board.contains(pasteboardTypes: ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"]),
               let text = board.string, !text.contains("selo://pair/"), !text.contains("selo://receive/"),

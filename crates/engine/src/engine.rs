@@ -1786,10 +1786,25 @@ impl Inner {
     async fn dial_local(self: &Arc<Self>, addr: EndpointAddr) -> Result<Connection> {
         let (direct, mut cleanup) = self.direct_socket().await?;
         let conn = connect(&direct, &addr, ALPN_LINK).await?;
-        self.greet(&conn).await?;
+        self.greet_new(&conn, &mut cleanup.0).await?;
         info!(peer = %conn.remote_id().fmt_short(), "reconnected directly");
-        self.adopt(conn.clone(), cleanup.0.take());
         Ok(conn)
+    }
+
+    async fn greet_new(
+        self: &Arc<Self>,
+        conn: &Connection,
+        direct: &mut Option<Endpoint>,
+    ) -> Result<()> {
+        let told = self.receives();
+        self.greet(conn).await?;
+        self.adopt(conn.clone(), direct.take());
+        // A change is told to every link, and this was not one until now.
+        // Not awaited, because the dial is dropped as soon as there is a link.
+        if self.receives() != told {
+            self.greet_linked();
+        }
+        Ok(())
     }
 
     async fn dial_at(
@@ -1816,8 +1831,7 @@ impl Inner {
                         }
                     }
                 })?;
-            let Err(e) = self.greet(&conn).await else {
-                self.adopt(conn.clone(), None);
+            let Err(e) = self.greet_new(&conn, &mut None).await else {
                 return Ok(conn);
             };
             if !is_not_paired(&conn) {
@@ -2988,14 +3002,25 @@ mod tests {
         });
         assert_eq!(greet(odd).await, ["file", "org.example.todo"]);
         let many: serde_json::Map<_, _> = (0..5000)
-            .map(|i| (format!("x{i}"), serde_json::json!({})))
+            .map(|i| format!("a{i}.example"))
+            .chain(["file".into()])
+            .map(|name| (name, serde_json::json!({})))
             .collect();
-        assert_eq!(greet(many.into()).await.len(), 64);
+        let kept = greet(many.into()).await;
+        assert_eq!(kept.len(), 64);
+        assert!(kept.contains(&"file".into()), "ours come first");
         // Anything but a list counts as an older version.
         assert_eq!(greet("all".into()).await.len(), 5);
         assert_eq!(b.peers()[0].kind, crate::DeviceKind::Desktop);
         a.shutdown().await;
         b.shutdown().await;
+    }
+
+    #[test]
+    fn text_cannot_hide_behind_files() {
+        let both = serde_json::json!({"id": "1", "files": [{"path": "a", "size": 1}], "text": "b"});
+        let offer: proto::Offer = serde_json::from_value(both).unwrap();
+        assert_eq!(offer.content(), content::UNKNOWN);
     }
 
     #[test]

@@ -119,7 +119,7 @@ private struct FeatureToggles: View {
         Label {
             VStack(alignment: .leading) {
                 Text(title)
-                if let device, !device.receives.contains(content) {
+                if let device = client.state.devices.first(where: { $0.id == device?.id }), !device.receives.contains(content) {
                     Text("\(device.name) doesn’t accept this right now")
                         .font(.footnote).foregroundStyle(.secondary)
                 }

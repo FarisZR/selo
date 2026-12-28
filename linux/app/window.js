@@ -1428,6 +1428,7 @@ class SeloWindow extends Adw.ApplicationWindow {
         for (const item of items) {
             const row = new Adw.SwitchRow({
                 title: item.title,
+                use_markup: false,
                 subtitle: device.receives?.includes(item.content) === false
                     ? `${device.name} doesn’t accept this right now` : item.subtitle,
                 active: current[item.key],

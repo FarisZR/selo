@@ -192,7 +192,7 @@ struct Sharing: View {
             Label(device.name, systemImage: device.icon).font(.title2.bold()).padding(.top, 20)
             Form {
                 Section("Sharing") {
-                    FeatureToggles(features: $features, device: device) { client.save($0, device: device.id) }
+                    FeatureToggles(features: $features, device: client.devices.first { $0.id == device.id }) { client.save($0, device: device.id) }
                 }
                 Section {
                     HStack {

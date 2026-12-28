@@ -1091,11 +1091,9 @@ async fn a_device_that_was_away_hears_what_changed() {
     let mut list = basic();
     list.push("org.example.todo".into());
     laptop.engine = start_with("Laptop", laptop.home.path(), list).await;
+    eventually("it takes more", || takes("org.example.todo")).await;
     laptop.engine.set_features(Features::default());
-    eventually("the phone knows", || {
-        takes(content::NOTIFICATION) && takes("org.example.todo")
-    })
-    .await;
+    eventually("it is on again", || takes(content::NOTIFICATION)).await;
     // Nor does a peer that never comes back keep a phone busy.
     assert!(!needs_sync(&laptop.data()));
 }

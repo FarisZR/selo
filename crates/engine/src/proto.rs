@@ -117,7 +117,11 @@ pub mod content {
         };
         let names = names.into_iter().filter(|(_, v)| v.is_object());
         let names = names.map(|(name, _)| name).filter(|name| is_name(name));
-        Ok(Some(names.take(MAX_NAMES).collect()))
+        let mut names: Vec<_> = names.collect();
+        // Ours first, so that a long list of others cannot push them out.
+        names.sort_by_key(|name| name.contains('.'));
+        names.truncate(MAX_NAMES);
+        Ok(Some(names.into_iter().collect()))
     }
 }
 
@@ -202,12 +206,11 @@ pub struct Offer {
 
 impl Offer {
     pub fn content(&self) -> &'static str {
-        if !self.files.is_empty() {
-            content::FILE
-        } else if self.text.is_some() {
-            content::TEXT
-        } else {
-            content::UNKNOWN
+        match (self.files.is_empty(), &self.text) {
+            (false, None) => content::FILE,
+            (true, Some(_)) => content::TEXT,
+            // Nobody sends both, and one could hide behind the other.
+            _ => content::UNKNOWN,
         }
     }
 }
