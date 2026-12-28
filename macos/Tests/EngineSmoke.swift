@@ -28,7 +28,8 @@ enum EngineSmoke {
             let data = root.appendingPathComponent(name)
             return try Selo.start(dataDir: data.path, downloadDir: data.appendingPathComponent("Downloads").path,
                                   defaultName: name, kind: .laptop,
-                                  receives: ["file", "text", "clipboard", "notification", "call"], listener: events)
+                                  receives: ["file", "text", "clipboard", "notification", "call", "notification_action"],
+                                  listener: events)
         }
         let notified = DispatchSemaphore(value: 0)
         let called = DispatchSemaphore(value: 0)
@@ -39,6 +40,7 @@ enum EngineSmoke {
             switch $0 {
             case .notification(let event) where event.notification.title == "Hello":
                 precondition(event.notification.id == "test" && event.notification.dismissId == "message-1")
+                precondition(event.notification.buttons.map(\.title) == ["Reply"])
                 notified.signal()
             case .call(let event) where event.call.phase == .ringing: called.signal()
             default: break
@@ -132,9 +134,16 @@ enum EngineSmoke {
         let apps = try mac.notificationApps(device: peer.id)
         precondition(apps.blockNew && apps.apps.first?.enabled == true)
         let message = RemoteNotification(id: "test", dismissId: "message-1", appId: "chat", app: "Chat",
-                                         title: "Hello", text: "Message", timestampMs: 1)
+                                         title: "Hello", text: "Message", timestampMs: 1,
+                                         buttons: [NotificationButton(id: "0", title: "Reply", reply: true)])
         try phone.pushNotification(notification: message, devices: [id])
         precondition(notified.wait(timeout: .now() + 10) == .success)
+        let app = AgentSession(mac) { _ in }
+        do {
+            let reply = NotificationAction(id: "1", notification: "message-1", button: "0", text: "Hi")
+            _ = try app.reply(JSONEncoder().encode(Request.act(peer.id, reply)))
+            throw Failure("A phone without notifications sent a reply")
+        } catch SeloError.Message(let reason) { precondition(reason.hasPrefix("Not sent.")) }
         try mac.dismissNotification(device: peer.id, id: message.dismissId ?? message.id)
         precondition(dismissed.wait(timeout: .now() + 10) == .success)
         phone.pushCall(call: CallAlert(id: "call", caller: "Dana", app: "Phone", phase: .ringing, timestampMs: 1))

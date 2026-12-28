@@ -9,8 +9,8 @@ use std::{
 use anyhow::{Result, ensure};
 use qrcode::{Color, QrCode};
 use selo_engine::{
-    Config, DeviceKind, Direction, EndpointId, Engine, Event, Features, Network, Phase, Transfer,
-    content,
+    Config, DeviceKind, Direction, EndpointId, Engine, Event, Features, Network,
+    NotificationAction, Phase, Transfer, content,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -59,6 +59,10 @@ enum Command {
     Dismiss {
         peer: EndpointId,
         id: String,
+    },
+    Act {
+        peer: EndpointId,
+        action: NotificationAction,
     },
     Clipboard {
         text: String,
@@ -139,6 +143,7 @@ async fn command(engine: &Engine, body: &[u8]) -> Result<Value> {
         Apps { peer } => return Ok(json!(engine.notification_apps(peer)?)),
         App { peer, app, enabled } => engine.set_notification_app(peer, app.as_deref(), enabled)?,
         Dismiss { peer, id } => engine.dismiss_notification(peer, id),
+        Act { peer, action } => engine.act_on_notification(peer, action).await?,
         Clipboard { text, peer, manual } => {
             let targets = peer.map(|p| vec![p]);
             if manual {
@@ -231,6 +236,8 @@ fn snapshot(engine: &Engine) -> Value {
 fn event(engine: &Engine, message: Event) -> Option<Value> {
     Some(match message {
         Event::WakeKeyChanged => return None, // Windows has no push subscription.
+        // This computer's own notifications are not shared.
+        Event::NotificationAction(_) => return None,
         Event::PeersChanged => json!({"event":"peers", "peers":peers(engine)}),
         Event::Paired(p) => json!({"event":"paired", "name":p.name}),
         Event::FeaturesChanged(f) => json!({"event":"features", "features":f}),
@@ -278,11 +285,21 @@ async fn run(options: Options, callback: Emit) -> Result<()> {
     // Keep forwarding events even while waiting for another device to pair.
     let commands = async {
         while let Some((id, bytes)) = rx.recv().await {
-            let result = match command(&engine, &bytes).await {
-                Ok(value) => json!({"value":value}),
-                Err(e) => json!({"error":format!("{e:#}")}),
+            // Waking another device can take a minute. Nothing else waits for that.
+            let slow = matches!(serde_json::from_slice(&bytes), Ok(Command::Act { .. }));
+            let engine = engine.clone();
+            let work = async move {
+                let result = match command(&engine, &bytes).await {
+                    Ok(value) => json!({"value":value}),
+                    Err(e) => json!({"error":format!("{e:#}")}),
+                };
+                emit(callback, id, result);
             };
-            emit(callback, id, result);
+            if slow {
+                tokio::spawn(work);
+            } else {
+                work.await;
+            }
         }
     };
     let forward = async {
@@ -346,7 +363,7 @@ pub unsafe extern "C" fn selo_post(id: i32, body: *const c_char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use selo_engine::{CallAlert, CallPhase, RemoteNotification};
+    use selo_engine::{CallAlert, CallPhase, NotificationButton, RemoteNotification, content};
     use std::time::Duration;
     use tokio::sync::broadcast::Receiver;
 
@@ -389,6 +406,7 @@ mod tests {
         let phone = device(&home, "Phone").await;
         let mut events = pc.events();
         let mut replies = phone.events();
+        phone.set_receivable(&[content::NOTIFICATION_ACTION], true);
         phone
             .pair(&pc.start_pairing().await.unwrap())
             .await
@@ -404,6 +422,11 @@ mod tests {
             title: "Alex".into(),
             text: "Hello".into(),
             timestamp_ms: 10,
+            buttons: vec![NotificationButton {
+                id: "0".into(),
+                title: "Reply".into(),
+                reply: true,
+            }],
         });
         let notice = next(&pc, &mut events, "notification").await;
         assert_eq!(notice["peer"], peer.to_string());
@@ -413,6 +436,24 @@ mod tests {
                 .await
                 .unwrap()
         };
+        assert_eq!(
+            notice["item"]["buttons"],
+            json!([{"id":"0", "title":"Reply", "reply":true}])
+        );
+        let action = json!({"id":"1", "notification":"message-1", "button":"0", "text":"Hi"});
+        let answer = async {
+            loop {
+                if let Event::NotificationAction(e) = replies.recv().await.unwrap() {
+                    e.finish(Ok(()));
+                    break e.action.text;
+                }
+            }
+        };
+        let (_, sent) = tokio::join!(
+            request(json!({"op":"act", "peer":peer, "action":action})),
+            answer
+        );
+        assert_eq!(sent.as_deref(), Some("Hi"));
         request(json!({"op":"dismiss", "peer":peer, "id":notice["item"]["dismiss_id"]})).await;
         assert_eq!(
             next(&phone, &mut replies, "dismissed").await["id"],

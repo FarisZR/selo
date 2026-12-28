@@ -101,9 +101,12 @@ public partial class MainWindow
         var notice = new Mirrored(peer, name, item);
         notices.Insert(0, notice);
         UpdateNoticeCount();
+        // Windows shows five buttons, and the last two are ours.
+        var choices = (item.Buttons ?? []).Take(3).Select(b => new Toasts.Choice(b.Title,
+            text => _ = Press(notice, b, text, Guid.NewGuid().ToString()), b.Reply)).ToArray();
         toasts.Show(item.Title.Length == 0 ? "Notification" : item.Title,
             $"{notice.Source}\n{item.Text}", notice.Key, OpenPhone, () => Dismiss(notice),
-            () => SetApp(peer, item.AppId, false));
+            () => SetApp(peer, item.AppId, false), choices);
         if (sharing?.Id == peer) Run(LoadApps);
     }
 
@@ -127,6 +130,54 @@ public partial class MainWindow
         if (!notices.Contains(notice)) return;
         RemoveNotice(notice.Peer, notice.Item.Id);
         Run(async () => await engine.Request(new { op = "dismiss", peer = notice.Peer, id = notice.Item.DismissId ?? notice.Item.Id }));
+    }
+
+    async void PressButton(object sender, RoutedEventArgs e)
+    {
+        var button = (Button)sender;
+        var choice = (NoticeButton)button.DataContext;
+        var box = ((Panel)button.Parent).Children.OfType<TextBox>().Single();
+        var text = choice.Reply ? box.Text : null;
+        // Sending the same text again after a failure is the same reply, not a second one.
+        var id = box.Tag is (string earlier, string sent) && sent == text ? earlier : Guid.NewGuid().ToString();
+        box.Tag = (id, text);
+        button.IsEnabled = false;
+        if (await Press((Mirrored)button.Tag, choice, text, id))
+        {
+            box.Tag = null;
+            if (box.Text == text) box.Clear();
+        }
+        button.IsEnabled = true;
+    }
+
+    /// Presses a button on the device that the notification came from, and says how that went.
+    async Task<bool> Press(Mirrored notice, NoticeButton button, string? text, string id)
+    {
+        if (button.Reply && string.IsNullOrWhiteSpace(text)) return false;
+        var title = notice.Item.Title.Length == 0 ? notice.Source : notice.Item.Title;
+        var key = $"action/{id}";
+        try
+        {
+            var notification = notice.Item.DismissId ?? notice.Item.Id;
+            var request = engine.Request(new { op = "act", peer = notice.Peer,
+                action = new { id, notification, button = button.Id, text } });
+            if (await Task.WhenAny(request, Task.Delay(TimeSpan.FromSeconds(2))) != request)
+                toasts.Show($"Waiting for {notice.Name}", text ?? button.Title, key);
+            await request;
+            toasts.Hide(key);
+            if (text != null) toasts.Show($"Reply to {title} sent", text, key);
+            return true;
+        }
+        catch (Exception error)
+        {
+            if (stopped) return false;
+            Report(error.Message);
+            var retry = new Toasts.Choice("Try again", _ => { var again = Press(notice, button, text, id); });
+            if (text == null) toasts.Show($"{title}: {button.Title}", error.Message, key, choices: retry);
+            else toasts.Show($"Reply to {title}", $"{error.Message}\n{text}", key,
+                choices: [retry, new Toasts.Choice("Copy", _ => Copy(text))]);
+            return false;
+        }
     }
 
     void MuteApp(object sender, RoutedEventArgs e)

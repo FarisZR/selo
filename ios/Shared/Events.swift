@@ -21,6 +21,8 @@ final class Events: Listener {
     func onClipboard(event: ClipboardEvent) { emit(.clipboard(event)) }
     func onNotification(event: NotificationEvent) { emit(.notification(event)) }
     func onNotificationDismissed(deviceId: String, id: String) { emit(.dismissed(deviceId, id)) }
+    // Notifications of other apps are out of reach on iOS, so nobody asks.
+    func onNotificationAction(deviceId: String, action: NotificationAction) -> String? { "This device can’t do that." }
     func onCall(event: CallEvent) { emit(.call(event)) }
 }
 

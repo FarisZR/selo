@@ -5,8 +5,11 @@ private final class Session: NSObject, AgentProtocol {
     init(_ session: AgentSession) { self.session = session }
 
     func request(_ data: Data, reply: @escaping (Data?, String?) -> Void) {
-        do { reply(try session.reply(data), nil) }
-        catch { reply(nil, message(error)) }
+        // XPC delivers one request at a time, and some wait for a sleeping phone.
+        DispatchQueue.global(qos: .userInitiated).async { [session] in
+            do { reply(try session.reply(data), nil) }
+            catch { reply(nil, message(error)) }
+        }
     }
 }
 

@@ -82,6 +82,9 @@ pub mod content {
     pub const NOTIFICATION: &str = "notification";
     pub const CALL: &str = "call";
     pub const BATTERY: &str = "battery";
+    /// Presses of a button on one of this device's own notifications. Only a
+    /// device that can carry them out lists it.
+    pub const NOTIFICATION_ACTION: &str = "notification_action";
     /// What a device takes that sends no list. Those versions are out there,
     /// so this never changes.
     pub const BASIC: [&str; 5] = [FILE, TEXT, CLIPBOARD, NOTIFICATION, CALL];
@@ -250,7 +253,7 @@ impl Features {
         match content {
             content::FILE | content::TEXT => true,
             content::CLIPBOARD => self.clipboard,
-            content::NOTIFICATION => self.notifications,
+            content::NOTIFICATION | content::NOTIFICATION_ACTION => self.notifications,
             content::CALL => self.calls,
             // Without a switch. It says little, and only to one's own devices.
             content::BATTERY => true,
@@ -283,7 +286,51 @@ pub struct RemoteNotification {
     pub title: String,
     pub text: String,
     pub timestamp_ms: u64,
+    /// An extra: a device that does not know them still shows the message.
+    /// The ones that matter most come first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub buttons: Vec<NotificationButton>,
 }
+
+/// A button that a notification has on the device it came from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationButton {
+    pub id: String,
+    pub title: String,
+    /// It takes a text to send.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reply: bool,
+}
+
+/// Presses a button of a notification on the device it came from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationAction {
+    /// Stays the same when trying again, so that a reply is sent only once.
+    pub id: String,
+    /// The `dismiss_id` of the notification, which names one exact message.
+    pub notification: String,
+    pub button: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+impl NotificationAction {
+    pub fn new(
+        notification: &RemoteNotification,
+        button: &NotificationButton,
+        text: Option<String>,
+    ) -> Self {
+        let shown = notification.dismiss_id.as_ref();
+        Self {
+            id: crate::engine::new_id(),
+            notification: shown.unwrap_or(&notification.id).clone(),
+            button: button.id.clone(),
+            text,
+        }
+    }
+}
+
+pub const MAX_BUTTONS: usize = 5;
 
 impl RemoteNotification {
     pub fn clamped(mut self) -> Self {
@@ -302,6 +349,10 @@ impl RemoteNotification {
         clamp(&mut self.app, 80);
         clamp(&mut self.title, 200);
         clamp(&mut self.text, 1000);
+        self.buttons.truncate(MAX_BUTTONS);
+        for button in &mut self.buttons {
+            clamp(&mut button.title, 40);
+        }
         self
     }
 }
@@ -392,6 +443,7 @@ pub enum Msg {
     NotificationDismiss {
         id: String,
     },
+    NotificationAction(NotificationAction),
     Call(CallAlert),
     Battery(Battery),
     /// From a newer version, which should hear that we do not take it.
@@ -411,6 +463,7 @@ impl Msg {
             Self::Offer(offer) => Some(offer.content()),
             Self::Clipboard(_) => Some(content::CLIPBOARD),
             Self::Notification(_) => Some(content::NOTIFICATION),
+            Self::NotificationAction(_) => Some(content::NOTIFICATION_ACTION),
             Self::Call(_) => Some(content::CALL),
             Self::Battery(_) => Some(content::BATTERY),
             Self::Unknown => Some(content::UNKNOWN),

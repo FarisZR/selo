@@ -9,7 +9,10 @@ namespace Selo;
 
 sealed class Toasts
 {
-    record Entry(string Key, string Tag, Action Open, Action? Dismiss, Action? Mute);
+    /// Gets the typed text if it is a reply.
+    public record Choice(string Title, Action<string?> Run, bool Reply = false);
+
+    record Entry(string Key, string Tag, Action Open, Action? Dismiss, Action? Mute, Choice[] Choices);
     readonly Dictionary<string, Entry> shown = new();
     readonly Dispatcher dispatcher;
     readonly Action open;
@@ -25,25 +28,41 @@ sealed class Toasts
         this.balloon = balloon;
         try
         {
-            ToastNotificationManagerCompat.OnActivated += args => dispatcher.InvokeAsync(() => Activate(args.Argument));
+            ToastNotificationManagerCompat.OnActivated += args =>
+            {
+                var text = args.UserInput.TryGetValue("reply", out var typed) ? typed as string : null;
+                dispatcher.InvokeAsync(() => Activate(args.Argument, text));
+            };
             notifier = ToastNotificationManagerCompat.CreateToastNotifier();
         }
         catch (Exception) { report("Using system tray alerts. Manage phone notifications in Selo."); }
     }
 
     public void Show(string title, string body, string? key = null, Action? clicked = null,
-        Action? dismiss = null, Action? mute = null)
+        Action? dismiss = null, Action? mute = null, params Choice[] choices)
     {
         if (notifier == null) { balloon(title, body); return; }
         var tag = Guid.NewGuid().ToString("N")[..16];
         key ??= tag;
         Hide(key);
         if (shown.Count >= 200) Hide(shown.Keys.First());
-        var entry = new Entry(key, tag, clicked ?? open, dismiss, mute);
+        var entry = new Entry(key, tag, clicked ?? open, dismiss, mute, choices);
         try
         {
             // Keep remote IDs, notification contents and file paths out of activation arguments.
             var builder = new ToastContentBuilder().AddArgument("tag", tag).AddText(title).AddText(body);
+            var hasInput = false;
+            for (var i = 0; i < choices.Length; i++)
+            {
+                var button = new ToastButton().SetContent(choices[i].Title).AddArgument("action", $"{i}");
+                if (choices[i].Reply && !hasInput)
+                {
+                    hasInput = true;
+                    builder.AddInputTextBox("reply");
+                    button.SetTextBoxId("reply");
+                }
+                builder.AddButton(button);
+            }
             if (dismiss != null) builder.AddButton(new ToastButton().SetContent("Dismiss").AddArgument("action", "dismiss"));
             if (mute != null) builder.AddButton(new ToastButton().SetContent("Mute app here").AddArgument("action", "mute"));
             var toast = new ToastNotification(builder.GetToastContent().GetXml()) { Tag = tag };
@@ -63,7 +82,7 @@ sealed class Toasts
         catch (Exception ex) { shown.Remove(key); report($"Could not show notification. {ex.Message}"); }
     }
 
-    void Activate(string arguments)
+    void Activate(string arguments, string? text)
     {
         var args = ToastArguments.Parse(arguments);
         if (!args.TryGetValue("tag", out string tag) ||
@@ -72,6 +91,8 @@ sealed class Toasts
         args.TryGetValue("action", out string action);
         if (action == "dismiss") entry.Dismiss?.Invoke();
         else if (action == "mute") entry.Mute?.Invoke();
+        else if (int.TryParse(action, out var choice) && choice >= 0 && choice < entry.Choices.Length)
+            entry.Choices[choice].Run(text);
         else entry.Open();
     }
 

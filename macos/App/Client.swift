@@ -295,6 +295,15 @@ final class Client: ObservableObject {
         run { try $0.perform(.clipboard(text, nil, explicit: false)) }
     }
 
+    // Returns what went wrong. Waking a phone can take a minute, so other requests go on meanwhile.
+    func act(_ device: String, _ action: NotificationAction) async -> String? {
+        guard let engine else { return "Not sent. Selo is not ready." }
+        do {
+            try await Task.detached { try engine.perform(.act(device, action)) }.value
+            return nil
+        } catch { return message(error) }
+    }
+
     func sendClipboard(to ids: [String]? = nil) {
         guard let text = NSPasteboard.general.string(forType: .string), canSync(text) else {
             error("Copy some text first. Selo skips invitations and text over 256 KB.")

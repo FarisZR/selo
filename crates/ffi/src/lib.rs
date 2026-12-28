@@ -122,6 +122,27 @@ pub struct RemoteNotification {
     pub title: String,
     pub text: String,
     pub timestamp_ms: u64,
+    #[uniffi(default = [])]
+    pub buttons: Vec<NotificationButton>,
+}
+
+#[derive(uniffi::Record)]
+pub struct NotificationButton {
+    pub id: String,
+    pub title: String,
+    /// It takes a text to send.
+    pub reply: bool,
+}
+
+/// Presses a button of a notification on the device it came from.
+#[derive(uniffi::Record)]
+pub struct NotificationAction {
+    /// Keep it when trying again, so that a reply is sent only once.
+    pub id: String,
+    /// The `dismiss_id` of the notification.
+    pub notification: String,
+    pub button: String,
+    pub text: Option<String>,
 }
 
 #[derive(uniffi::Record)]
@@ -166,6 +187,13 @@ pub trait Listener: Send + Sync {
     fn on_notification(&self, event: NotificationEvent);
     /// One of our notifications was dismissed on another device.
     fn on_notification_dismissed(&self, device_id: String, id: String);
+    /// Another device pressed a button of one of our notifications. Returns
+    /// what to tell the user there if that failed.
+    fn on_notification_action(
+        &self,
+        device_id: String,
+        action: NotificationAction,
+    ) -> Option<String>;
     fn on_call(&self, event: CallEvent);
     fn on_features_changed(&self, features: Features);
 }
@@ -185,6 +213,11 @@ fn dispatch(listener: &dyn Listener, event: Event) {
         }),
         Event::NotificationDismissed { peer, id } => {
             listener.on_notification_dismissed(peer.to_string(), id);
+        }
+        Event::NotificationAction(e) => {
+            let problem =
+                listener.on_notification_action(e.peer.to_string(), e.action.clone().into());
+            e.finish(problem.map_or(Ok(()), Err));
         }
         Event::Call(e) => listener.on_call(CallEvent {
             device_id: e.peer.to_string(),
@@ -495,6 +528,15 @@ impl Selo {
         Ok(())
     }
 
+    /// Presses a button of a notification from `device` there. Waits until it
+    /// is done, which can take a minute if that device has to be woken. The
+    /// error says whether a reply went out.
+    pub fn act_on_notification(&self, device: String, action: NotificationAction) -> Result<()> {
+        let device = parse_id(&device)?;
+        let act = self.engine.act_on_notification(device, action.into());
+        Ok(self.runtime.block_on(act)?)
+    }
+
     pub fn push_call(&self, call: CallAlert) {
         let _guard = self.runtime.enter();
         self.engine.push_call(call.into());
@@ -785,6 +827,37 @@ impl From<engine::RemoteNotification> for RemoteNotification {
             title: n.title,
             text: n.text,
             timestamp_ms: n.timestamp_ms,
+            buttons: n
+                .buttons
+                .into_iter()
+                .map(|b| NotificationButton {
+                    id: b.id,
+                    title: b.title,
+                    reply: b.reply,
+                })
+                .collect(),
+        }
+    }
+}
+
+impl From<engine::NotificationAction> for NotificationAction {
+    fn from(a: engine::NotificationAction) -> Self {
+        Self {
+            id: a.id,
+            notification: a.notification,
+            button: a.button,
+            text: a.text,
+        }
+    }
+}
+
+impl From<NotificationAction> for engine::NotificationAction {
+    fn from(a: NotificationAction) -> Self {
+        Self {
+            id: a.id,
+            notification: a.notification,
+            button: a.button,
+            text: a.text,
         }
     }
 }
@@ -799,6 +872,15 @@ impl From<RemoteNotification> for engine::RemoteNotification {
             title: n.title,
             text: n.text,
             timestamp_ms: n.timestamp_ms,
+            buttons: n
+                .buttons
+                .into_iter()
+                .map(|b| engine::NotificationButton {
+                    id: b.id,
+                    title: b.title,
+                    reply: b.reply,
+                })
+                .collect(),
         }
     }
 }
