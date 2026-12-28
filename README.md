@@ -189,6 +189,28 @@ without a desktop session only keeps the text.
 Copying a link never opens it on your other devices, and neither does a link
 from a guest with a one-time code.
 
+## Ring a device
+
+Choose **Ring** on a paired Android phone from another phone or computer, or run
+`selo ring Phone` on Linux or macOS, to make it ring loudly and vibrate even on
+silent. It plays on the built-in speaker at full alarm volume until you tap
+**Stop** on the phone, stop it from the device that asked (or press Ctrl+C in
+the terminal), or five minutes pass, then puts the alarm volume back.
+
+If the phone is asleep, Selo wakes it through push. A wake-up older than two
+minutes is ignored so an offline phone does not ring hours later; clocks on the
+two devices need to stay within two minutes of each other. Do Not Disturb in
+total silence, or with alarms blocked, keeps the phone silent and reports that
+back.
+
+To turn it off for an Android device, switch off **Settings → Find this
+device**. That takes the **Ring** action off your other devices.
+
+Only Android devices can be rung. iPhone, iPad, Linux, macOS and Windows
+clients can ring a paired Android device, but cannot be rung themselves: iOS
+does not wake this client in the background or allow loud alerts without
+Apple’s critical alerts entitlement, and computers cannot be woken from sleep.
+
 ## Continuity
 
 - **Shared clipboard** syncs text on Windows and through the GNOME Shell extension or the
@@ -370,6 +392,7 @@ selo send --background -d Phone build.apk
 selo send --all release-notes.txt
 selo text -d Phone "Build finished"
 selo clip "https://example.com"
+selo ring Phone
 ```
 
 To update later:
