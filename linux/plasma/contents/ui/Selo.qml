@@ -18,7 +18,7 @@ Item {
     readonly property alias transfers: running
     property string error: ""
 
-    function call(member, signature, args, done) {
+    function call(member, signature, args, done, optional = false) {
         if (!online)
             return;
         DBus.SessionBus.asyncCall({
@@ -26,7 +26,11 @@ Item {
         }, reply => {
             if (online && done)
                 done(reply.value);
-        }, reply => root.error = reply.error.message);
+        }, reply => {
+            if (optional && reply.error.name === "org.freedesktop.DBus.Error.UnknownMethod")
+                return;
+            root.error = reply.error.message;
+        });
     }
 
     function refreshDevices() {
@@ -40,7 +44,7 @@ Item {
             for (const id in reply)
                 found[id] = { on: reply[id][0], failed: reply[id][1], note: String(reply[id][2]) };
             rings = found;
-        });
+        }, true);
     }
 
     function send(ids, urls) {

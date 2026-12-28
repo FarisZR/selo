@@ -546,6 +546,7 @@ export default class SeloExtension extends Extension {
     _onDaemonVanished() {
         this._disconnectDaemon();
         this._devices = [];
+        this._rings = {};
         this._transfers?.clear();
         this._indicator?.setTransferActive(false);
         this._indicator?.toggle?.setDaemonPresent(false);
@@ -741,7 +742,7 @@ export default class SeloExtension extends Extension {
         );
     }
 
-    _callDaemon(method, params, replyType, onSuccess, iface = IFACE_NAME) {
+    _callDaemon(method, params, replyType, onSuccess, iface = IFACE_NAME, optional = false) {
         if (!this._daemonOwner)
             return;
         const cancellable = this._daemonCancellable;
@@ -761,6 +762,8 @@ export default class SeloExtension extends Extension {
                     if (onSuccess && !cancellable?.is_cancelled())
                         onSuccess(reply);
                 } catch (err) {
+                    if (optional && err.matches(Gio.DBusError, Gio.DBusError.UNKNOWN_METHOD))
+                        return;
                     if (!err.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
                         console.error(`Selo: ${method} failed: ${err.message}`);
                 }
@@ -791,7 +794,9 @@ export default class SeloExtension extends Extension {
             reply => {
                 [this._rings] = reply.deepUnpack();
                 this._syncDevices();
-            }
+            },
+            IFACE_NAME,
+            true
         );
     }
 
