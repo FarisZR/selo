@@ -51,11 +51,13 @@ sealed class Toasts
         {
             // Keep remote IDs, notification contents and file paths out of activation arguments.
             var builder = new ToastContentBuilder().AddArgument("tag", tag).AddText(title).AddText(body);
+            var hasInput = false;
             for (var i = 0; i < choices.Length; i++)
             {
                 var button = new ToastButton().SetContent(choices[i].Title).AddArgument("action", $"{i}");
-                if (choices[i].Reply)
+                if (choices[i].Reply && !hasInput)
                 {
+                    hasInput = true;
                     builder.AddInputTextBox("reply");
                     button.SetTextBoxId("reply");
                 }
@@ -89,7 +91,8 @@ sealed class Toasts
         args.TryGetValue("action", out string action);
         if (action == "dismiss") entry.Dismiss?.Invoke();
         else if (action == "mute") entry.Mute?.Invoke();
-        else if (int.TryParse(action, out var choice)) entry.Choices[choice].Run(text);
+        else if (int.TryParse(action, out var choice) && choice >= 0 && choice < entry.Choices.Length)
+            entry.Choices[choice].Run(text);
         else entry.Open();
     }
 
