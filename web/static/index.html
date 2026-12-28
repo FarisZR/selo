@@ -58,7 +58,7 @@
             <div class="stage" id="main" tabindex="-1">
                 <div id="welcome">
                     <h1>Send files between<br>your devices</h1>
-                    <p>Your devices can be miles apart and on different networks. Selo is open source, end‑to‑end encrypted and needs no account.</p>
+                    <p>Connect your phone, laptop and server across different networks, wherever you are. Selo is open source and end‑to‑end encrypted.</p>
                     <div class="choices">
                         <a class="button" id="install" href="#get">
                             <svg aria-hidden="true"><use href="#down"/></svg>
@@ -74,26 +74,48 @@
                     <div id="availability" role="status" hidden></div>
                     <noscript>Turn on JavaScript to receive files in your browser.</noscript>
                 </div>
-                <div class="device-map" role="img" aria-label="A Windows laptop, an Android phone and a Linux server connected across the lake">
-                    <svg class="trail" viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
-                        <defs><path id="crossing" d="M0 0Q250 -80 500 100Q750 -80 1000 0" vector-effect="non-scaling-stroke"/></defs>
-                        <use href="#crossing"/>
-                        <use href="#crossing"/>
-                        <use href="#crossing"/>
-                    </svg>
-                    <div class="pin">
-                        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="12" rx="1.5"/><path d="m4 16-2 3q0 1 1 1h18q1 0 1-1l-2-3"/></svg>
-                        <span>Windows<span> laptop</span></span>
+                <div class="exchange" role="img" aria-label="Selo on a Mac sends Field notes.pdf to an Android phone. The phone shares its clipboard back to the Mac.">
+                    <div class="orbit" aria-hidden="true">
+                        <svg class="track" preserveAspectRatio="none" viewBox="0 0 100 100">
+                            <ellipse cx="50" cy="50" rx="50" ry="50" vector-effect="non-scaling-stroke"/>
+                        </svg>
+                        <div class="parcel document">
+                            <svg viewBox="0 0 48 54">
+                                <path fill="#fff" stroke="#bdcde1" d="M8 2h20l13 13v32q0 5-5 5H8q-5 0-5-5V7q0-5 5-5Z"/>
+                                <path fill="#dbe5f4" d="M28 2v9q0 4 4 4h9Z"/>
+                                <rect fill="#e64445" x="10" y="24" width="36" height="19" rx="4"/>
+                                <text x="28" y="38" text-anchor="middle" fill="white" font-size="13" font-weight="750">PDF</text>
+                            </svg>
+                        </div>
+                        <div class="parcel clipboard">
+                            <svg viewBox="0 0 48 54">
+                                <rect x="3" y="6" width="42" height="46" rx="7" fill="#1856cd"/>
+                                <rect x="8" y="11" width="32" height="36" rx="4" fill="white"/>
+                                <rect x="14" y="2" width="20" height="12" rx="4" fill="#73afff"/>
+                                <path d="M15 23h18m-18 7h18m-18 7h10" stroke="#1856cd" stroke-width="3"/>
+                            </svg>
+                        </div>
                     </div>
-                    <div class="pin">
-                        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18.5h2"/></svg>
-                        <span>Android<span> phone</span></span>
+                    <div class="demo-phone" aria-hidden="true">
+                        <img src="./android-home.png" width="540" height="1212" alt="">
+                        <div class="notice">
+                            <img src="./selo.svg" width="36" height="36" alt="">
+                            <div><b>File received</b>Field notes.pdf</div>
+                        </div>
                     </div>
-                    <div class="pin">
-                        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="7" rx="2"/><rect x="2" y="13" width="20" height="7" rx="2"/><path d="M6 7.5h.1M6 16.5h.1"/></svg>
-                        <span>Linux<span> server</span></span>
+                    <div class="demo-mac" aria-hidden="true">
+                        <img src="./mac-transfers.png" width="920" height="660" alt="">
+                        <div class="sending"><b>Field notes.pdf</b>↗ Pixel 9 · 2.4 MB · Direct</div>
+                        <div class="notice">
+                            <img src="./selo.svg" width="36" height="36" alt="">
+                            <div><b>Clipboard from Pixel 9</b>Meet at the north entrance at 4</div>
+                        </div>
                     </div>
                 </div>
+                <label class="pause">
+                    <input type="checkbox" aria-label="Pause transfer animation">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6v12m8-12v12"/><path d="m7 5 11 7-11 7Z"/></svg>
+                </label>
                 <div id="receiver" hidden>
                     <div class="ticket" id="invite">
                         <div class="intro">
