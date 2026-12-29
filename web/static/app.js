@@ -225,7 +225,7 @@ function navigate() {
     const receive = location.hash === '#receive';
     if (!receive && location.hash && location.hash !== '#home') return;
     if (receive !== $('#receiver').hidden) return;
-    $('#welcome').hidden = $('#open-receiver').hidden = receive;
+    $('#welcome').hidden = $('#nav-install').hidden = $('#open-receiver').hidden = receive;
     $('#receiver').hidden = $('#back-home').hidden = $('#how').hidden = !receive;
     document.title = receive ? 'Selo · Receive files' : homeTitle;
     $('#main').focus({ preventScroll: true });

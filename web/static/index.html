@@ -13,7 +13,7 @@
     <meta property="og:image" content="https://getselo.app/clients.png">
     <meta property="og:image:alt" content="Selo on Android, iPhone, Mac, Windows and Linux">
     <meta name="referrer" content="no-referrer">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; base-uri 'none'; object-src 'none'; form-action 'none'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://ry.fariszr.com; connect-src 'self' https://ry.fariszr.com; base-uri 'none'; object-src 'none'; form-action 'none'">
     <title>Selo · Send files between your devices</title>
     <link rel="canonical" href="https://getselo.app/">
     <link rel="icon" href="./selo.svg">
@@ -22,6 +22,7 @@
     <link rel="stylesheet" href="./style.css">
     <script type="module" src="./downloads.js"></script>
     <script type="module" src="./app.js"></script>
+    <script src="https://ry.fariszr.com/api/script.js?siteId=ecfca97ee571" defer></script>
 </head>
 <body id="home">
     <a class="skip" href="#main">Skip to content</a>
@@ -38,15 +39,15 @@
                 <a class="brand" href="#home"><img src="./selo.svg" width="44" height="44" alt="">Selo</a>
                 <nav aria-label="Main">
                     <a href="#features">Features</a>
-                    <a href="#get">Downloads</a>
                     <a href="#privacy">Privacy</a>
+                    <a href="#receive" id="open-receiver">Receive files</a>
                 </nav>
                 <a class="github" href="https://github.com/FarisZR/selo" target="_blank" rel="noopener">GitHub <svg aria-hidden="true"><use href="#out"/></svg></a>
-                <a href="#receive" class="button" id="open-receiver">
-                    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9V5a2 2 0 0 1 2-2h4m6 0h4a2 2 0 0 1 2 2v4m0 6v4a2 2 0 0 1-2 2h-4m-6 0H5a2 2 0 0 1-2-2v-4M12 7v10m-4-4 4 4 4-4"/></svg>
-                    Receive files
+                <a class="button" id="nav-install" href="#get">
+                    <svg aria-hidden="true"><use href="#down"/></svg>
+                    <span>Get Selo</span>
                 </a>
-                <a href="#home" class="button" id="back-home" hidden>Back to Selo</a>
+                <a href="#home" class="button secondary" id="back-home" hidden>Back to Selo</a>
             </header>
 
             <div class="stage" id="main" tabindex="-1">
@@ -466,6 +467,7 @@
     </main>
     <footer class="wrap closing">
         <a class="brand" href="#home"><img loading="lazy" src="./selo.svg" width="36" height="36" alt="">Selo</a>
+        <a href="#receive">Receive files</a>
         <a href="https://github.com/FarisZR/selo" target="_blank" rel="noopener">GitHub</a>
         <a href="https://github.com/FarisZR/selo/blob/main/LICENSE" target="_blank" rel="noopener">MIT license</a>
         <a href="#home">Back to top <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></a>

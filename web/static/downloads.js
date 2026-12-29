@@ -14,11 +14,15 @@ const picker = byId('picker');
 const toggle = byId('alternatives');
 const list = byId('device-list');
 const install = byId('install');
+const navInstall = byId('nav-install');
 let selected = device();
 
 function suggest(label, href, note = '') {
-    install.href = href;
-    install.querySelector('span').textContent = label;
+    for (const button of [install, navInstall]) {
+        if (!button) continue;
+        button.href = href;
+        button.querySelector('span').textContent = label;
+    }
     byId('availability').hidden = !note;
     byId('availability').textContent = note;
 }
@@ -119,7 +123,9 @@ function showGuide(hash) {
     if (guide?.matches('.platforms details')) guide.open = true;
 }
 
-install.addEventListener('click', () => showGuide(install.hash));
+for (const button of [install, navInstall]) {
+    button?.addEventListener('click', () => showGuide(button.hash));
+}
 addEventListener('hashchange', () => showGuide(location.hash));
 showGuide(location.hash);
 showSelection();

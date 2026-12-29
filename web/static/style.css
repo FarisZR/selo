@@ -105,8 +105,9 @@ nav { gap: clamp(22px, 2.6vw, 46px); margin: 0 auto; }
 nav a { font-weight: 480; }
 .github { gap: 4px; }
 .github svg, .link svg { width: 16px; }
-header .button { font-size: .97rem; min-height: 44px; color: var(--ink); background: white; border: 1px solid var(--edge); }
-header a.button:hover { color: var(--blue); background: white; border-color: #aac4ed; }
+header .button { font-size: .97rem; min-height: 44px; white-space: nowrap; }
+header .button.secondary { color: var(--ink); background: white; border: 1px solid var(--edge); }
+header a.button.secondary:hover { color: var(--blue); background: white; border-color: #aac4ed; }
 header .button svg { width: 17px; }
 .stage {
     display: grid;
@@ -1230,7 +1231,7 @@ footer .brand { margin-right: auto; font-size: 1.5rem; }
     header { gap: 18px; padding-block: 16px; }
     .brand { margin-right: auto; font-size: 1.65rem; gap: 3px; }
     .brand img { width: 38px; }
-    nav a:not([href="#get"]) { display: none; }
+    nav a:not(#open-receiver) { display: none; }
     nav { margin: 0; font-size: .94rem; }
     header .button { min-height: 44px; font-size: .9rem; padding: 0 17px; }
     header .button svg { display: none; }
@@ -1328,11 +1329,13 @@ footer .brand { margin-right: auto; font-size: 1.5rem; }
     footer .brand { flex-basis: 100%; justify-content: start; }
     footer a:last-child { margin-left: auto; }
 }
-@media (max-width: 360px) {
+@media (max-width: 460px) {
     nav { display: none; }
     header { gap: 11px; }
-    header .button { padding-inline: 12px; }
-    nav { font-size: .875rem; }
+    header .button { padding-inline: 14px; font-size: .88rem; }
+}
+@media (max-width: 360px) {
+    header .button { padding-inline: 12px; font-size: .85rem; }
     #invite { padding-inline: 16px; }
     #downloads a { padding: 0 10px; }
 }
