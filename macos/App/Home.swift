@@ -194,7 +194,7 @@ struct ClipboardActions: View {
     var body: some View {
         let devices = client.devices.filter(\.takesClipboard)
         ForEach(devices, id: \.id) { device in
-            Button(device.name) { client.sendClipboard(to: [device.id]) }
+            Button(device.name) { client.sendClipboard(to: device) }
         }
         if devices.count > 1 {
             Divider()
@@ -257,7 +257,7 @@ struct DeviceRow: View {
     @ViewBuilder private var options: some View {
         if device.receives.contains("file") { Button("Send files…") { client.chooseFiles(for: [device.id]) } }
         if device.receives.contains("text") { Button("Send text…") { client.panel = .send([], "", device.id) } }
-        if device.takesClipboard { Button("Send clipboard") { client.sendClipboard(to: [device.id]) } }
+        if device.takesClipboard { Button("Send clipboard") { client.sendClipboard(to: device) } }
         RingButton(client: client, device: device)
         Divider()
         Button("Sharing…") { client.panel = .sharing(device) }

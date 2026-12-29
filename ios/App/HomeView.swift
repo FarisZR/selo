@@ -2,6 +2,10 @@ import QuickLook
 import SwiftUI
 import UniformTypeIdentifiers
 
+extension Device {
+    var takesClipboard: Bool { receives.contains("clipboard") || receives.contains("clipboard_image") }
+}
+
 struct HomeView: View {
     @ObservedObject var client: Client
     @Environment(\.openURL) private var openURL
@@ -119,7 +123,7 @@ struct HomeView: View {
     private var actions: some View {
         GlassEffectContainer(spacing: 12) {
             HStack(spacing: 12) {
-                if devices.contains(where: { $0.receives.contains("clipboard") || $0.receives.contains("clipboard_image") }) {
+                if devices.contains(where: \.takesClipboard) {
                     Button { client.sendClipboard() } label: {
                         Label("Clipboard", systemImage: "doc.on.clipboard").fontWeight(.medium)
                     }
@@ -182,7 +186,6 @@ struct HomeView: View {
         let name = one?.name ?? localized("All devices")
         let files = targets.filter { $0.receives.contains("file") }
         let texts = targets.filter { $0.receives.contains("text") }
-        let clipboard = targets.contains { $0.receives.contains("clipboard") || $0.receives.contains("clipboard_image") }
         let primary = client.state.pendingShare
             ? targets.filter { !client.state.pendingContent.isDisjoint(with: $0.receives) }
             : files
@@ -226,8 +229,8 @@ struct HomeView: View {
                 if !texts.isEmpty {
                     Button("Send text", systemImage: "text.bubble") { client.sheet = .text(texts) }
                 }
-                if clipboard {
-                    Button("Send clipboard", systemImage: "doc.on.clipboard") { client.sendClipboard(to: one == nil ? nil : targets) }
+                if targets.contains(where: \.takesClipboard) {
+                    Button("Send clipboard", systemImage: "doc.on.clipboard") { client.sendClipboard(to: one) }
                         .disabled(client.sendingClipboard)
                 }
                 if let one {

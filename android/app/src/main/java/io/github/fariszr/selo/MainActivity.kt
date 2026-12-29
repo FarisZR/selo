@@ -37,10 +37,8 @@ import io.github.fariszr.selo.ui.SetupSheet
 import io.github.fariszr.selo.ui.inspectSetupState
 import io.github.fariszr.selo.ui.isSetupShown
 import io.github.fariszr.selo.ui.markSetupShown
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private var lease: Core.Lease? = null
@@ -50,18 +48,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private data class PendingShare(
-        val uris: List<Uri>,
-        val text: String?,
-    )
-
     private var showPairing by mutableStateOf(false)
     private var showSettings by mutableStateOf(false)
     private var showSetup by mutableStateOf(false)
     private var receiveLink by mutableStateOf<String?>(null)
     private var pendingDeepLink by mutableStateOf<String?>(null)
     private var pendingShortcutDeviceId by mutableStateOf<String?>(null)
-    private var pendingShare by mutableStateOf<PendingShare?>(null)
+    private var pendingShare by mutableStateOf<SharedItems?>(null)
 
     @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -106,43 +99,8 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                fun sendPendingShareIfAny(device: Device) {
-                    val share = pendingShare ?: return
-                    pendingShare = null
-                    val content = if (share.uris.isNotEmpty()) "file" else "text"
-                    if (content !in device.receives) {
-                        val msg = getString(R.string.device_unavailable, device.name)
-                        Notifications.showSendFailed(this@MainActivity, device.name, msg)
-                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
-                        return
-                    }
-                    scope.launch {
-                        val result = withContext(Dispatchers.IO) {
-                            runCatching {
-                                if (share.uris.isNotEmpty()) {
-                                    val safeUris = share.uris.filter {
-                                        Core.isAllowedExternalUri(this@MainActivity, it)
-                                    }
-                                    val files = Core.openFilesFromUris(this@MainActivity, safeUris)
-                                    if (files.isEmpty()) error(getString(R.string.could_not_read_shared_files))
-                                    core.sendFiles(device.id, files, device.name)
-                                } else if (!share.text.isNullOrEmpty()) {
-                                    core.sendText(device.id, share.text, device.name)
-                                }
-                            }
-                        }
-                        result.onSuccess {
-                            Toast.makeText(
-                                this@MainActivity,
-                                getString(R.string.sending_to, device.name),
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        }.onFailure { err ->
-                            val msg = Core.readableError(this@MainActivity, err)
-                            Notifications.showSendFailed(this@MainActivity, device.name, msg)
-                            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
-                        }
-                    }
+                fun send(items: SharedItems, device: Device, fromPicker: Boolean = false) {
+                    scope.launch { items.send(this@MainActivity, listOf(device), fromPicker) }
                 }
 
                 val filePicker = rememberLauncherForActivityResult(
@@ -151,26 +109,7 @@ class MainActivity : ComponentActivity() {
                     val target = pickTargetDevice
                     pickTargetDevice = null
                     if (target == null || uris.isEmpty()) return@rememberLauncherForActivityResult
-                    scope.launch {
-                        val result = withContext(Dispatchers.IO) {
-                            runCatching {
-                                val files = Core.openFilesFromUris(this@MainActivity, uris)
-                                if (files.isEmpty()) error(getString(R.string.could_not_read_selected_files))
-                                core.sendFiles(target.id, files, target.name)
-                            }
-                        }
-                        result.onSuccess {
-                            Toast.makeText(
-                                this@MainActivity,
-                                getString(R.string.sending_to, target.name),
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        }.onFailure { err ->
-                            val msg = Core.readableError(this@MainActivity, err)
-                            Notifications.showSendFailed(this@MainActivity, target.name, msg)
-                            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
-                        }
-                    }
+                    send(SharedItems(uris), target, fromPicker = true)
                 }
 
                 // Register for push when the app is opened with at least one paired device.
@@ -191,7 +130,8 @@ class MainActivity : ComponentActivity() {
                         onPairedDone = { device ->
                             val wasFirst = devices.size <= 1
                             showPairing = false
-                            sendPendingShareIfAny(device)
+                            pendingShare?.let { send(it, device) }
+                            pendingShare = null
                             if (wasFirst) {
                                 maybeShowSetup()
                             }
@@ -224,14 +164,7 @@ class MainActivity : ComponentActivity() {
                             pickTargetDevice = device
                             filePicker.launch("*/*")
                         },
-                        onSendText = { device, text ->
-                            core.sendText(device.id, text, device.name)
-                            Toast.makeText(
-                                this@MainActivity,
-                                getString(R.string.sending_to, device.name),
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        },
+                        onSendText = { device, text -> send(SharedItems(text = text), device) },
                         onSendClipboard = { device ->
                             val status = ClipboardSync.readAndPushStatus(
                                 this@MainActivity,
@@ -490,10 +423,8 @@ class MainActivity : ComponentActivity() {
                     Uri::class.java,
                 ).orEmpty()
                 val text = intent.getStringExtra(EXTRA_SHARE_TEXT)
-                if (uris.isNotEmpty() || !text.isNullOrEmpty()) {
-                    pendingShare = PendingShare(uris = uris, text = text)
-                    showPairing = true
-                }
+                pendingShare = incomingShare(uris, text) ?: return
+                showPairing = true
             }
         }
     }

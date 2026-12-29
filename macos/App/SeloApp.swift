@@ -149,7 +149,7 @@ struct QuickSend: View {
                                 .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                         }.buttonStyle(.plain).help("Send files").disabled(!device.receives.contains("file"))
                         RingButton(client: client, device: device).labelStyle(.iconOnly)
-                        Button { client.sendClipboard(to: [device.id]) } label: {
+                        Button { client.sendClipboard(to: device) } label: {
                             Image(systemName: "doc.on.clipboard")
                         }.help("Send clipboard").disabled(!device.takesClipboard)
                     }

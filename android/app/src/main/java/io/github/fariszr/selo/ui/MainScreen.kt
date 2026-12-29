@@ -245,11 +245,12 @@ fun MainScreen(
                     }
                 }
                 item(key = "devices-header") {
+                    val clipboardDevices = devices.count { it.takesClipboard }
                     DevicesHeader(
                         clipboardLabel = stringResource(
-                            if (devices.count { it.takesClipboard } > 1) R.string.send_clipboard_all else R.string.tile_clipboard,
+                            if (clipboardDevices > 1) R.string.send_clipboard_all else R.string.tile_clipboard,
                         ),
-                        onSendClipboard = onSendClipboardToAll.takeIf { devices.any { it.takesClipboard } },
+                        onSendClipboard = onSendClipboardToAll.takeIf { clipboardDevices > 0 },
                     )
                     Spacer(Modifier.height(8.dp))
                 }
@@ -370,9 +371,7 @@ fun MainScreen(
             sharingTargetId = null
         } else {
             val share = target.share
-            val note = { content: String ->
-                resources.getString(R.string.device_unavailable, target.name).takeIf { content !in target.receives }
-            }
+            val unavailable = resources.getString(R.string.device_unavailable, target.name)
             AlertDialog(
                 onDismissRequest = { sharingTargetId = null },
                 title = { Text(stringResource(R.string.share_with, target.name)) },
@@ -383,7 +382,7 @@ fun MainScreen(
                     ) {
                         SharingSwitchRow(
                             title = stringResource(R.string.shared_clipboard),
-                            note = if (target.takesClipboard) null else note("clipboard"),
+                            note = unavailable.takeUnless { target.takesClipboard },
                             checked = share.clipboard,
                             onCheckedChange = {
                                 onDeviceFeaturesChange(target, share.copy(clipboard = it))
@@ -391,7 +390,7 @@ fun MainScreen(
                         )
                         SharingSwitchRow(
                             title = stringResource(R.string.send_notifications),
-                            note = note("notification"),
+                            note = unavailable.takeUnless { "notification" in target.receives },
                             checked = share.notifications,
                             onCheckedChange = {
                                 onDeviceFeaturesChange(target, share.copy(notifications = it))
@@ -403,7 +402,7 @@ fun MainScreen(
                         }) { Text(stringResource(R.string.choose_notification_apps)) }
                         SharingSwitchRow(
                             title = stringResource(R.string.call_alerts),
-                            note = note("call"),
+                            note = unavailable.takeUnless { "call" in target.receives },
                             checked = share.calls,
                             onCheckedChange = {
                                 onDeviceFeaturesChange(target, share.copy(calls = it))

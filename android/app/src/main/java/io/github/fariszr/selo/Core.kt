@@ -616,30 +616,15 @@ class Core(context: Context) {
         }
     }
 
-    fun sendFiles(deviceId: String, files: List<OpenFile>, deviceName: String? = null) {
-        sendFilesTo(listOf(deviceId), files, deviceName ?: cachedDeviceName(deviceId))
-    }
-
-    fun sendFilesMany(deviceIds: List<String>, files: List<OpenFile>) {
-        sendFilesTo(deviceIds, files, null)
-    }
-
-    fun sendText(deviceId: String, text: String, deviceName: String? = null) {
-        sendTextTo(listOf(deviceId), text, deviceName ?: cachedDeviceName(deviceId))
-    }
-
-    fun sendTextMany(deviceIds: List<String>, text: String) {
-        sendTextTo(deviceIds, text, null)
-    }
-
-    private fun sendFilesTo(deviceIds: List<String>, files: List<OpenFile>, targetName: String?) {
+    fun sendFiles(devices: List<Device>, files: List<OpenFile>) {
+        val deviceIds = devices.map { it.id }
         if (files.isEmpty()) return
         if (deviceIds.isEmpty()) {
             closeOpenFiles(files)
             return
         }
         var handedOff = false
-        sendTransfers("sendFiles", deviceIds, targetName, onFailure = {
+        sendTransfers("sendFiles", deviceIds, devices.singleOrNull()?.name, onFailure = {
             if (!handedOff) closeOpenFiles(files)
         }) { selo ->
             handedOff = true
@@ -647,9 +632,10 @@ class Core(context: Context) {
         }
     }
 
-    private fun sendTextTo(deviceIds: List<String>, text: String, targetName: String?) {
-        if (text.isEmpty() || deviceIds.isEmpty()) return
-        sendTransfers("sendText", deviceIds, targetName) { selo ->
+    fun sendText(devices: List<Device>, text: String) {
+        if (text.isEmpty() || devices.isEmpty()) return
+        val deviceIds = devices.map { it.id }
+        sendTransfers("sendText", deviceIds, devices.singleOrNull()?.name) { selo ->
             selo.sendTextMany(deviceIds, text)
         }
     }
