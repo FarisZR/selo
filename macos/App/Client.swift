@@ -57,7 +57,7 @@ final class Client: ObservableObject {
     private var statusTask: Task<Void, Never>?
     private var clipboardTimer: Timer?
     private var lastCopy = 0
-    private var clipboardSeq = 0
+    private var pendingImage: (id: UUID, device: String)?
 
     nonisolated private static let autoImageLimit = 16 * 1024 * 1024
     nonisolated private static let maxImageLimit = 64 * 1024 * 1024
@@ -104,7 +104,7 @@ final class Client: ObservableObject {
                         guard let self, self.connectionID == id, self.ready, !self.stopping else { return }
                         self.ready = false
                         self.engine = nil
-                        self.clipboardSeq += 1
+                        self.pendingImage = nil
                         self.clipboardTimer?.invalidate()
                         self.clipboardTimer = nil
                         self.alerts.stop()
@@ -244,7 +244,9 @@ final class Client: ObservableObject {
     }
 
     func save(_ value: Features, device: String?) {
-        if device == nil {
+        if let device {
+            if !value.clipboard, pendingImage?.device == device { pendingImage = nil }
+        } else {
             features = value
             updateClipboard()
             alerts.checkCalls()
@@ -270,7 +272,7 @@ final class Client: ObservableObject {
     }
 
     func copy(_ text: String) {
-        clipboardSeq += 1
+        pendingImage = nil
         let board = NSPasteboard.general
         board.clearContents()
         board.setString(text, forType: .string)
@@ -278,8 +280,8 @@ final class Client: ObservableObject {
     }
 
     private func copyImage(_ event: ClipboardImageEvent) {
-        clipboardSeq += 1
-        let seq = clipboardSeq
+        let id = UUID()
+        pendingImage = (id, event.deviceId)
         let board = NSPasteboard.general
         let revision = board.changeCount
         let mime = event.mime, path = event.path
@@ -289,8 +291,10 @@ final class Client: ObservableObject {
                 let png = mime == "image/jpeg" ? Self.convertToPNG(raw) : nil
                 return (raw, png)
             }.value
+            guard pendingImage?.id == id else { return }
+            pendingImage = nil
             // Another app can copy something while a large image is being decoded.
-            guard ready, !stopping, clipboardSeq == seq, board.changeCount == revision,
+            guard ready, !stopping, board.changeCount == revision,
                   allows(event.deviceId, \.clipboard), let (raw, png) = prepared else { return }
             board.clearContents()
             if mime == "image/jpeg" {
@@ -416,6 +420,7 @@ final class Client: ObservableObject {
     }
 
     func updateClipboard() {
+        if let image = pendingImage, !allows(image.device, \.clipboard) { pendingImage = nil }
         let shouldRead = features.clipboard && devices.contains {
             $0.share.clipboard && $0.takesClipboard
         } && UserDefaults.standard.bool(forKey: "autoCopy")
@@ -452,19 +457,19 @@ final class Client: ObservableObject {
             return
         }
         guard let raw = readImageData(from: board, types: types), board.changeCount == revision else { return }
-        let seq = clipboardSeq
-        Task {
-            let fileTask = Task.detached(priority: .utility) {
-                try Self.writeClipboardImageFile(data: raw.0, typeIdentifier: raw.1, maxBytes: Self.autoImageLimit)
-            }
-            guard let url = try? await fileTask.value else { return }
-            if let engine = self.engine, clipboardTimer === timer, clipboardSeq == seq, board.changeCount == revision {
-                self.worker.async {
-                    defer { try? FileManager.default.removeItem(at: url) }
-                    try? engine.perform(.clipboardImage(url.path, nil, explicit: false))
-                }
-            } else {
-                try? FileManager.default.removeItem(at: url)
+        // A failed incoming decode leaves the local pasteboard revision valid.
+        let currentEngine = { @MainActor in
+            self.clipboardTimer === timer && board.changeCount == revision ? self.engine : nil
+        }
+        Task.detached(priority: .utility) { [worker] in
+            guard let url = try? Self.writeClipboardImageFile(
+                data: raw.0, typeIdentifier: raw.1, maxBytes: Self.autoImageLimit
+            ) else { return }
+            worker.async {
+                defer { try? FileManager.default.removeItem(at: url) }
+                // Pairing can block this queue long after the image is ready.
+                guard let engine = DispatchQueue.main.sync(execute: currentEngine) else { return }
+                try? engine.perform(.clipboardImage(url.path, nil, explicit: false))
             }
         }
     }
