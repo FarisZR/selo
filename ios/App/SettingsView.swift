@@ -35,6 +35,7 @@ struct SettingsView: View {
                 if client.state.features.clipboard {
                     Section {
                         Toggle("Send clipboard on open", isOn: $automatic)
+                            .onChange(of: automatic) { if !automatic { client.cancelAutomaticImage() } }
                     } footer: {
                         Text("Allow pasting to send what you copied when you open Selo. This can include passwords.")
                     }
