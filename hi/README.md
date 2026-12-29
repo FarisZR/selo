@@ -19,6 +19,8 @@ Device names, file names and messages are sample data. Select an image to view i
 
 [![macOS send](macos-send.png)](macos-send.png)
 
+[![macOS settings](macos-settings.png)](macos-settings.png)
+
 [![macOS once](macos-once.png)](macos-once.png)
 
 [![macOS pairing](macos-pairing.png)](macos-pairing.png)
