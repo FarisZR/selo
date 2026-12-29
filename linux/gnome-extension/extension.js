@@ -149,6 +149,8 @@ class SeloTransferItem extends PopupMenu.PopupBaseMenuItem {
         });
         this._fill = new St.Widget({
             style_class: 'selo-progress-fill',
+            // Clutter.BinLayout centers children unless they expand.
+            x_expand: true,
             x_align: Clutter.ActorAlign.START,
         });
         this._track.set_child(this._fill);
