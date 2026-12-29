@@ -77,17 +77,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         UserDefaults.standard.register(defaults: ["mute": true])
         NSApp.servicesProvider = self
         #if !SCREENSHOTS
-        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(didWake),
-            name: NSWorkspace.didWakeNotification, object: nil)
         #if SPARKLE
         client.updates.start(client)
         #endif
         client.start()
         #endif
-    }
-
-    @objc private func didWake(_ notification: Notification) {
-        client.run { try $0.perform(.wake) }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
