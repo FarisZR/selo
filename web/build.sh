@@ -9,6 +9,7 @@ mkdir -p "$out"
 wasm-bindgen --target web --no-typescript --out-dir "$out" \
     "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/selo_web.wasm"
 cp linux/data/icons/hicolor/scalable/apps/io.github.fariszr.Selo.svg "$out/selo.svg"
+cp store-assets/google-play/en-US/images/featureGraphic.png "$out/selo-banner.png"
 cp docs/assets/android-home.png "$out/"
 cp -R web/static/. "$out/"
 

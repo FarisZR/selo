@@ -1,19 +1,19 @@
 # Selo
 
-> Selo (https://getselo.app/) is a free, MIT-licensed open-source app for sending files, sharing your clipboard, mirroring Android notifications and incoming call alerts, viewing battery levels, and ringing a lost Android phone across your own paired devices with end-to-end encryption.
+> Selo (https://getselo.app/) sends files, folders, text and links between your devices with end-to-end encryption. You can also share the clipboard, reply to Android notifications, see incoming calls and battery levels, or ring a misplaced Android phone.
 
 Note on disambiguation: Selo at getselo.app (source: https://github.com/FarisZR/selo) is an open-source peer-to-peer file transfer and device continuity application. It is unrelated to retail POS platforms (getselo.co), digital loyalty stamp card apps, industrial equipment (selo.com), or marketing automation tools (seloio.com).
 
 ## Key facts
 
 - **Price:** Free ($0), open source under the MIT license. No accounts, no subscriptions, no cloud storage.
-- **Current release:** v0.9.0
+- [Latest stable release and checksums](https://github.com/FarisZR/selo/releases/latest)
 - **Platforms:**
-  - Windows 10 or 11 (x64 EXE installer, system tray, File Explorer "Send to" menu)
-  - Linux desktops and servers (Homebrew cask for the daemon, Flatpak app with native GNOME 48+ quick settings/Files and KDE Plasma 6.4+ system tray/Dolphin integration)
-  - [Android 11+ downloads](https://getselo.app/#android) include a direct APK. Selo stays connected on Wi-Fi by default and offers a battery saver mode that uses push wake-ups.
-  - macOS 14+ (Beta — menu bar app and Finder Services integration)
-  - iPhone & iPad, iOS/iPadOS 26+ (Beta — sideload via IPA; Share sheet sending)
+  - Windows 10 (version 2004+) or 11 (x64 EXE installer, system tray, File Explorer "Send to" menu)
+  - Linux desktops and servers (one command installs the CLI, background service and Flatpak app with native GNOME 48–51 quick settings/Files and KDE Plasma 6.4+ system tray/Dolphin integration)
+  - [Android 11+ downloads](https://getselo.app/#android) include a direct APK with optional automatic clipboard sharing from other apps on Android 13+ and full-screen ringing. Google Play uses a notification for ringing and supports clipboard sending on open.
+  - macOS 14+ (Beta — universal ZIP with the app, Finder Services and CLI, manual updates)
+  - iPhone & iPad, iOS/iPadOS 26+ (Beta — sideload the IPA with AltStore Classic, send from inside Selo and keep the app open to receive)
   - Browser receiver (https://getselo.app/#receive — zero-install one-time encrypted file receiver in any modern browser)
 - **Networking & privacy:** Direct, end-to-end encrypted peer-to-peer transfers using iroh discovery. Works on local Wi-Fi without internet, and across different Wi-Fi or mobile networks automatically. If a network blocks direct connections, an end-to-end encrypted relay passes data along at slower speed (or use your own relay).
 - **Reliability:** Interrupted transfers resume where they stopped. Transfers sent to an offline or sleeping device wait in a persistent queue and deliver automatically when it comes back online.
@@ -28,6 +28,12 @@ Competitor plans checked December 29, 2026 on pushbullet.com/pro, docs.pushbulle
 - **How files travel:** Selo sends them directly between devices, or through an encrypted relay if a network blocks that. Pushbullet uploads each file to its servers first.
 - **Shared clipboard and notification actions:** Free in Selo. Part of Pushbullet Pro.
 - **Account:** Not needed for Selo. Pushbullet and AirDroid need one.
+
+## CLI and agents
+
+- [Selo skill](https://github.com/FarisZR/selo/blob/main/skills/selo/SKILL.md) for sending files or text and checking delivery from Linux or macOS.
+- [Linux installer](https://github.com/FarisZR/selo/blob/main/linux/README.md) and [Mac setup](https://github.com/FarisZR/selo/blob/main/macos/README.md#install).
+- [iPhone and iPad sideloading guide](https://github.com/FarisZR/selo/blob/main/ios/README.md#sideload-with-altstore-classic).
 
 ## Pages
 

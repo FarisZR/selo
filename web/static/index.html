@@ -6,19 +6,19 @@
     <meta name="theme-color" content="#ffffff">
     <meta name="page-type" content="software">
     <meta name="site-kind" content="software">
-    <meta name="description" content="Selo connects your phones and computers directly. Share files, your clipboard, notifications and calls with end-to-end encryption.">
+    <meta name="description" content="Send files between your devices over Wi-Fi or mobile data. Share your clipboard and reply to Android notifications. Free, end-to-end encrypted and open source.">
     <meta property="og:type" content="website">
     <meta property="og:title" content="Selo · Send files between your devices">
-    <meta property="og:description" content="Selo connects your phones and computers directly. Share files, your clipboard, notifications and calls with end-to-end encryption.">
+    <meta property="og:description" content="Send files between your devices over Wi-Fi or mobile data. Share your clipboard and reply to Android notifications. Free, end-to-end encrypted and open source.">
     <meta property="og:url" content="https://getselo.app/">
-    <meta property="og:image" content="https://getselo.app/og-share-2.jpg">
-    <meta property="og:image:width" content="1200">
-    <meta property="og:image:height" content="630">
-    <meta property="og:image:alt" content="A MacBook sending Field notes.pdf directly to an Android phone over Selo while sharing the clipboard back">
+    <meta property="og:image" content="https://getselo.app/selo-banner.png">
+    <meta property="og:image:width" content="1024">
+    <meta property="og:image:height" content="500">
+    <meta property="og:image:alt" content="Selo with a PDF and clipboard on a blue background">
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="Selo · Send files between your devices">
-    <meta name="twitter:description" content="Selo connects your phones and computers directly. Share files, your clipboard, notifications and calls with end-to-end encryption.">
-    <meta name="twitter:image" content="https://getselo.app/og-share-2.jpg">
+    <meta name="twitter:description" content="Send files between your devices over Wi-Fi or mobile data. Share your clipboard and reply to Android notifications. Free, end-to-end encrypted and open source.">
+    <meta name="twitter:image" content="https://getselo.app/selo-banner.png">
     <meta name="referrer" content="no-referrer">
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://ry.fariszr.com; connect-src 'self' https://ry.fariszr.com; base-uri 'none'; object-src 'none'; form-action 'none'">
     <title>Selo · Send files between your devices</title>
@@ -58,7 +58,6 @@
           "downloadUrl": "https://getselo.app/#get",
           "applicationCategory": "UtilitiesApplication",
           "operatingSystem": "Windows 10, Windows 11, Linux, Android 11+, macOS 14+, iOS 26+, iPadOS 26+",
-          "softwareVersion": "0.9.0",
           "license": "https://github.com/FarisZR/selo/blob/main/LICENSE",
           "isAccessibleForFree": true,
           "offers": {
@@ -104,7 +103,7 @@
               "name": "What’s different on iPhone?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "Send files from the share sheet at any time. iOS doesn’t wake Selo in the background, so open the app to receive files or share your clipboard. An iPhone can ring your Android phone, but it can’t be rung itself."
+                "text": "Choose files or photos inside Selo. The sideloaded app doesn’t appear in the share sheet. Keep Selo open to receive files or share your clipboard. An iPhone can ring an Android phone, but it can’t be rung itself."
               }
             },
             {
@@ -482,33 +481,26 @@
                 <details id="windows">
                     <summary class="platform">
                         <strong><img loading="lazy" src="./windows.svg" width="26" height="26" alt="">Windows</strong>
-                        <span>Windows 10 or 11 · x64</span>
+                        <span>Windows 10 (2004+) or 11 · x64</span>
                         <span>Download EXE</span>
                     </summary>
                     <div class="guide">
-                        <a class="button" id="exe" href="https://github.com/FarisZR/selo/releases/download/v0.9.0/selo-windows-x86_64-setup.exe"><svg aria-hidden="true"><use href="#down"/></svg>Download EXE</a>
-                        <p>Run the installer on your Windows PC.</p>
+                        <a class="button" id="exe" href="https://github.com/FarisZR/selo/releases/latest/download/selo-windows-x86_64-setup.exe"><svg aria-hidden="true"><use href="#down"/></svg>Download EXE</a>
+                        <p>Run the installer on your Windows PC. It includes the .NET runtime.</p>
                     </div>
                 </details>
                 <details id="linux">
                     <summary class="platform">
                         <strong><img loading="lazy" src="./linux-tux.svg" width="26" height="26" alt="">Linux</strong>
-                        <span>Desktops and servers</span>
-                        <span><img loading="lazy" src="./homebrew.svg" width="21" height="21" alt="">Homebrew <img loading="lazy" src="./flatpak.svg" width="21" height="21" alt="">Flatpak</span>
+                        <span>x86-64 or ARM64</span>
+                        <span><img loading="lazy" src="./flatpak.svg" width="21" height="21" alt="">App and CLI</span>
                     </summary>
                     <div class="guide">
-                        <p>Install the service with <strong>Homebrew 6+</strong>. This is all you need on a server.</p>
-                        <div class="commands">
-                            <code>brew tap fariszr/tap</code>
-                            <code>brew trust --cask fariszr/tap/selo</code>
-                            <code>brew install --cask fariszr/tap/selo</code>
-                        </div>
-                        <p>On a desktop, add the app with <strong>Flatpak</strong>.</p>
-                        <div class="commands">
-                            <code>flatpak install --user https://flatpak.fariszr.com/selo.flatpakref</code>
-                            <code>flatpak run io.github.fariszr.Selo</code>
-                        </div>
-                        <p>Selo adds itself to GNOME 48 or newer and KDE Plasma 6.4 or newer. Other desktops get the app window.</p>
+                        <p>With <a class="link" href="https://flatpak.org/setup/">Flatpak</a> and a systemd user session, run this in a terminal to install the app, command line and background service.</p>
+                        <div class="commands"><code id="linux-command">curl -fsSL https://raw.githubusercontent.com/FarisZR/selo/main/linux/setup.sh | bash</code></div>
+                        <button class="button secondary" id="copy-install" hidden>Copy command</button>
+                        <p>Open Selo from your apps. GNOME 48–51 and KDE Plasma 6.4+ also get desktop menus.</p>
+                        <p><a class="link" href="https://github.com/FarisZR/selo/blob/main/linux/setup.sh">Read the script</a> · <a class="link" href="https://github.com/FarisZR/selo/blob/main/linux/README.md">Servers, Homebrew and manual setup</a></p>
                     </div>
                 </details>
                 <details id="android">
@@ -519,9 +511,10 @@
                         <span id="play-ready" hidden><img loading="lazy" src="./google-play.svg" width="18" height="18" alt="">Google Play</span>
                     </summary>
                     <div class="guide">
-                        <a class="button" id="play" href="https://play.google.com/store/apps/details?id=io.github.fariszr.selo" hidden>Get it on Google Play</a>
-                        <a class="button" id="apk" href="https://github.com/FarisZR/selo/releases/download/v0.9.0/selo-android-v0.9.0.apk"><svg aria-hidden="true"><use href="#down"/></svg>Download APK</a>
-                        <p>For a direct install, open the APK in Downloads and tap <strong>Install</strong>.</p>
+                        <a class="button" id="apk" href="https://github.com/FarisZR/selo/releases/latest"><svg aria-hidden="true"><use href="#down"/></svg><span>Get APK on GitHub</span></a>
+                        <a class="button secondary" id="play" href="https://play.google.com/store/apps/details?id=io.github.fariszr.selo">Google Play (coming soon)</a>
+                        <p>The APK on <a class="link" href="https://github.com/FarisZR/selo/releases/latest">GitHub Releases</a> also offers automatic clipboard sharing from other apps on Android 13+ and a full-screen alert when you ring your phone.</p>
+                        <p>Open the APK in Downloads and tap <strong>Install</strong>.</p>
                         <p><a class="link" href="/privacy/">Privacy policy</a> · <a class="link" href="/privacy/#contact">Android support</a></p>
                     </div>
                 </details>
@@ -529,11 +522,14 @@
                     <summary class="platform">
                         <strong><img loading="lazy" src="./apple.svg" width="26" height="26" alt="">macOS <small>Beta</small></strong>
                         <span>macOS 14+</span>
-                        <span><svg aria-hidden="true"><use href="#disk"/></svg><span id="dmg-status">DMG coming soon</span><span id="dmg-ready" hidden>Download DMG</span></span>
+                        <span><span id="mac-status">Install guide</span><span id="zip-ready" hidden>Download ZIP</span><span id="dmg-ready" hidden>Download DMG</span></span>
                     </summary>
                     <div class="guide">
+                        <a class="button" id="zip" hidden><svg aria-hidden="true"><use href="#down"/></svg>Download ZIP</a>
                         <a class="button" id="dmg" hidden><svg aria-hidden="true"><use href="#disk"/></svg>Download DMG</a>
-                        <p>Open the DMG and drag Selo into Applications.</p>
+                        <p id="mac-fallback">Look for <strong>Selo-macOS.zip</strong> on <a class="link" href="https://github.com/FarisZR/selo/releases/latest">GitHub Releases</a>.</p>
+                        <p>Open the download and drag Selo into Applications. It runs on Apple silicon and Intel Macs.</p>
+                        <p id="zip-guide">The ZIP build isn’t notarized by Apple and updates manually. See the <a class="link" href="https://github.com/FarisZR/selo/blob/main/macos/README.md#install">Mac guide</a> to verify the download, open Selo and set up the command line.</p>
                     </div>
                 </details>
                 <details id="iphone">
@@ -543,15 +539,14 @@
                         <span>IPA guide</span>
                     </summary>
                     <div class="guide">
-                        <p>I don’t have a paid Apple developer account, so you’ll need to sideload the iOS beta. It won’t be on the App Store.</p>
                         <a class="button" id="ipa" hidden><svg aria-hidden="true"><use href="#down"/></svg>Download IPA</a>
-                        <p><span id="ipa-status">The IPA is coming soon. </span>These AltStore Classic steps are still untested.</p>
+                        <p id="ipa-status">Look for <strong>Selo-iOS.ipa</strong> on <a class="link" href="https://github.com/FarisZR/selo/releases/latest">GitHub Releases</a>.</p>
                         <ol>
-                            <li>Set up AltStore Classic on your iPhone or iPad using the guide for <a class="link" href="https://faq.altstore.io/altstore-classic/how-to-install-altstore-macos" target="_blank" rel="noopener">Mac</a> or <a class="link" href="https://faq.altstore.io/altstore-classic/how-to-install-altstore-windows" target="_blank" rel="noopener">Windows</a>.</li>
-                            <li>Save the IPA in Files on your device. Keep AltServer running on your computer and connect your phone by USB or over the same Wi-Fi.</li>
-                            <li>In AltStore, open <strong>My Apps</strong>, tap <strong>+</strong> and choose the IPA. Keep the Share extension if asked.</li>
+                            <li>Use a free Apple Account to set up AltStore Classic with AltServer on a <a class="link" href="https://faq.altstore.io/altstore-classic/how-to-install-altstore-macos">Mac</a> or <a class="link" href="https://faq.altstore.io/altstore-classic/how-to-install-altstore-windows">Windows PC</a>.</li>
+                            <li>Save the IPA to Files on your iPhone or iPad. Keep AltServer running on the same Wi-Fi or connect by USB.</li>
+                            <li>In AltStore, tap <strong>My Apps → +</strong> and select the IPA. Choose <strong>Refresh All</strong> before the <a class="link" href="https://faq.altstore.io/altstore-classic/your-altstore">seven days</a> are up.</li>
                         </ol>
-                        <p>With a free Apple account, <a class="link" href="https://faq.altstore.io/altstore-classic/your-altstore" target="_blank" rel="noopener">refresh the app</a> at least once a week.</p>
+                        <p>Choose files inside Selo and keep it open to receive. The sideloaded app omits the Share extension. <a class="link" href="https://github.com/FarisZR/selo/blob/main/ios/README.md#sideload-with-altstore-classic">iPhone and iPad guide</a></p>
                     </div>
                 </details>
             </div>
@@ -570,7 +565,7 @@
                 </details>
                 <details>
                     <summary>What’s different on iPhone?</summary>
-                    <p>Send files from the share sheet at any time. iOS doesn’t wake Selo in the background, so open the app to receive files or share your clipboard. An iPhone can ring your Android phone, but it can’t be rung itself.</p>
+                    <p>Choose files or photos inside Selo. The sideloaded app doesn’t appear in the share sheet. Keep Selo open to receive files or share your clipboard. An iPhone can ring an Android phone, but it can’t be rung itself.</p>
                 </details>
                 <details>
                     <summary>Do both devices need Selo?</summary>

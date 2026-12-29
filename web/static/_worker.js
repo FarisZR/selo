@@ -15,7 +15,8 @@ async function installers() {
         if (version !== tag) continue;
         if (name === 'selo-android-' + tag + '.apk') files.apk = name;
         if (name === 'Selo-macOS.dmg') files.dmg = name;
-        if (/^selo(?:-[\w.-]+)?\.ipa$/i.test(name)) files.ipa = name;
+        if (name === 'Selo-macOS.zip') files.zip = name;
+        if (name === 'Selo-iOS.ipa') files.ipa = name;
         if (name === 'selo-windows-x86_64-setup.exe') files.exe = name;
     }
     return files;

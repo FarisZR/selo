@@ -3,7 +3,7 @@
     "KPlugin": {
         "Id": "io.github.fariszr.Selo",
         "Name": "Selo",
-        "Description": "Send files and your clipboard to paired devices",
+        "Description": "Send files and share your clipboard from the system tray",
         "Icon": "io.github.fariszr.Selo",
         "Category": "File Transfers",
         "License": "MIT",

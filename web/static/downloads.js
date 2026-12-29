@@ -39,16 +39,16 @@ function showSelection() {
             suggest('Install on Linux', '#linux');
             break;
         case 'android':
-            if (byId('play').hidden) suggest('Download for Android', byId('apk').href, 'Direct APK download.');
+            if (byId('play-ready').hidden) suggest('Get Android APK', byId('apk').href);
             else suggest('Get it on Google Play', byId('play').href);
             break;
         case 'mac':
-            if (byId('dmg').hidden) suggest('Mac installation guide', '#mac', 'macOS beta · DMG coming soon.');
+            if (!byId('zip').hidden) suggest('Download Mac beta', byId('zip').href, 'ZIP · See the Mac guide below for first launch.');
+            else if (byId('dmg').hidden) suggest('Mac installation guide', '#mac');
             else suggest('Download Mac beta', byId('dmg').href, 'Open the DMG and drag Selo into Applications.');
             break;
         case 'iphone':
-            suggest('iOS sideloading guide', '#iphone', byId('ipa').hidden ?
-                'iOS beta · IPA coming soon.' : 'iOS beta · Sideload only.');
+            suggest('iOS sideloading guide', '#iphone', 'iOS beta · Sideload only.');
             break;
     }
 }
@@ -101,18 +101,24 @@ document.addEventListener('focusin', dismiss);
 addEventListener('resize', () => { if (!list.hidden) setOpen(true); });
 
 function showDownloads(files) {
-    for (const id of ['apk', 'dmg', 'ipa', 'exe']) {
+    // Prefer a notarized disk image if one has been published for this release.
+    const mac = files.dmg ? 'dmg' : 'zip';
+    for (const id of ['apk', mac, 'ipa', 'exe']) {
         if (!files[id] || !files.tag) continue;
         const base = 'https://github.com/FarisZR/selo/releases/download/';
         byId(id).href = base + encodeURIComponent(files.tag) + '/' + encodeURIComponent(files[id]);
         byId(id).hidden = false;
-        const status = byId(id + '-status');
-        if (status) status.hidden = true;
-        const ready = byId(id + '-ready');
-        if (ready) ready.hidden = false;
+        if (id === 'apk') byId(id).querySelector('span').textContent = 'Download APK';
+        if (id === 'ipa') byId('ipa-status').hidden = true;
+        if (id === mac) {
+            byId('mac-status').hidden = byId('mac-fallback').hidden = true;
+            byId(mac + '-ready').hidden = false;
+            byId('zip-guide').hidden = mac === 'dmg';
+        }
     }
     if (files.play) {
-        byId('play').hidden = byId('play-ready').hidden = false;
+        byId('play').textContent = 'Get it on Google Play';
+        byId('play-ready').hidden = false;
         byId('apk-label').hidden = true;
     }
     showSelection();
@@ -129,7 +135,21 @@ for (const button of [install, navInstall]) {
 addEventListener('hashchange', () => showGuide(location.hash));
 showGuide(location.hash);
 showSelection();
-// Static previews and offline visits retain the published APK and installation guides.
+const copy = byId('copy-install');
+if (navigator.clipboard?.writeText) {
+    copy.hidden = false;
+    copy.onclick = async () => {
+        try {
+            await navigator.clipboard.writeText(byId('linux-command').textContent);
+            copy.textContent = 'Command copied';
+        } catch {
+            copy.textContent = 'Select the command to copy it';
+        }
+        setTimeout(() => { copy.textContent = 'Copy command'; }, 2200);
+    };
+}
+
+// Static hosts and failed lookups keep the release links and guides.
 fetch('./downloads.json')
     .then(response => response.ok ? response.json() : null)
     .catch(() => null)

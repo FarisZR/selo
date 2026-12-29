@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Selo
-Comment=Send files to your paired devices
+Comment=Send files between your devices
 Icon=io.github.fariszr.Selo
 Exec=selo-app %u
 Terminal=false

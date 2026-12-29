@@ -2,7 +2,7 @@
   "uuid": "selo@fariszr.github.io",
   "gettext-domain": "selo",
   "name": "Selo",
-  "description": "Send files to your paired devices from Quick Settings.",
+  "description": "Send files and share your clipboard from Quick Settings.",
   "shell-version": ["48", "49", "50", "51"],
-  "url": "https://github.com/FarisZR/selo"
+  "url": "https://getselo.app/"
 }

@@ -1,6 +1,6 @@
 [package]
 name = "selo"
-description = "Send files to your paired devices"
+description = "Send files between your devices"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

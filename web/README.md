@@ -47,11 +47,12 @@ when `web/Cargo.lock` changes it.
 
 Only `/downloads.json` runs a Pages Function. It checks the latest public
 GitHub release and the Google Play listing, then caches the result for
-15 minutes. Browser-side detection picks the matching button. Keep the
-fallback APK and EXE links in `static/index.html` current for static hosts
-and release lookup failures. Update the filenames in `static/_worker.js`
-if packaging changes. Test the Share extension with the first iPhone IPA
-before removing the preview notice.
+15 minutes. The APK stays available when Play goes live. Static hosts and
+failed lookups link to GitHub Releases. The picker prefers a notarized Mac
+DMG when available and otherwise offers the universal ZIP. The iPhone guide
+uses the sideloadable IPA without the Share extension. If filenames change,
+update `static/_worker.js` and run `node --test tests/downloads.mjs` from
+the repository root.
 
 ## Screenshots and artwork
 
@@ -81,8 +82,11 @@ Every screenshot shows the real app with demo data:
   one open menu at a time, so its picture joins two captures of one screen.
 
 Browsers keep images for four hours, so give a changed image a new name.
-`og-share-2.jpg` is the 1200 × 630 link preview. The desktop switch works
-without JavaScript. The build copies the hero's Android image from `docs/assets`.
+The build copies the [Play feature graphic](../store-assets/google-play/en-US/images/featureGraphic.png)
+to `selo-banner.png` for link previews. The README uses the same banner.
+The favicon, site and Mac app use the [Linux icon](../linux/data/icons/hicolor/scalable/apps/io.github.fariszr.Selo.svg).
+The desktop switch works without JavaScript. The hero's Android image comes
+from `docs/assets`.
 
 The platform marks are served locally. See [icon credits](static/icons-credits.json)
 for sources and licenses. Product names and logos are trademarks of their owners.
