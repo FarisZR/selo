@@ -6,6 +6,8 @@ import SwiftUI
 @MainActor
 final class Updates: NSObject, ObservableObject, SPUUpdaterDelegate {
     @Published private(set) var canCheck = false
+    @Published private(set) var automaticChecks = false
+    @Published private(set) var automaticDownloads = false
     private weak var client: Client?
     private var deferred: (() -> Void)?
     private var automatic = false
@@ -18,6 +20,8 @@ final class Updates: NSObject, ObservableObject, SPUUpdaterDelegate {
     func start(_ client: Client) {
         self.client = client
         updater.publisher(for: \.canCheckForUpdates).assign(to: &$canCheck)
+        updater.publisher(for: \.automaticallyChecksForUpdates).assign(to: &$automaticChecks)
+        updater.publisher(for: \.automaticallyDownloadsUpdates).assign(to: &$automaticDownloads)
         let inactive = NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)
         retry = inactive.map { _ in () }
             .merge(with: client.$panel.dropFirst().filter { $0 == nil }.map { _ in () },
@@ -94,26 +98,22 @@ struct UpdateButton: View {
 }
 
 struct UpdateSettings: View {
-    let updates: Updates
-    @State private var automatic = false
-    @State private var install = false
+    @ObservedObject var updates: Updates
+
+    var automatic: Binding<Bool> {
+        Binding(get: { updates.automaticChecks }, set: { updates.updater.automaticallyChecksForUpdates = $0 })
+    }
+
+    var install: Binding<Bool> {
+        Binding(get: { updates.automaticDownloads }, set: { updates.updater.automaticallyDownloadsUpdates = $0 })
+    }
 
     var body: some View {
         Form {
-            Toggle("Automatically check for updates", isOn: $automatic)
-                .onChange(of: automatic) {
-                    updates.updater.automaticallyChecksForUpdates = automatic
-                    install = updates.updater.automaticallyDownloadsUpdates
-                }
-            Toggle("Download and install updates automatically", isOn: $install)
-                .disabled(!automatic)
-                .onChange(of: install) {
-                    if automatic { updates.updater.automaticallyDownloadsUpdates = install }
-                }
+            Toggle("Automatically check for updates", isOn: automatic)
+            Toggle("Download and install updates automatically", isOn: install)
+                .disabled(!updates.automaticChecks)
             UpdateButton(updates: updates)
-        }.onAppear {
-            automatic = updates.updater.automaticallyChecksForUpdates
-            install = updates.updater.automaticallyDownloadsUpdates
         }
     }
 }
