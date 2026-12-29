@@ -176,6 +176,20 @@ export class SeloClient {
         return this._call(CONTROL_IFACE, 'SetEnabled', new GLib.Variant('(b)', [enabled]), null);
     }
 
+    async getCrashReporting() {
+        const reply = await this._call(IFACE_NAME, 'GetCrashReporting', null, new GLib.VariantType('(b)'), 1000);
+        return reply.deepUnpack()[0];
+    }
+
+    setCrashReporting(enabled) {
+        return this._call(IFACE_NAME, 'SetCrashReporting', new GLib.Variant('(b)', [enabled]), null);
+    }
+
+    async reportGuiError(component, line) {
+        if (await this.getCrashReporting())
+            await this._call(IFACE_NAME, 'ReportGuiError', new GLib.Variant('(su)', [component, line]), null, 1000);
+    }
+
     async ensureDesktop(session) {
         const reply = await this._call(CONTROL_IFACE, 'EnsureDesktop', new GLib.Variant('(s)', [session]), null);
         return reply.deepUnpack()[0];

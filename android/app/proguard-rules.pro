@@ -12,3 +12,7 @@
 }
 -dontwarn com.sun.jna.**
 -dontwarn java.awt.**
+
+# Keep Selo frames readable without uploading source files or mapping files.
+-keep,allowshrinking,allowoptimization class io.github.fariszr.selo.** { <methods>; }
+-keepattributes SourceFile,LineNumberTable

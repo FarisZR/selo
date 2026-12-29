@@ -52,6 +52,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        #if SELO_CRASH_REPORTS
+        CrashReports.start()
+        #endif
         #if DEBUG && targetEnvironment(simulator)
         if Gallery.configure(Client.shared) { return true }
         #endif

@@ -1,6 +1,7 @@
 # Run on a clean Windows CI runner, with an empty user profile.
 param([switch]$Check, [switch]$SkipInstaller)
 $ErrorActionPreference = "Stop"
+$env:SELO_DISABLE_CRASH_REPORTS = "1"
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 if (!$Check) { Expand-Archive dist/selo-windows-x86_64.zip -DestinationPath target/windows-smoke -Force }

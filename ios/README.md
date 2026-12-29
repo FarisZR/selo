@@ -22,6 +22,13 @@ This download keeps your pairings and queue in the app. It omits the Share
 extension, which needs a shared App Group. Choose files or photos inside Selo.
 To update, install the new IPA with the same account without deleting Selo.
 
+## Crash reports
+
+Release builds send the crash type, app version and Selo code locations to
+Sentry when iOS delivers a crash report. Turn off **Settings → Share crash
+reports** to stop sharing. Selo discards older reports if you turn it back on.
+The Share extension, simulator and debug builds don’t send reports.
+
 ## Build the sideloadable IPA
 
 To build a branch on GitHub, choose **Actions → Apple packages → Run workflow**
@@ -35,8 +42,9 @@ rustup target add aarch64-apple-ios
 ./ios/package.sh 0.10.0 1
 ```
 
-This writes the unsigned device build to `dist/Selo-iOS.ipa`. To include the
-Share extension, [build both targets in Xcode](#run-on-a-device).
+This writes the unsigned device build to `dist/Selo-iOS.ipa` and verifies the
+matching debug symbols in `ios/build/dSYMs`. To include the Share extension,
+[build both targets in Xcode](#run-on-a-device).
 
 ## Run on a simulator
 

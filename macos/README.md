@@ -16,6 +16,13 @@ to check now or **Settings → Updates** to change the defaults. If you have
 an older build without this menu, quit Selo and install the DMG once.
 macOS may ask you to approve permissions again.
 
+## Crash reports
+
+The GitHub build sends the crash type, app version and Selo code locations
+to Sentry when macOS delivers a crash report. Turn off **Settings → General
+→ Share crash reports** for the app, background agent and command line.
+Selo discards older reports if you turn it back on.
+
 ## Command line
 
 Choose **Selo → Settings → General → Install in ~/.local/bin** and include
@@ -75,7 +82,8 @@ macos/package.sh X.Y.Z
 ```
 
 The script builds both architectures, signs the app and its helpers ad hoc,
-then mounts the disk image, verifies its contents and runs the CLI. The result is
+then mounts the disk image, verifies its contents and runs the CLI. It checks
+the matching debug symbols in `macos/build/dSYMs`. The result is
 `dist/Selo-macOS.dmg`. Test opening it and sending a file on a second Mac
 before announcing a release.
 

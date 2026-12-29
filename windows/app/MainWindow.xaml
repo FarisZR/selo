@@ -213,6 +213,12 @@
                             <TextBlock TextWrapping="Wrap" Text="{local:Translate 'Show Selo in File Explorer’s Send to menu'}"/>
                         </CheckBox>
                         <TextBlock Style="{StaticResource Hint}" Text="{local:Translate 'Closing the window keeps Selo in the system tray to receive files. Choose Quit Selo to stop it.'}"/>
+                        <StackPanel x:Name="CrashReporting" Visibility="Collapsed">
+                            <CheckBox x:Name="ShareCrashReports" Click="SaveCrashReports">
+                                <TextBlock TextWrapping="Wrap" Text="{local:Translate 'Share crash reports'}"/>
+                            </CheckBox>
+                            <TextBlock Style="{StaticResource Hint}" Text="{local:Translate 'Send crash type, app version and code locations to Sentry. No file contents or names.'}"/>
+                        </StackPanel>
                         <TextBlock Text="{local:Translate 'Relay'}" Style="{StaticResource Section}"/>
                         <TextBlock Style="{StaticResource Hint}" Text="{local:Translate 'Leave blank for public relays or enter your own HTTPS address.'}"/>
                         <DockPanel>

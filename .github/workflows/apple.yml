@@ -12,6 +12,8 @@ on:
     secrets:
       SELO_MACOS_PRIVATE_KEY:
         required: false
+      SELO_SENTRY_AUTH_TOKEN:
+        required: false
 
 permissions:
   contents: read
@@ -60,6 +62,24 @@ jobs:
           TAG: ${{ inputs.stable_tag }}
           SELO_MACOS_PRIVATE_KEY: ${{ secrets.SELO_MACOS_PRIVATE_KEY }}
         run: macos/release.py "$TAG"
+      # Only Release passes a tagged commit. Pull requests and manual package
+      # tests build and verify the same symbols without credentials or uploads.
+      - name: Install the pinned Sentry CLI
+        if: inputs.ref
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 'https://github.com/getsentry/toolkit/releases/download/cli@4.9.0/sentry-darwin-arm64.gz' -o sentry.gz
+          echo 'bd497f96dae91de54e0693d3c5ac7f42a56100a75efddc35872b80a5cec8debc  sentry.gz' | shasum -a 256 -c -
+          gunzip sentry.gz
+          chmod +x sentry
+      - name: Upload matching debug symbols to Sentry
+        if: inputs.ref
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SELO_SENTRY_AUTH_TOKEN }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          : "${SENTRY_AUTH_TOKEN:?Set SELO_SENTRY_AUTH_TOKEN in repository secrets}"
+          "$RUNNER_TEMP/sentry" debug-file upload "fariszr/selo-$PLATFORM" "$PLATFORM/build/dSYMs" --type dsym --wait
       - uses: actions/upload-artifact@v4
         with:
           name: selo-${{ matrix.platform }}

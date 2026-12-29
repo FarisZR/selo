@@ -1708,6 +1708,29 @@ class SeloWindow extends Adw.ApplicationWindow {
             });
         group.add(serviceRow);
 
+        // Only offer the switch when the service supports crash reporting.
+        this._client.getCrashReporting().then(enabled => {
+            const row = new Adw.SwitchRow({
+                title: tr('Share crash reports'),
+                subtitle: tr('Send crash type, app version and code locations to Sentry. No file contents or names.'),
+                active: enabled,
+            });
+            row.connect('notify::active', async () => {
+                if (!row.sensitive)
+                    return;
+                row.sensitive = false;
+                try {
+                    await this._client.setCrashReporting(row.active);
+                } catch (err) {
+                    row.active = !row.active;
+                    dialog.add_toast(new Adw.Toast({title: cleanBusError(err)}));
+                } finally {
+                    row.sensitive = true;
+                }
+            });
+            group.add(row);
+        }).catch(() => {});
+
         page.add(group);
         if (GLib.getenv('FLATPAK_ID') === 'io.github.fariszr.Selo') {
             const integrations = new Adw.PreferencesGroup({

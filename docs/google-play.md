@@ -105,6 +105,7 @@ to review the final build and providers before attesting.
 
 | Data or permission | Handling to review |
 | --- | --- |
+| Crash logs | Declare optional collection under **App info and performance → Crash logs**, for **Analytics** (diagnosing crashes). Signed production builds send the exception type, Selo code locations and version to Sentry over HTTPS. Reports are retained. Review the service-provider exception for sharing. Verify **Settings → About → Share crash reports** stops delivery. |
 | Device or other IDs | Treat public discovery identifiers and push subscription identifiers as collected for app functionality. Review IP addresses, relay discovery, delivery metadata, provider retention and whether each provider qualifies as a service provider. Discovery can publish reachability information. Push registration occurs for paired devices. Do not mark the entire app as collecting nothing. |
 | Files, text, clipboard, battery, notifications and calls | Only the sending and receiving devices can read end-to-end encrypted payloads. Apply the encrypted-content exception only to those contents. Relays and push services can see metadata. Verify the bundled UnifiedPush connector and embedded FCM distributor independently. |
 | Optional phone and notification access | **Setup guide** explains background sharing before the system request. Phone state reports call status. Notification access can include messages, caller details, replies and dismissal actions. Users can filter apps under **Sharing**. No contacts, SMS or call-log permission is requested. |

@@ -22,6 +22,9 @@ final class Agent: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
     private var battery: BatteryWatch?
 
     static func main() {
+        #if SELO_CRASH_REPORTS
+        CrashReports.start()
+        #endif
         let service = Agent()
         let listener = NSXPCListener(machServiceName: serviceName)
         listener.setConnectionCodeSigningRequirement(clientRequirement())

@@ -27,23 +27,30 @@ struct Preferences: View {
                     Button("Allow in System Settings…") { SMAppService.openSystemSettingsLoginItems() }
                 }
             }
+            .disabled(!client.ready)
+            #if SELO_CRASH_REPORTS
+            CrashSettings()
+            #endif
             Section {
                 TextField("Relay server", text: $relay, prompt: Text("Default"))
                     .focused($editing, equals: .relay).disabled(savingRelay)
             } footer: {
                 Text("Enter an HTTPS address or leave blank to use public relays.")
             }
+            .disabled(!client.ready)
             #if !SCREENSHOTS
             LabeledContent("Command line") {
                 Button("Install in ~/.local/bin") { installCLI() }
                     .help("Homebrew already installs the selo command.")
             }
+            .disabled(!client.ready)
             #endif
             LabeledContent("Save files to") {
                 Button { NSWorkspace.shared.open(client.downloads) } label: {
                     Label("Downloads/Selo", systemImage: "folder")
                 }
             }
+            .disabled(!client.ready)
         }
         .onSubmit { editing = nil }
         .onChange(of: editing) { previous, _ in save(previous) }
@@ -72,9 +79,11 @@ struct Preferences: View {
                 Text("Automatic sharing skips Selo links and items marked private.")
             }
         }
+        .disabled(!client.ready)
         .tabItem { Label("Continuity", systemImage: "rectangle.connected.to.line.below") }.tag(1)
         #if SPARKLE
         let updates = UpdateSettings(updates: client.updates)
+            .disabled(!client.ready)
             .tabItem { Label("Updates", systemImage: "arrow.down.circle") }.tag(2)
         #endif
         TabView(selection: $pane) {
@@ -97,7 +106,6 @@ struct Preferences: View {
         } message: { Text(installation ?? "") }
         .formStyle(.grouped)
         .frame(width: 480, height: 350)
-        .disabled(!client.ready)
         .onChange(of: client.name) { if editing != .name && !savingName && !retryName { name = client.name } }
         .onChange(of: client.relay) { if editing != .relay { relay = client.relay } }
         .onChange(of: client.ready, initial: true) {

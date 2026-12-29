@@ -14,6 +14,10 @@ fi
 
 mode=universal
 if [[ -n ${DEVELOPER_ID:-} || -n ${NOTARY_PROFILE:-} ]]; then mode=distribution; fi
+mkdir -p macos/build
+swiftc -target "$(uname -m)-apple-macosx14.0" -D SELO_CRASH_REPORTS -D SELO_HELPER ios/App/Crash{Reports,Envelope}.swift \
+    ios/Tests/CheckCrashes.swift -o macos/build/CheckCrashes
+macos/build/CheckCrashes
 macos/build.sh "$mode"
 
 stage=$(mktemp -d)
@@ -49,6 +53,9 @@ for binary in "$bundle"/{MacOS/Selo,Helpers/selo,Helpers/selo-agent,Frameworks/l
               "$sparkle"/{Sparkle,Autoupdate,Updater.app/Contents/MacOS/Updater}; do
     test -x "$binary"
     lipo "$binary" -verify_arch arm64 x86_64
+done
+for binary in "$bundle"/{MacOS/Selo,Helpers/selo,Helpers/selo-agent,Frameworks/libselo_ffi.dylib}; do
+    ios/Tests/check-symbols.sh "$binary" macos/build/dSYMs/{arm64,x86_64}/"${binary#"$bundle"/}.dSYM"
 done
 otool -L "$bundle/MacOS/Selo" | grep -F '@rpath/Sparkle.framework/Versions/B/Sparkle'
 plutil -extract CFBundleShortVersionString raw "$bundle/Info.plist" | grep -Fx "$1"

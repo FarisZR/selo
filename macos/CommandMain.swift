@@ -3,6 +3,9 @@ import Foundation
 @main
 enum CommandMain {
     static func main() {
+        #if SELO_CRASH_REPORTS
+        if !CommandLine.arguments.contains("--version") { CrashReports.start() }
+        #endif
         do {
             let result = try runCli(
                 arguments: Array(CommandLine.arguments.dropFirst()),

@@ -7,7 +7,10 @@ out=macos/build
 mkdir -p "$out"
 profile=${1:-debug}
 flags=(--locked --features desktop-cli)
-if [[ $profile = release ]]; then flags+=(--release --config 'profile.release.strip="debuginfo"'); fi
+if [[ $profile = release ]]; then
+    flags+=(--release --config 'profile.release.strip="none"' --config 'profile.release.debug="line-tables-only"'
+            --config 'profile.release.split-debuginfo="packed"')
+fi
 case $(uname -s) in
     Darwin) ext=dylib ;;
     Linux) ext=so ;;

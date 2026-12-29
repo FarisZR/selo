@@ -10,6 +10,12 @@ flags=(-whole-module-optimization -I build -L build -lselo_ffi
        -Xlinker -rpath -Xlinker @executable_path/../Frameworks)
 gui=()
 sign=(-fs -)
+copy_rust_symbols() {
+    local directory=$1 cpu=$2 name=libselo_ffi.dylib.dSYM
+    if [[ ! -d $directory/$name ]]; then directory=$directory/deps; fi
+    ditto "$directory/$name" "build/dSYMs/$cpu/Frameworks/$name"
+}
+
 if [[ $mode == distribution ]]; then
     : "${DEVELOPER_ID:?Set the Developer ID Application identity}" "${TEAM_ID:?Set the Apple team ID}"
     [[ $TEAM_ID =~ ^[A-Z0-9]{10}$ ]] || exit 1
@@ -20,15 +26,23 @@ case "$mode" in
         key=$(cat sparkle.pub)
         [[ $key =~ ^[A-Za-z0-9+/]{43}=$ ]] || { echo "Invalid Sparkle public key." >&2; exit 1; }
         ./sparkle.sh
+        flags+=(-g -D SELO_CRASH_REPORTS ../ios/App/Crash{Reports,Envelope}.swift)
         gui+=(-F build/sparkle -framework Sparkle -D SPARKLE)
         arches=(arm64 x86_64)
+        rm -rf build/dSYMs
+        mkdir -p build/dSYMs/{arm64,x86_64}/{MacOS,Helpers,Frameworks}
         unset SELO_NATIVE_BUILT
         ./native.sh release
+        target=${CARGO_TARGET_DIR:-../target}
+        copy_rust_symbols "$target/release" "$arch"
         flags+=(-O)
         if [[ $arch == arm64 ]]; then other=x86_64; else other=aarch64; fi
-        cargo build --manifest-path ../Cargo.toml --locked --release --config 'profile.release.strip="debuginfo"' \
+        cargo build --manifest-path ../Cargo.toml --locked --release --config 'profile.release.strip="none"' \
+            --config 'profile.release.debug="line-tables-only"' --config 'profile.release.split-debuginfo="packed"' \
             --target "$other-apple-darwin" -p selo-ffi --lib --features desktop-cli
-        cp "${CARGO_TARGET_DIR:-../target}/$other-apple-darwin/release/libselo_ffi.dylib" build/other.dylib
+        lib="$target/$other-apple-darwin/release/libselo_ffi.dylib"
+        copy_rust_symbols "${lib%/*}" "${other/aarch64/arm64}"
+        cp "$lib" build/other.dylib
         install_name_tool -id @rpath/libselo_ffi.dylib build/other.dylib
         lipo -create build/libselo_ffi.dylib build/other.dylib -output build/universal.dylib
         mv build/universal.dylib build/libselo_ffi.dylib
@@ -76,6 +90,8 @@ if [[ $mode == universal || $mode == distribution ]]; then
         codesign "${updaterSign[@]}" "$framework/Versions/B/$item"
     done
     codesign "${sign[@]}" "$framework"
+    cp ../ios/App/PrivacyInfo.xcprivacy "$bundle/Resources/"
+    strip -S build/libselo_ffi.dylib
 fi
 echo "let buildVersion = \"$version\"" >> build/Signing.swift
 cp build/libselo_ffi.dylib "$bundle/Frameworks/"
@@ -94,12 +110,31 @@ done
 iconutil -c icns "$icons" -o "$bundle/Resources/Selo.icns"
 
 compile() {
-    local dest=$1 cpu
+    local dest=$1 cpu helper name key
     shift
     local slices=()
+    if [[ ( $mode == universal || $mode == distribution ) && $dest == */Helpers/* ]]; then
+        # MetricKit associates each executable with its bundle ID and version.
+        name=${dest##*/}
+        helper=build/$name.plist
+        rm -f "$helper"
+        plutil -create xml1 "$helper"
+        plutil -insert CFBundleExecutable -string "$name" "$helper"
+        if [[ $name == selo ]]; then name=cli; else name=agent; fi
+        plutil -insert CFBundleIdentifier -string "io.github.fariszr.Selo.$name" "$helper"
+        for key in CFBundleVersion CFBundleShortVersionString; do
+            plutil -insert "$key" -string "${version%%[-+]*}" "$helper"
+        done
+        set -- -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$helper" "$@"
+    fi
     for cpu in "${arches[@]}"; do
         swiftc "${flags[@]}" -target "$cpu-apple-macosx14.0" build/SeloEngine.swift Events.swift \
             AgentAPI.swift Peer.swift XPC.swift build/Signing.swift "$@" -o "build/$cpu.bin"
+        if [[ $mode == universal || $mode == distribution ]]; then
+            # Keep MacOS/Selo and Helpers/selo separate on case-insensitive volumes.
+            mv "build/$cpu.bin.dSYM" "build/dSYMs/$cpu/${dest#"$bundle"/}.dSYM"
+            strip -S "build/$cpu.bin"
+        fi
         slices+=("build/$cpu.bin")
     done
     lipo -create "${slices[@]}" -output "$dest"
@@ -108,8 +143,8 @@ compile() {
 if [[ $mode != screenshots ]]; then
     mkdir -p "$bundle"/{Helpers,Library/LaunchAgents}
     cp io.github.fariszr.Selo.agent.plist "$bundle/Library/LaunchAgents/"
-    compile "$bundle/Helpers/selo-agent" Agent.swift Battery.swift
-    compile "$bundle/Helpers/selo" build/SeloCLI.swift CLI.swift CommandMain.swift
+    compile "$bundle/Helpers/selo-agent" -D SELO_HELPER Agent.swift Battery.swift
+    compile "$bundle/Helpers/selo" -D SELO_HELPER build/SeloCLI.swift CLI.swift CommandMain.swift
     codesign "${sign[@]}" -i io.github.fariszr.Selo.agent "$bundle/Helpers/selo-agent"
     codesign "${sign[@]}" -i io.github.fariszr.Selo.cli "$bundle/Helpers/selo"
 fi

@@ -14,6 +14,12 @@ xcodebuild -project SeloSideload.xcodeproj -scheme Selo -configuration Release \
 
 app=build/Sideload/Build/Products/Release-iphoneos/Selo.app
 test -x "$app/Selo"
+rm -rf build/dSYMs
+mkdir -p build/dSYMs
+ditto "$app.dSYM" build/dSYMs/Selo.app.dSYM
+strip -S "$app/Selo"
+Tests/check-symbols.sh "$app/Selo" build/dSYMs/Selo.app.dSYM
+plutil -lint "$app/PrivacyInfo.xcprivacy"
 test ! -e "$app/PlugIns"
 test ! -e "$app/embedded.mobileprovision"
 test "$(plutil -extract SeloPrivateStorage raw -expect bool "$app/Info.plist")" = true

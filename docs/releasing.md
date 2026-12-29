@@ -37,6 +37,20 @@ feeds, the Windows installer and the Play bundle. Use a new version for any
 changes to a published stable Mac download. Clients may already have the
 signature for the original DMG.
 
+## Crash diagnostics
+
+Release builds send [limited crash reports](https://getselo.app/privacy/#diagnostics)
+to the six `selo-*` projects in Sentry. Keep IP scrubbing on and remove
+all values under `$user.geo.**` in each project's advanced scrubbing rules.
+Android requires both release signing and `SELO_PRODUCTION=true` to enable
+reporting. Verify each client's opt-out before release.
+
+The Apple jobs match debug symbols to the packaged binaries. On tags they
+upload only dSYMs to `fariszr/selo-ios` and `fariszr/selo-macos`, then wait
+for processing. Use an organization token with the `org:ci` scope for the
+`SELO_SENTRY_AUTH_TOKEN` Actions secret. Pull requests and manual package
+builds never upload symbols. Keep the token out of app builds and public artifacts.
+
 ## Signing and distribution
 
 - **macOS** needs no Apple account. [Sparkle](https://sparkle-project.org/documentation/publishing/)

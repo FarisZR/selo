@@ -18,6 +18,9 @@ Both builds can receive clipboard updates automatically and send with the
 **Sharing** menu. See the [user guide](../docs/guide.md) and
 [privacy policy](https://getselo.app/privacy/) for permissions and storage.
 
+Both official builds send limited crash reports to Sentry. Turn off
+**Settings → About → Share crash reports** to stop sharing.
+
 ## Build from source
 
 Needs the Android SDK with an NDK, JDK 21, and Rust with the Android targets:

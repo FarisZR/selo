@@ -26,6 +26,15 @@ For the CLI and service alone, omit Flatpak and run
 curl -fsSL https://getselo.app/install.sh | bash -s -- --cli
 ```
 
+**Share crash reports** in Preferences controls the desktop app, daemon
+and CLI together. To turn off [crash reports](https://getselo.app/privacy/#diagnostics)
+without opening the app, create the preference file. Remove it to turn them back on.
+
+```sh
+mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/selo"
+touch "${XDG_CONFIG_HOME:-$HOME/.config}/selo/no-crash-reports"
+```
+
 ## Homebrew and manual setup
 
 If you prefer to manage the CLI with [Homebrew](https://brew.sh) 6+, run the following commands.

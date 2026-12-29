@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows;
 using Microsoft.Win32;
+using Sentry;
 using Forms = System.Windows.Forms;
 using static Selo.Strings;
 
@@ -19,6 +20,33 @@ public partial class App : Application
     Engine? engine;
     Forms.NotifyIcon? tray;
     MainWindow? window;
+    static int reported;
+    internal static bool ReportsAvailable { get; private set; }
+
+    public App()
+    {
+#if SELO_CRASH_REPORTS
+        ReportsAvailable = Environment.GetEnvironmentVariable("SELO_DISABLE_CRASH_REPORTS") != "1";
+        DispatcherUnhandledException += (_, e) => ReportCrash(e.Exception);
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        {
+            if (e.IsTerminating && e.ExceptionObject is Exception error) ReportCrash(error);
+        };
+#endif
+    }
+
+    // WPF can forward the same crash to AppDomain. Start Sentry only once, on failure.
+    static void ReportCrash(Exception error)
+    {
+        if (!ReportsAvailable || System.Threading.Interlocked.Exchange(ref reported, 1) != 0) return;
+        try
+        {
+            if (!Desktop.ShareCrashReports) return;
+            using var sdk = CrashReports.Start();
+            SentrySdk.CaptureException(error);
+        }
+        catch { } // Reporting must not change how the app handles the original failure.
+    }
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -37,7 +65,7 @@ public partial class App : Application
                 return;
             }
 
-            engine = new Engine(message => Dispatcher.InvokeAsync(() => window!.Update(message)));
+            engine = new Engine(message => Dispatcher.InvokeAsync(() => window!.Update(message)), ReportCrash);
             window = new MainWindow(engine, Desktop.Downloads(), Balloon);
             MainWindow = window;
             var menu = new Forms.ContextMenuStrip();
@@ -61,6 +89,7 @@ public partial class App : Application
         }
         catch (Exception error)
         {
+            ReportCrash(error);
             MessageBox.Show(error.Message, Tr("Could not start Selo"), MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown(1);
         }

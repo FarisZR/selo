@@ -52,6 +52,8 @@ def checks(paths, full=False):
         "mac": translations or changed("macos/"),
         "ios": ios or None,
         "apple": changed("ios/package.sh", "ios/sideload.yml", "ios/project.yml", "macos/package.sh",
+                         "ios/App/Crash", "ios/Tests/CheckCrashes.swift", "ios/Tests/check-symbols.sh",
+                         "ios/native.sh", "macos/native.sh",
                          "macos/build.sh", "macos/release.py", "macos/sparkle.", "macos/App/Updates.swift",
                          "macos/Tests/check_update.py", "macos/Tests/test_release.py",
                          ".github/actions/xcodegen/", ".github/workflows/apple.yml",

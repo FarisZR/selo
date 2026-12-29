@@ -41,6 +41,11 @@ public partial class MainWindow : Window
         Startup.IsChecked = Desktop.Startup;
         Explorer.IsChecked = Desktop.Explorer;
         Mute.IsChecked = Desktop.Mute;
+        if (App.ReportsAvailable)
+        {
+            CrashReporting.Visibility = Visibility.Visible;
+            ShareCrashReports.IsChecked = Desktop.ShareCrashReports;
+        }
         StartUpdates();
         audio = new CallAudio(Report);
         toasts = new Toasts(Dispatcher, BringToFront, Report, balloon);
@@ -243,6 +248,13 @@ public partial class MainWindow : Window
     {
         Desktop.Mute = Mute.IsChecked == true;
         UpdateAudio();
+        return Task.CompletedTask;
+    });
+
+    void SaveCrashReports(object sender, RoutedEventArgs e) => Run(() =>
+    {
+        try { Desktop.ShareCrashReports = ShareCrashReports.IsChecked == true; }
+        finally { ShareCrashReports.IsChecked = Desktop.ShareCrashReports; }
         return Task.CompletedTask;
     });
 

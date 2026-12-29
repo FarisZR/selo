@@ -6,6 +6,10 @@ struct SeloApp: App {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
 
+    #if SELO_CRASH_REPORTS
+    init() { CrashReports.start() }
+    #endif
+
     // The app language can differ from the Mac's language and region.
     static let direction: LayoutDirection = {
         let language = Locale.Language(identifier: Bundle.main.preferredLocalizations.first ?? "en")

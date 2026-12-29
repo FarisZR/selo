@@ -75,6 +75,7 @@ jobs:
       stable_tag: ${{ needs.meta.outputs.version == needs.meta.outputs.windows_version && needs.meta.outputs.tag || '' }}
     secrets:
       SELO_MACOS_PRIVATE_KEY: ${{ secrets.SELO_MACOS_PRIVATE_KEY }}
+      SELO_SENTRY_AUTH_TOKEN: ${{ secrets.SELO_SENTRY_AUTH_TOKEN }}
 
   linux:
     needs: meta
@@ -167,6 +168,7 @@ jobs:
           SELO_KEY_PASSWORD: ${{ secrets.SELO_KEY_PASSWORD }}
           SELO_VERSION_NAME: ${{ needs.meta.outputs.version }}
           SELO_VERSION_CODE: ${{ needs.meta.outputs.version_code }}
+          SELO_PRODUCTION: "true"
         run: ./gradlew --no-configuration-cache assembleRelease lintRelease
       - name: Verify APK signature and stage artifact
         run: |
@@ -192,6 +194,7 @@ jobs:
           SELO_KEY_PASSWORD: ${{ secrets.SELO_KEY_PASSWORD }}
           SELO_VERSION_NAME: ${{ needs.meta.outputs.version }}
           SELO_VERSION_CODE: ${{ needs.meta.outputs.version_code }}
+          SELO_PRODUCTION: "true"
           PLAY_KEYSTORE_BASE64: ${{ secrets.SELO_PLAY_KEYSTORE_BASE64 }}
           PLAY_KEYSTORE_PASSWORD: ${{ secrets.SELO_PLAY_KEYSTORE_PASSWORD }}
           PLAY_KEY_ALIAS: ${{ secrets.SELO_PLAY_KEY_ALIAS }}

@@ -24,6 +24,9 @@ before running the installer.
   and File Explorer’s **Send to → Selo** shortcut in **Settings**. Choose
   **Quit Selo** before uninstalling. Pairings, keys and queued transfers stay
   in `%LOCALAPPDATA%\Selo`.
+- To stop sending [crash reports](https://getselo.app/privacy/#diagnostics)
+  to Sentry, turn off **Share crash reports** in **Settings**. Set
+  `SELO_DISABLE_CRASH_REPORTS=1` to disable reporting before first launch.
 
 ## Build from source
 

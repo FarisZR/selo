@@ -26,6 +26,8 @@ class Selection(unittest.TestCase):
 
     def test_apple_packages(self):
         for path in ("ios/sideload.yml", "ios/package.sh", "ios/project.yml", "macos/build.sh",
+                     "ios/App/CrashEnvelope.swift", "ios/App/CrashReports.swift", "ios/native.sh", "macos/native.sh",
+                     "ios/Tests/CheckCrashes.swift", "ios/Tests/check-symbols.sh",
                      "macos/package.sh", "macos/release.py", "macos/sparkle.pub", "macos/sparkle.sh",
                      "macos/App/Updates.swift", "macos/Tests/check_update.py", "macos/Tests/test_release.py",
                      ".github/actions/xcodegen/action.yml", ".github/workflows/apple.yml",

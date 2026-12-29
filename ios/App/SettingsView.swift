@@ -62,6 +62,9 @@ struct SettingsView: View {
                         }
                     }
                 }
+                #if SELO_CRASH_REPORTS
+                CrashSettings()
+                #endif
                 Section {
                     NavigationLink("Open-source licences") {
                         List {
