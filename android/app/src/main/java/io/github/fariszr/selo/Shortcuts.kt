@@ -35,7 +35,7 @@ object Shortcuts {
         val app = context.applicationContext
         val max = ShortcutManagerCompat.getMaxShortcutCountPerActivity(app).coerceAtLeast(4)
         val keep = devices.take(max)
-        val nextKeys = keep.map { DeviceKey(it.id, it.name.ifBlank { "Device" }, it.kind) }
+        val nextKeys = keep.map { DeviceKey(it.id, it.name.ifBlank { context.getString(R.string.device_fallback) }, it.kind) }
 
         synchronized(lock) {
             // Skip ShortcutManager calls on connect/disconnect when (id, name, kind) did not change.
@@ -46,7 +46,7 @@ object Shortcuts {
                 val existingPairs = existing.map { it.id to it.shortLabel.toString() }
                 val nextPairs = nextKeys.map { it.id to it.name }
                 val cachedKeys = Core.readDeviceCache(app).take(max)
-                    .map { DeviceKey(it.id, it.name.ifBlank { "Device" }, it.kind) }
+                    .map { DeviceKey(it.id, it.name.ifBlank { context.getString(R.string.device_fallback) }, it.kind) }
                 if (existingPairs == nextPairs && cachedKeys == nextKeys) {
                     lastSynced = nextKeys
                     return
@@ -61,7 +61,7 @@ object Shortcuts {
             }
 
             val shortcuts = keep.mapIndexed { index, device ->
-                val label = device.name.ifBlank { "Device" }
+                val label = device.name.ifBlank { context.getString(R.string.device_fallback) }
                 val intent = Intent(app, MainActivity::class.java).apply {
                     action = ACTION_SEND_TO_DEVICE
                     putExtra(EXTRA_DEVICE_ID, device.id)

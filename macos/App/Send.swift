@@ -9,7 +9,7 @@ struct SendPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(files.isEmpty ? "Send text" : "Send files").font(.title2.bold())
+            Text(files.isEmpty ? localized("Send text") : localized("Send files")).font(.title2.bold())
             if files.isEmpty {
                 TextDraft(text: $text)
             } else {
@@ -23,7 +23,7 @@ struct SendPanel: View {
                     }
                     if client.devices.count > 1 {
                         Divider()
-                        recipient("All devices", icon: "rectangle.on.rectangle", ids: client.devices.map(\.id))
+                        recipient(localized("All devices"), icon: "rectangle.on.rectangle", ids: client.devices.map(\.id))
                     }
                 }
             }

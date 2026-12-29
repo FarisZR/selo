@@ -3159,6 +3159,7 @@ dependencies = [
  "qrcode",
  "selo-commands",
  "selo-engine",
+ "serde_json",
  "tokio",
  "tracing",
  "tracing-subscriber",

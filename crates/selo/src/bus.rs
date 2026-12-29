@@ -1,6 +1,7 @@
 //! The D-Bus interface between the daemon and everything with a face: the
 //! command line, the app window, the shell integrations and the file manager menus.
 
+use crate::i18n::{message, tr};
 use std::{
     collections::HashMap,
     ffi::OsStr,
@@ -713,9 +714,9 @@ pub fn describe(t: &Transfer) -> Dict {
 /// "photo.jpg", "3 files", "Text".
 pub fn title(t: &Transfer) -> String {
     match (t.names.as_slice(), &t.text) {
-        ([], Some(_)) => "Text".into(),
+        ([], Some(_)) => tr("Text").into(),
         ([one], _) => one.clone(),
-        (many, _) => format!("{} files", many.len()),
+        (many, _) => message("{0} files", &many.len().to_string()),
     }
 }
 

@@ -40,6 +40,7 @@ rm -rf "$app"
 mkdir -p "$bundle"/{MacOS,Frameworks,Resources}
 info="$bundle/Info.plist"
 cp Info.plist "$info"
+python3 ../locales/build.py apple "$bundle/Resources"
 if [[ $mode == screenshots ]]; then
     plutil -replace CFBundleIdentifier -string io.github.fariszr.Selo.Gallery "$info"
     for name in CFBundleDocumentTypes CFBundleURLTypes NSServices; do plutil -remove "$name" "$info"; done
@@ -99,7 +100,7 @@ if [[ $mode != screenshots ]]; then
     codesign "${sign[@]}" -i io.github.fariszr.Selo.agent "$bundle/Helpers/selo-agent"
     codesign "${sign[@]}" -i io.github.fariszr.Selo.cli "$bundle/Helpers/selo"
 fi
-compile "$bundle/MacOS/Selo" ${gui[@]+"${gui[@]}"} App/*.swift
+compile "$bundle/MacOS/Selo" ${gui[@]+"${gui[@]}"} App/*.swift ../locales/Strings.swift
 codesign "${sign[@]}" --entitlements Selo.entitlements "$app"
 codesign --verify --deep --strict "$app"
 if [[ $mode == distribution ]]; then

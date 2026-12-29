@@ -24,6 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.IntentCompat
@@ -47,12 +48,11 @@ class ShareActivity : ComponentActivity() {
         val text: String?,
         val rejectedUnsafeUri: Boolean,
     ) {
-        val summary: String
-            get() = when {
-                uris.size == 1 -> uris.first().lastPathSegment?.substringAfterLast('/') ?: "1 file"
-                uris.size > 1 -> "${uris.size} files"
-                !text.isNullOrBlank() -> text.trim().lineSequence().firstOrNull()?.take(60).orEmpty()
-                else -> ""
+    fun summary(context: android.content.Context): String = when {
+            uris.size == 1 -> uris.first().lastPathSegment?.substringAfterLast('/') ?: context.getString(R.string.one_file)
+            uris.size > 1 -> context.getString(R.string.file_count, uris.size)
+            !text.isNullOrBlank() -> text.trim().lineSequence().firstOrNull()?.take(60).orEmpty()
+            else -> ""
             }
     }
 
@@ -65,8 +65,8 @@ class ShareActivity : ComponentActivity() {
             return
         }
         if (payload.rejectedUnsafeUri && payload.uris.isEmpty()) {
-            Toast.makeText(this, "Cannot share this file", Toast.LENGTH_SHORT).show()
-            Notifications.showSendFailed(this, null, "Cannot share files from this location")
+            Toast.makeText(this, getString(R.string.cannot_share_this_file), Toast.LENGTH_SHORT).show()
+            Notifications.showSendFailed(this, null, getString(R.string.cannot_share_files_from_this_location))
             finish()
             return
         }
@@ -103,7 +103,7 @@ class ShareActivity : ComponentActivity() {
     /** [deviceName] is null when it goes to all devices. */
     private fun send(deviceIds: List<String>, deviceName: String?, payload: Payload) {
         if (!sendStarted.compareAndSet(false, true)) return
-        val sending = "Sending to ${deviceName ?: "all devices"}"
+        val sending = getString(R.string.sending_to, deviceName ?: getString(R.string.all_devices_lower))
         if (payload.uris.isEmpty()) {
             val text = payload.text
             if (!text.isNullOrEmpty()) {
@@ -126,7 +126,7 @@ class ShareActivity : ComponentActivity() {
             }
             result.onSuccess { opened ->
                 if (opened.isEmpty()) {
-                    val msg = "Could not read shared files"
+                    val msg = getString(R.string.could_not_read_shared_files)
                     Notifications.showSendFailed(this@ShareActivity, deviceName, msg)
                     Toast.makeText(this@ShareActivity, msg, Toast.LENGTH_SHORT).show()
                 } else {
@@ -139,7 +139,7 @@ class ShareActivity : ComponentActivity() {
                 }
             }.onFailure { err ->
                 Log.w(SHARE_TAG, "Failed to open shared files", err)
-                val msg = Core.readableError(err)
+                val msg = Core.readableError(this@ShareActivity, err)
                 Notifications.showSendFailed(this@ShareActivity, deviceName, msg)
                 Toast.makeText(this@ShareActivity, msg, Toast.LENGTH_SHORT).show()
             }
@@ -157,7 +157,7 @@ class ShareActivity : ComponentActivity() {
             )
             if (payload.uris.isNotEmpty()) {
                 putParcelableArrayListExtra(MainActivity.EXTRA_SHARE_URIS, ArrayList(payload.uris))
-                val clip = ClipData.newUri(contentResolver, "Shared files", payload.uris.first())
+                val clip = ClipData.newUri(contentResolver, getString(R.string.shared_files), payload.uris.first())
                 for (i in 1 until payload.uris.size) {
                     clip.addItem(ClipData.Item(payload.uris[i]))
                 }
@@ -176,7 +176,7 @@ class ShareActivity : ComponentActivity() {
             SeloTheme {
                 ShareDevicePickerSheet(
                     devices = devices,
-                    subtitle = payload.summary,
+                    subtitle = payload.summary(this@ShareActivity),
                     onSelect = { device -> send(listOf(device.id), device.name, payload) },
                     onSelectAll = { send(devices.map { it.id }, null, payload) },
                     onDismiss = {
@@ -255,7 +255,7 @@ private fun ShareDevicePickerSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                text = "Send to",
+                text = stringResource(R.string.send_to),
                 style = MaterialTheme.typography.headlineSmall,
                 modifier = Modifier.padding(horizontal = 4.dp),
             )

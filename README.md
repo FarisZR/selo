@@ -426,8 +426,8 @@ To test the Plasma widget against a local debug build, run
 `bash tests/plasma.sh target/debug/selo` with Plasma 6.4+, Xvfb, xauth,
 xclip and dbus-monitor installed. This uses a private desktop and session bus.
 
-For a native GNOME development install, use the source installer instead. Remove
-any Flatpak integration links first.
+For a native GNOME development install, install Python 3 and gettext for
+[translations](docs/translating.md). Remove any Flatpak integration links first.
 
 ```sh
 ./linux/install.sh --cli    # builds and installs only the CLI and daemon

@@ -10,6 +10,7 @@ on:
       - rustfmt.toml
       - 'crates/**'
       - 'linux/**'
+      - 'locales/**'
       - 'android/**'
       - 'ios/**'
       - 'macos/**'
@@ -67,6 +68,7 @@ jobs:
         # Reuse per-OS test dependencies, separate from the release jobs.
         with: &test-cache
           shared-key: engine
+      - run: python3 locales/build.py check
       - run: cargo fmt --check
         if: fromJSON(needs.changes.outputs.checks).fmt
       - run: cargo clippy --locked ${{ fromJSON(needs.changes.outputs.checks).lint }} --all-targets -- -D warnings

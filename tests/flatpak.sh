@@ -2,6 +2,8 @@
 # Exercise D-Bus activation in a private session. Never touch the real user
 # service or desktop extensions, even when testing on a developer's desktop.
 set -euo pipefail
+# The UI and daemon assertions below use English labels.
+export LANGUAGE=en
 app=io.github.fariszr.Selo
 export FLATPAK_USER_DIR="${FLATPAK_USER_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/flatpak}"
 root=$(mktemp -d)
@@ -21,7 +23,7 @@ export SELO_RELAY=https://127.0.0.1:1
 # while the setup window is still open.
 dbus-run-session -- bash -euo pipefail <<'SESSION'
 app=io.github.fariszr.Selo
-flatpak run --user --command=gjs "$app" -m /dev/stdin < tests/flatpak-setup.js &
+flatpak run --user --env=LANGUAGE=en --command=gjs "$app" -m /dev/stdin < tests/flatpak-setup.js &
 setup=$!
 trap 'kill "$setup" 2>/dev/null || true' EXIT
 gdbus wait --session --timeout 15 "$app.SetupTest"
@@ -36,9 +38,9 @@ sed "s|/usr/bin/selo|$SELO_TEST_BINARY|" "linux/data/$app.Control.service" \
     > "$XDG_DATA_HOME/dbus-1/services/$app.Control.service"
 dbus-run-session -- bash -euo pipefail <<'SESSION'
 app=io.github.fariszr.Selo
-flatpak run --user --command=gjs "$app" -m /dev/stdin 'Start service' < tests/flatpak-setup.js
+flatpak run --user --env=LANGUAGE=en --command=gjs "$app" -m /dev/stdin 'Start service' < tests/flatpak-setup.js
 "$SELO_TEST_BINARY" service disable
-flatpak run --user --command=gjs "$app" -m /dev/stdin 'Enable service' < tests/flatpak-setup.js
+flatpak run --user --env=LANGUAGE=en --command=gjs "$app" -m /dev/stdin 'Enable service' < tests/flatpak-setup.js
 "$SELO_TEST_BINARY" service enable
 "$SELO_TEST_BINARY" daemon &
 daemon=$!
@@ -63,8 +65,8 @@ test -x "$XDG_DATA_HOME/kio/servicemenus/$app.desktop"
 test ! -e "$XDG_DATA_HOME/gnome-shell/extensions/selo@fariszr.github.io"
 kill "$shell" "$notifications"
 trap 'kill "$daemon" 2>/dev/null || true' EXIT
-flatpak run --user --env=XDG_CURRENT_DESKTOP=KDE --command=gjs "$app" -m /dev/stdin KDE < tests/flatpak-setup.js
-flatpak run --user --command=gjs "$app" -m /dev/stdin < tests/flatpak.js
+flatpak run --user --env=LANGUAGE=en --env=XDG_CURRENT_DESKTOP=KDE --command=gjs "$app" -m /dev/stdin KDE < tests/flatpak-setup.js
+flatpak run --user --env=LANGUAGE=en --command=gjs "$app" -m /dev/stdin < tests/flatpak.js
 "$SELO_TEST_BINARY" config | grep 'Selo integration test'
 test -f "$XDG_DATA_HOME/gnome-shell/extensions/selo@fariszr.github.io/extension.js"
 test -f "$XDG_DATA_HOME/nautilus-python/extensions/selo-nautilus.py"

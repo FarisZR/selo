@@ -64,8 +64,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -102,6 +104,7 @@ fun MainScreen(
     onOpenSettings: () -> Unit,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val window = LocalWindowInfo.current.containerDpSize
     val wide = window.width >= 720.dp
     val short = window.height < 480.dp
@@ -129,11 +132,11 @@ fun MainScreen(
         if (wide && !once && devices.isNotEmpty()) {
             TextButton(onClick = onAddDevice) {
                 Icon(painterResource(R.drawable.ic_add), null)
-                Text("Add device", Modifier.padding(start = 8.dp))
+                Text(stringResource(R.string.add_device), Modifier.padding(start = 8.dp))
             }
         }
         IconButton(onClick = onOpenSettings) {
-            Icon(painterResource(R.drawable.ic_settings), "Settings")
+            Icon(painterResource(R.drawable.ic_settings), stringResource(R.string.settings))
         }
     }
 
@@ -149,7 +152,7 @@ fun MainScreen(
                     )
                 } else if (!short || !once) {
                     TopAppBar(
-                        title = { Text(if (once) "One-time transfer" else "Selo") },
+                        title = { Text(if (once) stringResource(R.string.one_time_transfer) else "Selo") },
                         actions = { Actions() },
                     )
                 }
@@ -158,7 +161,7 @@ fun MainScreen(
                         Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(message, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                             IconButton(onClick = { core.relayWarning.value = null }) {
-                                Icon(painterResource(R.drawable.ic_close), "Dismiss")
+                                Icon(painterResource(R.drawable.ic_close), stringResource(R.string.dismiss))
                             }
                         }
                     }
@@ -175,14 +178,14 @@ fun MainScreen(
                     selected = !once,
                     onClick = { once = false },
                     icon = { Icon(painterResource(R.drawable.ic_device_laptop), null) },
-                    label = { Text("My devices") },
+                    label = { Text(stringResource(R.string.my_devices)) },
                 )
                 ShortNavigationBarItem(
                     iconPosition = position,
                     selected = once,
                     onClick = { once = true },
                     icon = { Icon(painterResource(R.drawable.ic_qr_scanner), null) },
-                    label = { Text("One-time transfer") },
+                    label = { Text(stringResource(R.string.one_time_transfer)) },
                 )
             }
         },
@@ -196,7 +199,7 @@ fun MainScreen(
                             contentDescription = null,
                         )
                     },
-                    text = { Text("Add device") },
+                    text = { Text(stringResource(R.string.add_device)) },
                 )
             }
         },
@@ -229,7 +232,7 @@ fun MainScreen(
                 }
                 item(key = "devices-header") {
                     DevicesHeader(
-                        clipboardLabel = if (devices.size > 1) "Send clipboard to all" else "Send clipboard",
+                        clipboardLabel = if (devices.size > 1) stringResource(R.string.send_clipboard_all) else stringResource(R.string.tile_clipboard),
                         onSendClipboard = onSendClipboardToAll,
                     )
                     Spacer(Modifier.height(8.dp))
@@ -263,7 +266,7 @@ fun MainScreen(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
-                                "Recent transfers will appear here.",
+                                stringResource(R.string.recent_transfers_will_appear_here),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(20.dp),
@@ -309,12 +312,12 @@ fun MainScreen(
         var text by remember(target.id) { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { sendTextTarget = null },
-            title = { Text("Send text to ${target.name}") },
+            title = { Text(stringResource(R.string.send_text_to, target.name)) },
             text = {
                 OutlinedTextField(
                     value = text,
                     onValueChange = { text = it },
-                    placeholder = { Text("Message or link") },
+                    placeholder = { Text(stringResource(R.string.message_or_link)) },
                     minLines = 2,
                     maxLines = 6,
                     modifier = Modifier.fillMaxWidth(),
@@ -329,12 +332,12 @@ fun MainScreen(
                         onSendText(target, content)
                     },
                 ) {
-                    Text("Send")
+                    Text(stringResource(R.string.send))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { sendTextTarget = null }) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.cancel))
                 }
             },
         )
@@ -351,18 +354,18 @@ fun MainScreen(
         } else {
             val share = target.share
             val note = { content: String ->
-                "${target.name} doesn’t accept this right now".takeIf { content !in target.receives }
+                resources.getString(R.string.device_unavailable, target.name).takeIf { content !in target.receives }
             }
             AlertDialog(
                 onDismissRequest = { sharingTargetId = null },
-                title = { Text("Share with ${target.name}") },
+                title = { Text(stringResource(R.string.share_with, target.name)) },
                 text = {
                     Column(
                         modifier = Modifier.verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         SharingSwitchRow(
-                            title = "Shared clipboard",
+                            title = stringResource(R.string.shared_clipboard),
                             note = note("clipboard"),
                             checked = share.clipboard,
                             onCheckedChange = {
@@ -370,7 +373,7 @@ fun MainScreen(
                             },
                         )
                         SharingSwitchRow(
-                            title = "Send notifications",
+                            title = stringResource(R.string.send_notifications),
                             note = note("notification"),
                             checked = share.notifications,
                             onCheckedChange = {
@@ -380,9 +383,9 @@ fun MainScreen(
                         TextButton(onClick = {
                             sharingTargetId = null
                             appTargetId = target.id
-                        }) { Text("Choose notification apps") }
+                        }) { Text(stringResource(R.string.choose_notification_apps)) }
                         SharingSwitchRow(
-                            title = "Call alerts",
+                            title = stringResource(R.string.call_alerts),
                             note = note("call"),
                             checked = share.calls,
                             onCheckedChange = {
@@ -393,7 +396,7 @@ fun MainScreen(
                 },
                 confirmButton = {
                     TextButton(onClick = { sharingTargetId = null }) {
-                        Text("Done")
+                        Text(stringResource(R.string.done))
                     }
                 },
             )
@@ -403,8 +406,8 @@ fun MainScreen(
     removeTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { removeTarget = null },
-            title = { Text("Remove ${target.name}?") },
-            text = { Text("Removing ${target.name} disconnects it from all of your devices.") },
+            title = { Text(stringResource(R.string.confirm_remove, target.name)) },
+            text = { Text(stringResource(R.string.removing_disconnects_it_from_all_of, target.name)) },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -413,12 +416,12 @@ fun MainScreen(
                         onRemoveDevice(device)
                     },
                 ) {
-                    Text("Remove")
+                    Text(stringResource(R.string.remove))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { removeTarget = null }) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.cancel))
                 }
             },
         )
@@ -442,9 +445,9 @@ private fun EmptyDevicesState(
             Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
                 Icon(painterResource(R.drawable.ic_device_laptop), null, Modifier.padding(20.dp).size(40.dp))
             }
-            Text("Pair your devices", style = MaterialTheme.typography.headlineSmall)
+            Text(stringResource(R.string.pair_your_devices), style = MaterialTheme.typography.headlineSmall)
             Text(
-                text = "Add a phone, tablet or computer to send files and text any time.",
+                text = stringResource(R.string.add_a_phone_tablet_or_computer),
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -459,7 +462,7 @@ private fun EmptyDevicesState(
                     modifier = Modifier.size(20.dp),
                 )
                 Spacer(Modifier.width(8.dp))
-                Text("Add device")
+                Text(stringResource(R.string.add_device))
             }
         }
     }
@@ -483,21 +486,21 @@ private fun SetupBannerCard(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = "Finish setup",
+                text = stringResource(R.string.finish_setup),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
             )
             Text(
-                text = "Missing: $missingSummary",
+                text = stringResource(R.string.missing_permissions, missingSummary),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = onOpenSetup) {
-                    Text("Set up")
+                    Text(stringResource(R.string.set_up))
                 }
                 TextButton(onClick = onDismiss) {
-                    Text("Later")
+                    Text(stringResource(R.string.later))
                 }
             }
         }
@@ -506,7 +509,7 @@ private fun SetupBannerCard(
 
 @Composable
 private fun DevicesHeader(
-    clipboardLabel: String = "Send clipboard",
+    clipboardLabel: String = stringResource(R.string.tile_clipboard),
     onSendClipboard: (() -> Unit)?,
 ) {
     Row(
@@ -518,7 +521,7 @@ private fun DevicesHeader(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = "Devices",
+            text = stringResource(R.string.devices),
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -544,13 +547,13 @@ private fun RecentHeader(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = "Recent",
+            text = stringResource(R.string.recent),
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (hasFinished) {
             TextButton(onClick = onClear) {
-                Text("Clear")
+                Text(stringResource(R.string.clear))
             }
         }
     }
@@ -577,7 +580,7 @@ internal fun DeviceTile(
             .clip(shape)
             .clickable(
                 role = Role.Button,
-                onClickLabel = "Send files to ${device.name}",
+                onClickLabel = stringResource(R.string.send_files_to, device.name),
                 onClick = onClick,
             ),
     ) {
@@ -600,7 +603,7 @@ internal fun DeviceTile(
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         painter = painterResource(deviceIconRes(device.kind)),
-                        contentDescription = deviceKindLabel(device.kind),
+                        contentDescription = stringResource(deviceKindLabel(device.kind)),
                         tint = if (device.connected) {
                             MaterialTheme.colorScheme.onPrimaryContainer
                         } else {
@@ -623,10 +626,11 @@ internal fun DeviceTile(
                 if (device.connected) {
                     Spacer(Modifier.height(2.dp))
                     val battery = device.battery?.let {
-                        " · Battery ${it.percent}%" + if (it.charging) ", charging" else ""
+                        if (it.charging) stringResource(R.string.connected_battery_charging, it.percent.toInt())
+                        else stringResource(R.string.connected_battery, it.percent.toInt())
                     }
                     Text(
-                        text = "Connected" + battery.orEmpty(),
+                        text = battery ?: stringResource(R.string.connected),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -656,7 +660,7 @@ internal fun DeviceTile(
                     IconButton(onClick = { menuOpen = true }) {
                         Icon(
                             painter = painterResource(R.drawable.ic_more_vert),
-                            contentDescription = "More options for ${device.name}",
+                            contentDescription = stringResource(R.string.more_options_for, device.name),
                         )
                     }
                     DropdownMenu(
@@ -664,14 +668,14 @@ internal fun DeviceTile(
                         onDismissRequest = { menuOpen = false },
                     ) {
                         DropdownMenuItem(
-                            text = { Text("Send text") },
+                            text = { Text(stringResource(R.string.send_text)) },
                             onClick = {
                                 menuOpen = false
                                 onSendTextClick()
                             },
                         )
                         DropdownMenuItem(
-                            text = { Text("Send clipboard") },
+                            text = { Text(stringResource(R.string.tile_clipboard)) },
                             onClick = {
                                 menuOpen = false
                                 onSendClipboardClick()
@@ -680,7 +684,7 @@ internal fun DeviceTile(
                         val ringing = device.ring?.on == true
                         if (onRingClick != null && (ringing || "ring" in device.receives)) {
                             DropdownMenuItem(
-                                text = { Text(if (ringing) "Stop ringing" else "Ring") },
+                                text = { Text(if (ringing) stringResource(R.string.stop_ringing) else stringResource(R.string.ring)) },
                                 onClick = {
                                     menuOpen = false
                                     onRingClick(!ringing)
@@ -689,7 +693,7 @@ internal fun DeviceTile(
                         }
                         if (onSharingClick != null) {
                             DropdownMenuItem(
-                                text = { Text("Sharing") },
+                                text = { Text(stringResource(R.string.sharing)) },
                                 onClick = {
                                     menuOpen = false
                                     onSharingClick()
@@ -697,7 +701,7 @@ internal fun DeviceTile(
                             )
                         }
                         DropdownMenuItem(
-                            text = { Text("Remove") },
+                            text = { Text(stringResource(R.string.remove)) },
                             onClick = {
                                 menuOpen = false
                                 onRemoveClick()
@@ -744,7 +748,7 @@ internal fun AllDevicesTile(onClick: () -> Unit) {
             }
             Spacer(Modifier.width(16.dp))
             Text(
-                text = "All devices",
+                text = stringResource(R.string.all_devices),
                 style = MaterialTheme.typography.titleMedium,
             )
         }
@@ -772,7 +776,7 @@ private fun TransferRow(
                 if (canOpen) {
                     Modifier.clickable(
                         role = Role.Button,
-                        onClickLabel = "Open received item",
+                        onClickLabel = stringResource(R.string.open_received_item),
                         onClick = onClick,
                     )
                 } else {
@@ -808,7 +812,7 @@ private fun TransferRow(
                         }
                         Icon(
                             painter = painterResource(iconRes),
-                            contentDescription = if (transfer.incoming) "Incoming" else "Outgoing",
+                            contentDescription = if (transfer.incoming) stringResource(R.string.incoming) else stringResource(R.string.outgoing),
                             tint = if (isFailed) {
                                 MaterialTheme.colorScheme.onErrorContainer
                             } else {
@@ -823,7 +827,7 @@ private fun TransferRow(
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = transferTitle(transfer),
+                        text = transferTitle(context, transfer),
                         style = MaterialTheme.typography.titleSmall,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -846,7 +850,7 @@ private fun TransferRow(
                     IconButton(onClick = onCancel) {
                         Icon(
                             painter = painterResource(R.drawable.ic_close),
-                            contentDescription = "Cancel transfer",
+                            contentDescription = stringResource(R.string.cancel_transfer),
                         )
                     }
                 }

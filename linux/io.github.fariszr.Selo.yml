@@ -29,7 +29,11 @@ modules:
       - mkdir -p /app/share/plasma/plasmoids
       - cp -r plasma /app/share/plasma/plasmoids/io.github.fariszr.Selo
       - install -Dm755 -t /app/share/kio/servicemenus dolphin/io.github.fariszr.Selo.desktop
+      - python3 locales/build.py linux /app/share
     sources:
+      - type: dir
+        path: ../locales
+        dest: locales
       - type: dir
         path: app
         dest: app

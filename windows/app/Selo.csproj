@@ -11,6 +11,7 @@
     <NativeLibrary Condition="'$(NativeLibrary)' == ''">../../target/release/selo_windows.dll</NativeLibrary>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../../locales/*.json" LogicalName="Selo.%(Filename).json" WithCulture="false" />
     <PackageReference Include="CommunityToolkit.WinUI.Notifications" Version="7.1.2" />
     <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
     <ProjectReference Include="../updates/Updates.csproj" />

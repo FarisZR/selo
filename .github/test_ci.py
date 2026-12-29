@@ -11,6 +11,12 @@ class Selection(unittest.TestCase):
         self.assertFalse(any(checks(["README.md", "windows/README.md", "ios/README.md", "ios/.gitignore",
                                      "docs/image.png", "web/app.js"]).values()))
 
+    def test_translations(self):
+        selected = checks(["locales/de.json"])
+        for client in ("cli", "desktop", "android", "mac", "win_app"):
+            self.assertTrue(selected[client])
+        self.assertIn("macos-26", selected["ios"])
+
     def test_ios_runners(self):
         for source in ("ios/App/HomeView.swift", "ios/Share/ShareViewController.swift", "ios/project.yml"):
             self.assertEqual(checks([source])["ios"], ["macos-26"])

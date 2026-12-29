@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import io.github.fariszr.selo.NotificationApps
@@ -73,19 +74,19 @@ internal fun NotificationAppsSheet(device: Device, onDismiss: () -> Unit) {
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Notification apps", style = MaterialTheme.typography.headlineSmall)
+                    Text(stringResource(R.string.notification_apps), style = MaterialTheme.typography.headlineSmall)
                     Text(
                         device.name,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                TextButton(onClick = onDismiss) { Text("Done") }
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.done)) }
             }
             SendReceiveSwitch(sending, onSelect = { sending = it })
             val disabled = when {
-                !features.notifications -> "Notification sync is off in Settings."
-                sending && !device.share.notifications -> "Sending notifications to this device is off."
+                !features.notifications -> stringResource(R.string.notification_sync_is_off_in_settings)
+                sending && !device.share.notifications -> stringResource(R.string.sending_notifications_off)
                 else -> null
             }
             key(device.id, sending) {
@@ -133,34 +134,34 @@ private fun AppSelection(deviceId: String, sending: Boolean, disabled: String?) 
             SearchBarDefaults.inputFieldShape,
         ),
         leadingIcon = { Icon(painterResource(R.drawable.ic_search), contentDescription = null) },
-        placeholder = { Text("Search apps") },
+        placeholder = { Text(stringResource(R.string.search_apps)) },
         trailingIcon = {
             if (query.isNotEmpty()) {
                 IconButton(onClick = { searchField.clearText() }) {
-                    Icon(painterResource(R.drawable.ic_close), contentDescription = "Clear search")
+                    Icon(painterResource(R.drawable.ic_close), contentDescription = stringResource(R.string.clear_search))
                 }
             }
         },
     )
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text("${selected.size} of ${all.size} allowed", style = MaterialTheme.typography.labelLarge)
+            Text(stringResource(R.string.apps_allowed, selected.size, all.size), style = MaterialTheme.typography.labelLarge)
             Text(
-                disabled ?: if (allowNew) "New apps allowed" else "New apps blocked",
+                disabled ?: if (allowNew) stringResource(R.string.new_apps_allowed) else stringResource(R.string.new_apps_blocked),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        TextButton(enabled = names != null, onClick = { setAll(true) }) { Text("Allow all") }
-        TextButton(enabled = names != null, onClick = { setAll(false) }) { Text("Block all") }
+        TextButton(enabled = names != null, onClick = { setAll(true) }) { Text(stringResource(R.string.allow_all)) }
+        TextButton(enabled = names != null, onClick = { setAll(false) }) { Text(stringResource(R.string.block_all)) }
     }
     when {
         names == null -> LoadingIndicator()
         visible.isEmpty() -> Text(
             when {
-                query.isNotBlank() -> "No matching apps"
-                sending -> "Apps appear here when they send a notification."
-                else -> "Apps appear here when this device sends a notification, even if blocked."
+                query.isNotBlank() -> stringResource(R.string.no_matching_apps)
+                sending -> stringResource(R.string.apps_appear_here_when_they_send)
+                else -> stringResource(R.string.apps_appear_here_when_this_device)
             },
             style = MaterialTheme.typography.bodyMedium,
         )

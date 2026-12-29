@@ -4,6 +4,7 @@ using System.Linq;
 using System.Windows.Threading;
 using CommunityToolkit.WinUI.Notifications;
 using Windows.UI.Notifications;
+using static Selo.Strings;
 
 namespace Selo;
 
@@ -35,7 +36,7 @@ sealed class Toasts
             };
             notifier = ToastNotificationManagerCompat.CreateToastNotifier();
         }
-        catch (Exception) { report("Using system tray alerts. Manage phone notifications in Selo."); }
+        catch (Exception) { report(Tr("Using system tray alerts. Manage phone notifications in Selo.")); }
     }
 
     public void Show(string title, string body, string? key = null, Action? clicked = null,
@@ -63,8 +64,8 @@ sealed class Toasts
                 }
                 builder.AddButton(button);
             }
-            if (dismiss != null) builder.AddButton(new ToastButton().SetContent("Dismiss").AddArgument("action", "dismiss"));
-            if (mute != null) builder.AddButton(new ToastButton().SetContent("Mute app here").AddArgument("action", "mute"));
+            if (dismiss != null) builder.AddButton(new ToastButton().SetContent(Tr("Dismiss")).AddArgument("action", "dismiss"));
+            if (mute != null) builder.AddButton(new ToastButton().SetContent(Tr("Mute app here")).AddArgument("action", "mute"));
             var toast = new ToastNotification(builder.GetToastContent().GetXml()) { Tag = tag };
             toast.Dismissed += (_, args) =>
             {
@@ -79,7 +80,7 @@ sealed class Toasts
             shown[key] = entry;
             notifier.Show(toast);
         }
-        catch (Exception ex) { shown.Remove(key); report($"Could not show notification. {ex.Message}"); }
+        catch (Exception ex) { shown.Remove(key); report(Tr("Could not show notification. {0}", ex.Message)); }
     }
 
     void Activate(string arguments, string? text)
@@ -100,7 +101,7 @@ sealed class Toasts
     {
         if (!shown.Remove(key, out var entry)) return;
         try { ToastNotificationManagerCompat.History.Remove(entry.Tag); }
-        catch (Exception ex) { report($"Could not clear notification. {ex.Message}"); }
+        catch (Exception ex) { report(Tr("Could not clear notification. {0}", ex.Message)); }
     }
 
     public void Stop()

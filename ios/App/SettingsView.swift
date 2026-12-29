@@ -45,7 +45,7 @@ struct SettingsView: View {
                         relay = client.state.relay
                         editingRelay = true
                     } label: {
-                        LabeledContent("Relay server", value: client.state.relay.isEmpty ? "Public relays" : client.state.relay)
+                        LabeledContent("Relay server", value: client.state.relay.isEmpty ? localized("Public relays") : client.state.relay)
                             .lineLimit(1)
                     }
                     .foregroundStyle(.primary)
@@ -105,9 +105,9 @@ private struct FeatureToggles: View {
     @State private var choices = Features(clipboard: true, notifications: true, calls: true)
 
     var body: some View {
-        Toggle(isOn: $choices.clipboard) { label("Shared clipboard", "doc.on.clipboard", "clipboard") }
-        Toggle(isOn: $choices.notifications) { label("Notifications", "bell", "notification") }
-        Toggle(isOn: $choices.calls) { label("Call alerts", "phone", "call") }
+        Toggle(isOn: $choices.clipboard) { label(localized("Shared clipboard"), "doc.on.clipboard", "clipboard") }
+        Toggle(isOn: $choices.notifications) { label(localized("Notifications"), "bell", "notification") }
+        Toggle(isOn: $choices.calls) { label(localized("Call alerts"), "phone", "call") }
             .onAppear { choices = device?.share ?? client.state.features }
             .onChange(of: choices) {
                 let current = client.state.devices.first { $0.id == device?.id }?.share ?? client.state.features
@@ -120,7 +120,7 @@ private struct FeatureToggles: View {
             VStack(alignment: .leading) {
                 Text(title)
                 if let device = client.state.devices.first(where: { $0.id == device?.id }), !device.receives.contains(content) {
-                    Text("\(device.name) doesn’t accept this right now")
+                    Text(localized("{0} doesn’t accept this right now", device.name))
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
@@ -148,7 +148,7 @@ struct SharingView: View {
             Section {
                 FeatureToggles(client: client, device: device)
             } footer: {
-                Text("Choose what to share automatically with \(device.name). You can still send files and text any time.")
+                Text(localized("Choose what to share automatically with {0}. You can still send files and text any time.", device.name))
             }
             NavigationLink("Notification apps") { NotificationAppsView(client: client, device: device) }
         }
@@ -171,11 +171,11 @@ private struct NotificationAppsView: View {
                 Button("Allow all") { set(nil, true) }
                 Button("Block all") { set(nil, false) }
             } footer: {
-                Text(filter.allowNew ? "New apps are allowed." : "New apps are blocked.")
+                Text(filter.allowNew ? localized("New apps are allowed.") : localized("New apps are blocked."))
             }
-            Section("From \(device.name)") {
+            Section(localized("From {0}", device.name)) {
                 if apps.isEmpty {
-                    Text(query.isEmpty ? "Apps appear here when they send a notification." : "No matching apps.")
+                    Text(query.isEmpty ? localized("Apps appear here when they send a notification.") : localized("No matching apps."))
                         .foregroundStyle(.secondary)
                 }
                 ForEach(apps, id: \.key) { id, name in
@@ -186,7 +186,7 @@ private struct NotificationAppsView: View {
                 }
             }
         }
-        .searchable(text: $query, prompt: "Search apps")
+        .searchable(text: $query, prompt: localized("Search apps"))
         .navigationTitle("Notification apps")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -219,7 +219,7 @@ struct GuideView: View {
                 if status == .authorized {
                     Label("Notifications allowed", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
                 } else {
-                    Button(status == .denied ? "Open Settings" : "Allow notifications") {
+                    Button(status == .denied ? localized("Open Settings") : localized("Allow notifications")) {
                         if status == .denied { openURL(URL(string: UIApplication.openSettingsURLString)!); return }
                         Task {
                             do {

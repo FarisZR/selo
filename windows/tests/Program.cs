@@ -118,7 +118,7 @@ try
     var peer = await Paired();
     Check(peer.Kind == "phone" && peer.Share.Clipboard && peer.Receives.Contains("clipboard_image"), "Missing phone features");
     await Expect("peers", m => m.GetProperty("peers")[0].Deserialize<Peer>(json)!.Status
-        == "Connected · Battery 42%, charging");
+        == "Connected, battery 42%, charging");
     await engine.Request(new { op = "clipboard", text = "pc copy", manual = false });
     var clip = await Expect("clipboard");
     Check(clip.GetProperty("text").GetString() == "phone copy", "Explicit clipboard");

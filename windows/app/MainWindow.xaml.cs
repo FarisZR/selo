@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using Microsoft.Win32;
+using static Selo.Strings;
 
 namespace Selo;
 
@@ -33,7 +34,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         this.engine = engine;
         DownloadDir = downloads;
-        Downloads.Text = $"Files arrive in {downloads}";
+        Downloads.Text = Tr("Files arrive in {0}", downloads);
         TransferList.ItemsSource = transfers;
         NotificationList.ItemsSource = notices;
         Navigation.SelectedIndex = 0;
@@ -92,8 +93,8 @@ public partial class MainWindow : Window
         if (index != -1) sharing = null;
         Heading.Text = index switch
         {
-            0 => "Devices", 1 => "One-time transfer", 2 => "Transfers",
-            3 => "Phone", 4 => "Settings", _ => sharing?.Name ?? "Sharing",
+            0 => Tr("Devices"), 1 => Tr("One-time transfer"), 2 => Tr("Transfers"),
+            3 => Tr("Phone"), 4 => Tr("Settings"), _ => sharing?.Name ?? Tr("Sharing"),
         };
         PairButton.Visibility = Devices.Visibility = Visible(index == 0);
         Compose.Visibility = Visible(index is 0 or 1);
@@ -133,7 +134,7 @@ public partial class MainWindow : Window
         switch (Get<string>("event"))
         {
             case "fatal":
-                MessageBox.Show(Get<string>("message"), "Selo could not start", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show(Get<string>("message"), Tr("Selo could not start"), MessageBoxButton.OK, MessageBoxImage.Error);
                 Application.Current.Shutdown(1);
                 break;
             case "state":
@@ -152,12 +153,12 @@ public partial class MainWindow : Window
             case "features": ApplyFeatures(Get<Features>("features")); break;
             case "paired":
                 if (code is { Pairing: true }) code.Close();
-                Report($"Paired with {Get<string>("name")}");
-                toasts.Show("Device paired", Get<string>("name"));
+                Report(Tr("Paired with {0}", Get<string>("name")));
+                toasts.Show(Tr("Device paired"), Get<string>("name"));
                 break;
             case "warning":
                 Report(Get<string>("message"));
-                toasts.Show("Selo connection", Message.Text);
+                toasts.Show(Tr("Selo connection"), Message.Text);
                 break;
             case "transfer": ShowTransfer(Get<Transfer>("transfer"), true); break;
             case "clipboard":
@@ -216,14 +217,14 @@ public partial class MainWindow : Window
     {
         var name = await engine.Request(new { op = "name", name = DeviceName.Text });
         Machine.Text = DeviceName.Text = name.GetString();
-        Report("Device name saved");
+        Report(Tr("Device name saved"));
     });
 
     void SaveRelay(object sender, RoutedEventArgs e) => Run(async () =>
     {
         var url = await engine.Request(new { op = "relay", url = Relay.Text });
         Relay.Text = url.GetString();
-        Report(string.IsNullOrEmpty(Relay.Text) ? "Using public relays" : "Relay saved");
+        Report(string.IsNullOrEmpty(Relay.Text) ? Tr("Using public relays") : Tr("Relay saved"));
     });
 
     void SaveStartup(object sender, RoutedEventArgs e) => Run(() =>
@@ -281,8 +282,8 @@ public partial class MainWindow : Window
     {
         files = paths;
         Draft.IsEnabled = paths.Length == 0;
-        Selection.Text = paths.Length == 0 ? "Drop files here or enter text below."
-            : $"{paths.Length} selected · " + string.Join(", ", paths.Take(5).Select(Path.GetFileName));
+        Selection.Text = paths.Length == 0 ? Tr("Drop files here or enter text below.")
+            : Tr("{0} selected", paths.Length) + " · " + string.Join(", ", paths.Take(5).Select(Path.GetFileName));
         Selection.ToolTip = paths.Length == 0 ? null : string.Join(Environment.NewLine, paths.Take(20));
     }
 
@@ -306,7 +307,7 @@ public partial class MainWindow : Window
     void Send(string[] peers, string? link = null) => Run(async () =>
     {
         if (sending) return;
-        if (link == "") { Report("Paste a one-time link first"); return; }
+        if (link == "") { Report(Tr("Paste a one-time link first")); return; }
         if (files.Length == 0 && Draft.Text.Length == 0) PickFiles();
         if (files.Length == 0 && Draft.Text.Length == 0) return;
         string? text = files.Length == 0 ? Draft.Text : null;
@@ -380,15 +381,15 @@ public partial class MainWindow : Window
         var payload = ClipboardSync.Read(true, true);
         if (payload == null)
             throw new InvalidOperationException(takesImages
-                ? "Copy text up to 256 KB or an image first"
-                : "Copy text up to 256 KB first");
+                ? Tr("Copy text up to 256 KB or an image first")
+                : Tr("Copy text up to 256 KB first"));
         var hasImage = payload.ImageBytes != null || payload.Bitmap != null;
         if (payload.Text == null && hasImage && !takesImages)
         {
             var single = targetPeers.Length == 1 ? targetPeers[0] : null;
             throw new InvalidOperationException(single != null
-                ? $"{single.Name} doesn’t accept copied images right now"
-                : "None of your devices can receive copied images right now");
+                ? Tr("{0} doesn’t accept copied images right now", single.Name)
+                : Tr("None of your devices can receive copied images right now"));
         }
         if (payload.Text != null)
             await engine.Request(new { op = "clipboard", text = payload.Text, peer, manual = true });
@@ -396,11 +397,11 @@ public partial class MainWindow : Window
         {
             var path = await Task.Run(() =>
                 ClipboardSync.WriteTempImage(payload.ImageBytes, payload.Bitmap, ClipboardSync.MaxImageLimit))
-                ?? throw new InvalidOperationException("This image is too large for the clipboard. Send it as a file.");
+                ?? throw new InvalidOperationException(Tr("This image is too large for the clipboard. Send it as a file."));
             try { await engine.Request(new { op = "clipboardImage", path, peer, manual = true }); }
             finally { try { File.Delete(path); } catch { } }
         }
-        Report("Clipboard sent");
+        Report(Tr("Clipboard sent"));
         if (!IsVisible) toasts.Show("Selo", Message.Text);
     });
 

@@ -1,6 +1,7 @@
 //! Shells and file managers load extensions on the host. Only link known
 //! files from the active deployment so the links follow Flatpak updates.
 
+use crate::i18n::{message, tr};
 use std::{
     env, fs,
     io::ErrorKind,
@@ -56,13 +57,16 @@ impl Desktop {
     fn notice(self, package: &str) -> String {
         match self {
             Self::Gnome if !package.is_empty() => format!(
-                "Install {package} for the Files menu.\nIf Selo doesn’t appear, log out and back in."
+                "{}\n{}",
+                message("Install {0} for the Files menu.", package),
+                tr("If Selo doesn’t appear, log out and back in.")
             ),
             Self::Gnome => {
-                "If Selo is missing from Quick Settings or Files, log out and back in.".into()
+                tr("If Selo is missing from Quick Settings or Files, log out and back in.").into()
             }
             Self::Kde => {
-                "If Selo is missing from the system tray or Dolphin, log out and back in.".into()
+                tr("If Selo is missing from the system tray or Dolphin, log out and back in.")
+                    .into()
             }
         }
     }
@@ -345,10 +349,10 @@ mod tests {
         assert_eq!(files_package("ID=fedora"), "nautilus-python");
         let package = "python3-nautilus";
         assert!(Desktop::Gnome.notice(package).contains(package));
-        assert!(!Desktop::Gnome.notice("").contains("Install"));
+        assert!(!Desktop::Gnome.notice("").contains(package));
         assert!(!Desktop::Kde.notice(package).contains(package));
         for desktop in [Desktop::Gnome, Desktop::Kde] {
-            assert!(desktop.notice("").contains("log out and back in"));
+            assert!(desktop.notice("").contains("Selo"));
         }
     }
 

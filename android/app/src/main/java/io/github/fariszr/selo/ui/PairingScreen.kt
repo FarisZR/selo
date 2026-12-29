@@ -64,7 +64,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -92,6 +94,7 @@ fun PairingScreen(
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
 
     var pairLink by remember { mutableStateOf<String?>(null) }
@@ -124,7 +127,7 @@ fun PairingScreen(
         Push.ensureRegistered(activity, context, core, waitTimeoutMs = 3_500L)
         runCatching { core.startPairing() }
             .onSuccess { pairLink = it }
-            .onFailure { linkError = it.message ?: "Could not create a pairing code" }
+            .onFailure { linkError = it.message ?: resources.getString(R.string.could_not_create_a_pairing_code) }
     }
 
     // Celebrate if the other device scans our QR code first.
@@ -157,7 +160,7 @@ fun PairingScreen(
                 }
                 .onFailure { err ->
                     pairingInProgress = false
-                    pairError = err.message ?: "Could not pair"
+                    pairError = err.message ?: resources.getString(R.string.could_not_pair)
                 }
         }
     }
@@ -177,7 +180,7 @@ fun PairingScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(if (scanning) "Scan code" else "Add device") },
+                title = { Text(if (scanning) stringResource(R.string.scan_code) else stringResource(R.string.add_device)) },
                 navigationIcon = {
                     IconButton(
                         onClick = {
@@ -186,7 +189,7 @@ fun PairingScreen(
                     ) {
                         Icon(
                             painter = painterResource(R.drawable.ic_arrow_back),
-                            contentDescription = "Back",
+                            contentDescription = stringResource(R.string.back),
                         )
                     }
                 },
@@ -233,7 +236,7 @@ fun PairingScreen(
                                 }
                             }
                             Text(
-                                text = "Paired with ${device?.name.orEmpty()}",
+                                text = stringResource(R.string.paired_with, device?.name.orEmpty()),
                                 style = MaterialTheme.typography.headlineSmall,
                                 textAlign = TextAlign.Center,
                             )
@@ -254,7 +257,7 @@ fun PairingScreen(
                         ) {
                             LoadingIndicator()
                             Text(
-                                text = "Pairing",
+                                text = stringResource(R.string.pairing),
                                 style = MaterialTheme.typography.titleMedium,
                             )
                         }
@@ -297,14 +300,14 @@ fun PairingScreen(
                                         .aspectRatio(1f)
                                         .clip(RoundedCornerShape(20.dp))
                                         .background(Color.White)
-                                        .semantics { contentDescription = "Pairing QR code" },
+                                        .semantics { contentDescription = resources.getString(R.string.pairing_qr_code) },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     when {
                                         qrBitmap != null -> {
                                             Image(
                                                 bitmap = qrBitmap.asImageBitmap(),
-                                                contentDescription = "Pairing QR code",
+                                                contentDescription = stringResource(R.string.pairing_qr_code),
                                                 modifier = Modifier
                                                     .fillMaxSize()
                                                     .padding(14.dp),
@@ -326,7 +329,7 @@ fun PairingScreen(
                                 }
 
                                 Text(
-                                    text = "Pair any of your devices to join your network. Scan this code from the other one.",
+                                    text = stringResource(R.string.pair_any_of_your_devices_to),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     textAlign = TextAlign.Center,
@@ -343,7 +346,7 @@ fun PairingScreen(
                                             modifier = Modifier.size(18.dp),
                                         )
                                         Spacer(Modifier.width(8.dp))
-                                        Text("Copy link")
+                                        Text(stringResource(R.string.copy_link))
                                     }
                                 }
                             }
@@ -374,7 +377,7 @@ fun PairingScreen(
 
                             if (cameraDenied) {
                                 Text(
-                                    text = "Camera permission is needed to scan a code.",
+                                    text = stringResource(R.string.camera_permission_is_needed_to_scan),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     textAlign = TextAlign.Center,
@@ -404,7 +407,7 @@ fun PairingScreen(
                                     modifier = Modifier.size(20.dp),
                                 )
                                 Spacer(Modifier.width(10.dp))
-                                Text("Scan code")
+                                Text(stringResource(R.string.scan_code))
                             }
 
                             OutlinedButton(
@@ -422,7 +425,7 @@ fun PairingScreen(
                                     modifier = Modifier.size(20.dp),
                                 )
                                 Spacer(Modifier.width(10.dp))
-                                Text("Paste link")
+                                Text(stringResource(R.string.paste_link))
                             }
                         }
                     }
@@ -488,7 +491,7 @@ fun PairingScreen(
 
         AlertDialog(
             onDismissRequest = { showPasteDialog = false },
-            title = { Text("Paste pairing link") },
+            title = { Text(stringResource(R.string.paste_pairing_link)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -505,7 +508,7 @@ fun PairingScreen(
                                     readClipboardText(context)?.let { linkDraft = it.trim() }
                                 },
                             ) {
-                                Text("Paste from clipboard")
+                                Text(stringResource(R.string.paste_from_clipboard))
                             }
                         }
                     }
@@ -519,12 +522,12 @@ fun PairingScreen(
                         submitLink(linkDraft)
                     },
                 ) {
-                    Text("Pair")
+                    Text(stringResource(R.string.pair))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showPasteDialog = false }) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.cancel))
                 }
             },
         )
@@ -621,13 +624,13 @@ internal fun QrScannerView(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = if (oneTime) "Scan their one-time code to send" else "Point the camera at the pairing QR code",
+                text = if (oneTime) stringResource(R.string.scan_their_one_time_code_to) else stringResource(R.string.point_the_camera_at_the_pairing),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
             OutlinedButton(onClick = onPasteClick, modifier = Modifier.height(48.dp)) {
-                Text("Paste link instead")
+                Text(stringResource(R.string.paste_link_instead))
             }
         }
     }

@@ -31,7 +31,7 @@ struct Outbox {
     init(root: URL) throws {
         folder = root.appendingPathComponent("Outbox").appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        guard let lock = Self.lock(folder, create: true) else { throw Problem("Couldn’t prepare this share.") }
+        guard let lock = Self.lock(folder, create: true) else { throw Problem(localized("Couldn’t prepare this share.")) }
         writer = lock
     }
 
@@ -63,7 +63,7 @@ struct Outbox {
     func copy(_ url: URL, name: String? = nil) throws {
         let attributes = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
         guard attributes.isRegularFile == true, attributes.isSymbolicLink != true else {
-            throw Problem("Choose a file to send.")
+            throw Problem(localized("Choose a file to send."))
         }
         var filename = url.lastPathComponent
         if let name, !name.isEmpty, !name.contains("/"), name != ".", name != ".." {

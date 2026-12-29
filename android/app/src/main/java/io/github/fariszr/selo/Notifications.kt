@@ -190,14 +190,14 @@ object Notifications {
         val primary = active.firstOrNull { it.phase == Phase.ACTIVE } ?: active.firstOrNull()
 
         val title = when {
-            primary == null && transfers.any { it.phase == Phase.DONE } -> "Finishing transfer"
-            primary == null -> "Syncing with devices"
+            primary == null && transfers.any { it.phase == Phase.DONE } -> context.getString(R.string.finishing_transfer)
+            primary == null -> context.getString(R.string.syncing_with_devices)
             primary.phase == Phase.CONNECTING && !primary.incoming ->
-                "Connecting to ${primary.deviceName}"
+                context.getString(R.string.connecting_to, primary.deviceName)
             primary.phase == Phase.WAITING && !primary.incoming ->
-                "Waiting for ${primary.deviceName}"
-            primary.incoming -> "Receiving ${itemSummary(primary)} from ${primary.deviceName}"
-            else -> "Sending ${itemSummary(primary)} to ${primary.deviceName}"
+                context.getString(R.string.waiting_for, primary.deviceName)
+            primary.incoming -> context.getString(R.string.receiving_from, itemSummary(context, primary), primary.deviceName)
+            else -> context.getString(R.string.sending_item, itemSummary(context, primary), primary.deviceName)
         }
 
         val totalBytes = active.sumOf { it.bytesTotal }
@@ -210,9 +210,9 @@ object Notifications {
         }
 
         val detail = when {
-            active.size > 1 -> "${active.size} transfers in progress"
-            determinate -> "${formatBytes(context, doneBytes)} of ${formatBytes(context, totalBytes)}"
-            primary?.phase == Phase.WAITING -> "${itemSummary(primary)} will be sent when it is back"
+            active.size > 1 -> context.getString(R.string.transfers_in_progress, active.size)
+            determinate -> context.getString(R.string.progress_bytes, formatBytes(context, doneBytes), formatBytes(context, totalBytes))
+            primary?.phase == Phase.WAITING -> context.getString(R.string.send_when_available, itemSummary(context, primary))
             else -> null
         }
 
@@ -239,7 +239,7 @@ object Notifications {
             if (detail != null) builder.setContentText(detail)
             if (primary != null) {
                 builder.addAction(
-                    Notification.Action.Builder(null, "Cancel", cancelIntent).build()
+                    Notification.Action.Builder(null, context.getString(R.string.cancel), cancelIntent).build()
                 )
             }
             return builder.build()
@@ -255,7 +255,7 @@ object Notifications {
             .setProgress(100, percent, !determinate)
         if (detail != null) builder.setContentText(detail)
         if (primary != null) {
-            builder.addAction(0, "Cancel", cancelIntent)
+            builder.addAction(0, context.getString(R.string.cancel), cancelIntent)
         }
         return builder.build()
     }
@@ -265,12 +265,12 @@ object Notifications {
         val id = waitingNotificationId(transfer.id)
         val builder = NotificationCompat.Builder(context, CHANNEL_WAITING)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Waiting for ${transfer.deviceName}")
-            .setContentText("${itemSummary(transfer)} will be sent when it is back")
+            .setContentTitle(context.getString(R.string.waiting_for, transfer.deviceName))
+            .setContentText(context.getString(R.string.send_when_available, itemSummary(context, transfer)))
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setContentIntent(openAppPendingIntent(context))
             .setAutoCancel(false)
-            .addAction(0, "Cancel", cancelPendingIntent(context, transfer.id, id))
+            .addAction(0, context.getString(R.string.cancel), cancelPendingIntent(context, transfer.id, id))
         notifySafe(context, id, builder.build())
     }
 
@@ -284,8 +284,8 @@ object Notifications {
         val id = resultNotificationId(transfer.id)
         val builder = NotificationCompat.Builder(context, CHANNEL_WAITING)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Sent to ${transfer.deviceName}")
-            .setContentText(itemSummary(transfer))
+            .setContentTitle(context.getString(R.string.sent_to, transfer.deviceName))
+            .setContentText(itemSummary(context, transfer))
             .setTimeoutAfter(3_000L)
             .setAutoCancel(true)
             .setContentIntent(openAppPendingIntent(context))
@@ -295,7 +295,7 @@ object Notifications {
     fun showReceived(context: Context, transfer: Transfer) {
         if (!canPost(context)) return
         val id = resultNotificationId(transfer.id)
-        val title = "Received from ${transfer.deviceName}"
+        val title = context.getString(R.string.received_from, transfer.deviceName)
 
         val text = transfer.text
         if (text != null && transfer.saved.isEmpty()) {
@@ -321,7 +321,7 @@ object Notifications {
                 .setStyle(NotificationCompat.BigTextStyle().bigText(text))
                 .setAutoCancel(true)
                 .setContentIntent(tapPi)
-                .addAction(0, "Copy", copyPi)
+                .addAction(0, context.getString(R.string.copy), copyPi)
             notifySafe(context, id, builder.build())
             return
         }
@@ -360,11 +360,11 @@ object Notifications {
             val builder = NotificationCompat.Builder(context, CHANNEL_RECEIVED)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(title)
-                .setContentText("${singleFile.name} · Saved to Downloads")
+                .setContentText(context.getString(R.string.saved_to_downloads, singleFile.name))
                 .setAutoCancel(true)
                 .setContentIntent(openPi)
-                .addAction(0, "Open", openPi)
-                .addAction(0, "Share", sharePi)
+                .addAction(0, context.getString(R.string.open_action), openPi)
+                .addAction(0, context.getString(R.string.share), sharePi)
 
             if (mime.startsWith("image/")) {
                 decodePreview(singleFile)?.let { bitmap ->
@@ -383,7 +383,7 @@ object Notifications {
         val builder = NotificationCompat.Builder(context, CHANNEL_RECEIVED)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
-            .setContentText("${itemSummary(transfer)} · Saved to Downloads")
+            .setContentText(context.getString(R.string.saved_to_downloads, itemSummary(context, transfer)))
             .setAutoCancel(true)
             .setContentIntent(openAppPendingIntent(context))
         notifySafe(context, id, builder.build())
@@ -394,11 +394,11 @@ object Notifications {
         if (!canPost(context)) return
         val id = resultNotificationId(transfer.id)
         val title = if (transfer.incoming) {
-            "Could not receive from ${transfer.deviceName}"
+            context.getString(R.string.could_not_receive_from, transfer.deviceName)
         } else {
-            "Could not send to ${transfer.deviceName}"
+            context.getString(R.string.send_failed_to, transfer.deviceName)
         }
-        val error = transfer.error?.takeIf { it.isNotBlank() } ?: "Transfer failed"
+        val error = transfer.error?.takeIf { it.isNotBlank() } ?: context.getString(R.string.transfer_failed)
         val builder = NotificationCompat.Builder(context, CHANNEL_RECEIVED)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
@@ -412,11 +412,11 @@ object Notifications {
     fun showSendFailed(context: Context, deviceName: String?, error: String) {
         if (!canPost(context)) return
         val title = if (!deviceName.isNullOrBlank()) {
-            "Could not send to $deviceName"
+            context.getString(R.string.send_failed_to, deviceName)
         } else {
-            "Could not send"
+            context.getString(R.string.send_failed)
         }
-        val message = error.takeIf { it.isNotBlank() } ?: "Transfer failed"
+        val message = error.takeIf { it.isNotBlank() } ?: context.getString(R.string.transfer_failed)
         val id = resultNotificationId("send-fail:$title:$message")
         val builder = NotificationCompat.Builder(context, CHANNEL_RECEIVED)
             .setSmallIcon(R.drawable.ic_notification)
@@ -432,7 +432,7 @@ object Notifications {
         if (!canPost(context)) return
         val alert = NotificationCompat.Builder(context, CHANNEL_WAITING)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Selo connection")
+            .setContentTitle(context.getString(R.string.selo_connection))
             .setContentText(message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
             .setContentIntent(openAppPendingIntent(context))
@@ -447,14 +447,14 @@ object Notifications {
         if (!canPost(context)) return
         val builder = NotificationCompat.Builder(context, CHANNEL_CLIPBOARD)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Clipboard from $fromName")
-            .setContentText(text ?: "Image")
+            .setContentTitle(context.getString(R.string.clipboard_from, fromName))
+            .setContentText(text ?: context.getString(R.string.image))
             .setSilent(true)
             .setTimeoutAfter(CLIPBOARD_TIMEOUT_MS)
             .setAutoCancel(true)
         if (text != null && text.length <= MAX_COPY_CHARS) {
             val copyPi = copyPendingIntent(context, text, CLIPBOARD_ID)
-            builder.setContentIntent(copyPi).addAction(0, "Copy", copyPi)
+            builder.setContentIntent(copyPi).addAction(0, context.getString(R.string.copy), copyPi)
         }
         notifySafe(context, CLIPBOARD_ID, builder.build())
     }
@@ -496,7 +496,7 @@ object Notifications {
         for (button in notification.buttons.take(MAX_REMOTE_BUTTONS)) {
             builder.addAction(remoteButton(context, deviceId, deviceName, notification, button))
         }
-        builder.addAction(0, "Dismiss", dismissPi)
+        builder.addAction(0, context.getString(R.string.dismiss), dismissPi)
         notifySafe(context, MIRRORED_ID, builder.build(), remoteTag(deviceId, notification.id))
     }
 
@@ -562,7 +562,7 @@ object Notifications {
         // A reply is shown from here on, so that its text cannot get lost.
         if (text != null) {
             builder.setSilent(true)
-            show("Replying to $title", text)
+            show(context.getString(R.string.replying_to, title), text)
         }
         if (typed != null) {
             // Since Android 15 one that was replied to cannot be cancelled until
@@ -581,7 +581,7 @@ object Notifications {
             when {
                 problem == null && text != null -> {
                     builder.setSilent(true).setTimeoutAfter(SENT_TIMEOUT_MS)
-                    show("Reply to $title sent", text)
+                    show(context.getString(R.string.reply_sent, title), text)
                 }
                 problem == null ->
                     NotificationManagerCompat.from(context).cancel(attemptId, PRESSED_ID)
@@ -603,13 +603,13 @@ object Notifications {
                     }
                     val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                     builder.addAction(
-                        0, "Try again", PendingIntent.getBroadcast(context, 0, again, flags),
+                        0, context.getString(R.string.try_again), PendingIntent.getBroadcast(context, 0, again, flags),
                     )
                     if (text != null) {
                         builder.addAction(
-                            0, "Copy", copyPendingIntent(context, text, PRESSED_ID, attemptId),
+                            0, context.getString(R.string.copy), copyPendingIntent(context, text, PRESSED_ID, attemptId),
                         )
-                        show("Reply to $title", "$problem\n\n$text")
+                        show(context.getString(R.string.reply_to, title), "$problem\n\n$text")
                     } else {
                         show(buttonTitle, problem)
                     }
@@ -637,8 +637,8 @@ object Notifications {
         if (lastEndedCall == tag || !canPost(context)) return
         val builder = NotificationCompat.Builder(context, CHANNEL_CALLS)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(call.caller.ifBlank { "Incoming call" })
-            .setContentText("Ringing on $deviceName")
+            .setContentTitle(call.caller.ifBlank { context.getString(R.string.incoming_call) })
+            .setContentText(context.getString(R.string.ringing_on, deviceName))
             .setSubText(call.app)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -665,8 +665,8 @@ object Notifications {
         )
         return NotificationCompat.Builder(context, CHANNEL_RING)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("This device is ringing")
-            .setContentText("$deviceName is looking for it")
+            .setContentTitle(context.getString(R.string.this_device_is_ringing))
+            .setContentText(context.getString(R.string.ring_requested, deviceName))
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -678,7 +678,7 @@ object Notifications {
             // The lock screen may shrink a notification to its icon. Without the permission for
             // this, which the user can take away, Android shows it on top for a minute.
             .setFullScreenIntent(open, true)
-            .addAction(0, "Stop", stop)
+            .addAction(0, context.getString(R.string.stop), stop)
             .build()
     }
 
@@ -692,16 +692,16 @@ object Notifications {
 
     private fun remoteTag(deviceId: String, id: String) = "$deviceId|$id"
 
-    fun itemSummary(transfer: Transfer): String {
+    fun itemSummary(context: Context, transfer: Transfer): String {
         val text = transfer.text
         if (text != null && transfer.fileCount == 0u) {
-            return "text"
+            return context.getString(R.string.text_item)
         }
         val count = transfer.fileCount.toInt()
         return when {
-            count <= 1 -> transfer.names.firstOrNull() ?: "file"
+            count <= 1 -> transfer.names.firstOrNull() ?: context.getString(R.string.file_item)
             transfer.names.size == 1 -> transfer.names.first()
-            else -> "$count files"
+            else -> context.getString(R.string.file_count, count)
         }
     }
 
@@ -848,7 +848,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 val text = intent.getStringExtra(Notifications.EXTRA_TEXT) ?: return
                 val cm = context.getSystemService(ClipboardManager::class.java)
                 cm.setPrimaryClip(ClipData.newPlainText("Selo", text))
-                Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, context.getString(R.string.copied), Toast.LENGTH_SHORT).show()
                 if (notificationId >= 0) {
                     val tag = intent.getStringExtra(Notifications.EXTRA_NOTIFICATION_TAG)
                     NotificationManagerCompat.from(context).cancel(tag, notificationId)

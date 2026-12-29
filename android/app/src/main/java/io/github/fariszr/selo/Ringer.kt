@@ -41,7 +41,7 @@ object Ringer {
     private const val KEY_ENABLED = "enabled"
     private const val KEY_VOLUME = "volume"
     private const val KEY_ASKERS = "askers"
-    private const val BLOCKED = "Android blocked it. Allow background activity for Selo there."
+    private val BLOCKED = R.string.android_blocked_it_allow_background_activity
 
     private val main = Handler(Looper.getMainLooper())
 
@@ -93,7 +93,7 @@ object Ringer {
         // A push can be slower than the request to stop that came after it.
         if (event.id in stoppedIds) return
         if (!enabled(context)) {
-            report(context, event.deviceId, event.id, on = false, "This device doesn’t ring right now")
+            report(context, event.deviceId, event.id, on = false, context.getString(R.string.this_device_doesnt_ring_right_now))
             return
         }
         // A duplicate of the same request (link plus push) must not extend the deadline.
@@ -102,7 +102,7 @@ object Ringer {
             return
         }
         val problem = if (askers.isEmpty()) start(context, event.deviceName) else null
-        if (problem == BLOCKED) {
+        if (problem == context.getString(BLOCKED)) {
             // The same request also comes as a push, which Android may let through.
             val waiting = context.seloCore.acquire("ring-wait")
             main.postDelayed({
@@ -124,7 +124,7 @@ object Ringer {
 
     /** Returns why it cannot ring, if so. */
     private fun start(context: Context, deviceName: String): String? {
-        if (silenced(context)) return "Do Not Disturb keeps it silent"
+        if (silenced(context)) return context.getString(R.string.do_not_disturb_keeps_it_silent)
         _asker.value = deviceName
         try {
             ContextCompat.startForegroundService(context, Intent(context, RingService::class.java))
@@ -133,7 +133,7 @@ object Ringer {
             // The connection service keeps the process running and audible just as well.
             if (!context.seloCore.keepingConnections) {
                 _asker.value = null
-                return BLOCKED
+                return context.getString(BLOCKED)
             }
             Notifications.showRinging(context, deviceName)
             makeNoise(context)
@@ -282,7 +282,7 @@ class RingService : Service() {
         val notification = if (asker != null) {
             Notifications.buildRinging(this, asker)
         } else {
-            Notifications.buildConnection(this, "Stopped ringing")
+            Notifications.buildConnection(this, getString(R.string.stopped_ringing))
         }
         try {
             // Android insists on this for every start, even if the ringing is over by now.

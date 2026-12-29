@@ -42,12 +42,12 @@ class RingActivity : ComponentActivity() {
                         verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
                     ) {
                         Text(
-                            "This device is ringing",
+                            getString(R.string.this_device_is_ringing),
                             style = MaterialTheme.typography.headlineMedium,
                             textAlign = TextAlign.Center,
                         )
                         Text(
-                            "${asker.orEmpty()} is looking for it",
+                            getString(R.string.ring_requested, asker.orEmpty()),
                             style = MaterialTheme.typography.bodyLarge,
                             textAlign = TextAlign.Center,
                         )
@@ -55,7 +55,7 @@ class RingActivity : ComponentActivity() {
                             onClick = { Ringer.stop(this@RingActivity) },
                             modifier = Modifier.padding(top = 24.dp).width(220.dp).height(88.dp),
                         ) {
-                            Text("Stop", style = MaterialTheme.typography.headlineSmall)
+                            Text(getString(R.string.stop), style = MaterialTheme.typography.headlineSmall)
                         }
                     }
                 }

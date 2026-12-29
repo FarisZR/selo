@@ -30,7 +30,7 @@ private const val EXTRA_APP_INFO = "android.appInfo"
 
 // For someone who is still answering when the next messages arrive.
 private const val EARLIER_VERSIONS = 4
-private const val NOTIFICATION_GONE = "The notification is no longer available there."
+private val NOTIFICATION_GONE = R.string.the_notification_is_no_longer_available
 
 private const val CALL_STYLE_TEMPLATE = "android.app.Notification\$CallStyle"
 
@@ -179,12 +179,12 @@ class SeloNotificationListener : NotificationListenerService() {
 
     private fun press(deviceId: String, action: NotificationAction): String? {
         val sent = mirroredNotifications.values.asSequence().flatMap { listOf(it) + it.earlier }
-            .firstOrNull { it.dismissId == action.notification } ?: return NOTIFICATION_GONE
+            .firstOrNull { it.dismissId == action.notification } ?: return getString(NOTIFICATION_GONE)
         // The user may have stopped sharing this app since.
         if (deviceId !in sent.devices ||
             !NotificationApps(this, deviceId, sending = true).allows(sent.appId)
-        ) return NOTIFICATION_GONE
-        val button = action.button.toIntOrNull()?.let(sent.buttons::getOrNull) ?: return NOTIFICATION_GONE
+        ) return getString(NOTIFICATION_GONE)
+        val button = action.button.toIntOrNull()?.let(sent.buttons::getOrNull) ?: return getString(NOTIFICATION_GONE)
         return button.press(this, action.text)
     }
 
@@ -225,11 +225,11 @@ class SeloNotificationListener : NotificationListenerService() {
         }
 
         /** Presses a button for another device. Returns what went wrong, for the user there. */
-        fun press(deviceId: String, action: NotificationAction): String? {
-            val listener = instance ?: return NOTIFICATION_GONE
+        fun press(context: Context, deviceId: String, action: NotificationAction): String? {
+            val listener = instance ?: return context.getString(NOTIFICATION_GONE)
             return runCatching { listener.press(deviceId, action) }.getOrElse {
                 Log.w(TAG, "Could not press a button", it)
-                "The app did not accept it."
+                context.getString(R.string.the_app_did_not_accept_it)
             }
         }
 

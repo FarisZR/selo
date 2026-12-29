@@ -1,5 +1,8 @@
 """Nautilus context menu integration for Selo."""
 
+import gettext
+from pathlib import Path
+
 import gi
 
 # Nautilus 43-49 ships Nautilus-4.0; Nautilus 50+ ships Nautilus-4.1.
@@ -11,6 +14,10 @@ for _ver in ("4.1", "4.0"):
         continue
 
 from gi.repository import Gio, GLib, GObject, Nautilus
+
+# Resolve the host symlink to the current Flatpak deployment.
+localedir = Path(__file__).resolve().parents[2] / "selo-app" / "locale"
+_ = gettext.translation("selo", localedir, fallback=True).gettext
 
 BUS_NAME = "io.github.fariszr.Selo"
 OBJECT_PATH = "/io/github/fariszr/Selo"
@@ -121,7 +128,7 @@ class SeloMenuProvider(GObject.GObject, Nautilus.MenuProvider):
             GLib.log_default_handler(
                 "Selo",
                 GLib.LogLevelFlags.LEVEL_WARNING,
-                f"Send failed: {err.message}",
+                _("Send failed: {0}").format(err.message),
                 None,
             )
 
@@ -150,16 +157,16 @@ class SeloMenuProvider(GObject.GObject, Nautilus.MenuProvider):
             dev_id, name = self._devices[0]
             item = Nautilus.MenuItem(
                 name="Selo::SendSingle",
-                label=f"Send to {name}",
-                tip=f"Send selected items to {name}",
+                label=_("Send to {0}").format(name),
+                tip=_("Send selected items to {0}").format(name),
             )
             item.connect("activate", self._on_activate, dev_id, uris)
             return [item]
 
         top = Nautilus.MenuItem(
             name="Selo::SendSubmenu",
-            label="Send to device",
-            tip="Send selected items to a paired device",
+            label=_("Send to device"),
+            tip=_("Send selected items to a paired device"),
         )
         submenu = Nautilus.Menu()
         top.set_submenu(submenu)
@@ -167,14 +174,14 @@ class SeloMenuProvider(GObject.GObject, Nautilus.MenuProvider):
             child = Nautilus.MenuItem(
                 name=f"Selo::Send::{dev_id}",
                 label=name,
-                tip=f"Send selected items to {name}",
+                tip=_("Send selected items to {0}").format(name),
             )
             child.connect("activate", self._on_activate, dev_id, uris)
             submenu.append_item(child)
         everyone = Nautilus.MenuItem(
             name="Selo::SendAll",
-            label="All devices",
-            tip="Send selected items to all paired devices",
+            label=_("All devices"),
+            tip=_("Send selected items to all paired devices"),
         )
         device_ids = [dev_id for dev_id, _name in self._devices]
         everyone.connect("activate", self._on_activate_all, device_ids, uris)
