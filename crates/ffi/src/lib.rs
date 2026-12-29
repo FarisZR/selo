@@ -17,6 +17,21 @@ pub enum SeloError {
     /// The message is written for the user.
     #[error("{0}")]
     Message(String),
+    #[error("{0}")]
+    Busy(String),
+    #[error("{0}")]
+    NotTaken(String),
+}
+
+fn delivery_error(e: anyhow::Error) -> SeloError {
+    match e
+        .downcast_ref::<engine::Refused>()
+        .and_then(|r| r.code.as_deref())
+    {
+        Some("busy") => SeloError::Busy(e.to_string()),
+        Some("not_taken") => SeloError::NotTaken(e.to_string()),
+        _ => e.into(),
+    }
 }
 
 impl From<anyhow::Error> for SeloError {
@@ -275,6 +290,47 @@ fn dispatch(listener: &dyn Listener, event: Event) {
     }
 }
 
+#[derive(uniffi::Enum)]
+pub enum DataBody {
+    Bytes {
+        bytes: Vec<u8>,
+    },
+    /// The engine owns this file until the client acknowledges the delivery.
+    File {
+        path: String,
+    },
+}
+
+#[derive(uniffi::Record)]
+pub struct ReceivedData {
+    pub device_id: String,
+    pub id: String,
+    pub capability: String,
+    pub payload: DataBody,
+    pub replay: bool,
+    /// Application metadata, absent when the sender supplied no value or JSON null.
+    #[uniffi(default = None)]
+    pub metadata_json: Option<String>,
+}
+
+impl From<engine::ReceivedData> for ReceivedData {
+    fn from(data: engine::ReceivedData) -> Self {
+        Self {
+            device_id: data.peer.to_string(),
+            id: data.id,
+            capability: data.capability,
+            payload: match data.payload {
+                engine::DataBody::Bytes(bytes) => DataBody::Bytes { bytes },
+                engine::DataBody::File(path) => DataBody::File {
+                    path: path.to_string_lossy().into_owned(),
+                },
+            },
+            replay: data.replay,
+            metadata_json: (!data.metadata.is_null()).then(|| data.metadata.to_string()),
+        }
+    }
+}
+
 #[derive(uniffi::Object)]
 pub struct Selo {
     engine: Engine,
@@ -307,36 +363,63 @@ impl Selo {
         receives: Vec<String>,
         listener: Arc<dyn Listener>,
     ) -> Result<Arc<Self>> {
+        Self::start_with_inbox(
+            data_dir,
+            download_dir,
+            default_name,
+            kind,
+            receives,
+            vec![],
+            Some(listener),
+        )
+    }
+
+    /// Choose which typed events this client wants to handle in its inbox.
+    #[uniffi::constructor]
+    pub fn start_with_inbox(
+        data_dir: String,
+        download_dir: String,
+        default_name: String,
+        kind: DeviceKind,
+        receives: Vec<String>,
+        inbox: Vec<String>,
+        listener: Option<Arc<dyn Listener>>,
+    ) -> Result<Arc<Self>> {
         init_logging();
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
             .build()
             .map_err(anyhow::Error::from)?;
-        let engine = runtime.block_on(Engine::start(engine::Config {
-            data_dir: data_dir.into(),
-            download_dir: download_dir.into(),
-            default_name,
-            kind: match kind {
-                DeviceKind::Phone => engine::DeviceKind::Phone,
-                DeviceKind::Tablet => engine::DeviceKind::Tablet,
-                DeviceKind::Laptop => engine::DeviceKind::Laptop,
-                DeviceKind::Desktop => engine::DeviceKind::Desktop,
+        let engine = runtime.block_on(Engine::start_with_inbox(
+            engine::Config {
+                data_dir: data_dir.into(),
+                download_dir: download_dir.into(),
+                default_name,
+                kind: match kind {
+                    DeviceKind::Phone => engine::DeviceKind::Phone,
+                    DeviceKind::Tablet => engine::DeviceKind::Tablet,
+                    DeviceKind::Laptop => engine::DeviceKind::Laptop,
+                    DeviceKind::Desktop => engine::DeviceKind::Desktop,
+                },
+                receives,
+                network: Network::Internet { relays: Vec::new() },
+                resident: cfg!(target_os = "macos"),
             },
-            receives,
-            network: Network::Internet { relays: Vec::new() },
-            resident: cfg!(target_os = "macos"),
-        }))?;
-        let mut events = engine.events();
-        runtime.spawn(async move {
-            loop {
-                match events.recv().await {
-                    Ok(event) => dispatch(listener.as_ref(), event),
-                    Err(RecvError::Lagged(_)) => {}
-                    Err(RecvError::Closed) => break,
+            &inbox,
+        ))?;
+        if let Some(listener) = listener {
+            let mut events = engine.events();
+            runtime.spawn(async move {
+                loop {
+                    match events.recv().await {
+                        Ok(event) => dispatch(listener.as_ref(), event),
+                        Err(RecvError::Lagged(_)) => {}
+                        Err(RecvError::Closed) => break,
+                    }
                 }
-            }
-        });
+            });
+        }
         Ok(Arc::new(Self {
             engine,
             runtime,
@@ -397,12 +480,11 @@ impl Selo {
         self.engine.set_features(features.into());
     }
 
-    /// Changes what this app can make use of until it starts again. For
-    /// lasting changes only, because the other devices are told at once.
-    pub fn set_receivable(&self, names: Vec<String>, on: bool) {
+    /// Changes the receive list until restart. Only connected devices are told now.
+    pub fn set_receivable(&self, names: Vec<String>, on: bool) -> Result<()> {
         let _guard = self.runtime.enter();
         let names: Vec<_> = names.iter().map(String::as_str).collect();
-        self.engine.set_receivable(&names, on);
+        Ok(self.engine.set_receivable(&names, on)?)
     }
 
     /// Whether a connected device shows the battery of this one. Follow it
@@ -478,6 +560,87 @@ impl Selo {
         let id = parse_id(&device)?;
         self.runtime.block_on(self.engine.unpair(id));
         Ok(())
+    }
+
+    /// Optional metadata is a JSON value defined by the capability.
+    #[uniffi::method(default(metadata_json = None))]
+    pub fn send_data(
+        &self,
+        device: String,
+        capability: String,
+        payload: Vec<u8>,
+        metadata_json: Option<String>,
+    ) -> Result<String> {
+        let _guard = self.runtime.enter();
+        self.engine
+            .send_data_with_metadata(
+                parse_id(&device)?,
+                &capability,
+                &payload,
+                parse_metadata(metadata_json)?,
+            )
+            .map_err(delivery_error)
+    }
+
+    /// Queue a stream from a borrowed file. Keep the source available and
+    /// unchanged until the transfer finishes, including across restarts.
+    #[uniffi::method(default(metadata_json = None))]
+    pub fn send_data_path(
+        &self,
+        device: String,
+        capability: String,
+        path: String,
+        metadata_json: Option<String>,
+    ) -> Result<String> {
+        let _guard = self.runtime.enter();
+        self.engine
+            .send_data_path_with_metadata(
+                parse_id(&device)?,
+                &capability,
+                path.as_ref(),
+                parse_metadata(metadata_json)?,
+            )
+            .map_err(delivery_error)
+    }
+
+    #[uniffi::method(default(metadata_json = None))]
+    pub fn send_live(
+        &self,
+        device: String,
+        capability: String,
+        payload: Vec<u8>,
+        metadata_json: Option<String>,
+    ) -> Result<()> {
+        self.runtime
+            .block_on(self.engine.send_live_with_metadata(
+                parse_id(&device)?,
+                &capability,
+                &payload,
+                parse_metadata(metadata_json)?,
+            ))
+            .map_err(delivery_error)
+    }
+
+    pub fn pending_data(&self) -> Vec<ReceivedData> {
+        self.engine
+            .pending_data()
+            .into_iter()
+            .map(Into::into)
+            .collect()
+    }
+
+    /// Wait on a background thread. Stopping the engine releases the wait.
+    pub fn next_data(&self) -> Option<ReceivedData> {
+        self.runtime
+            .block_on(self.engine.next_data())
+            .map(Into::into)
+    }
+
+    /// Removes the delivery and its file. Read or copy the payload first.
+    pub fn acknowledge_data(&self, device: String, capability: String, id: String) -> Result<()> {
+        Ok(self
+            .engine
+            .acknowledge_data(parse_id(&device)?, &capability, &id)?)
     }
 
     pub fn send_text(&self, device: String, text: String) -> Result<String> {
@@ -824,6 +987,13 @@ fn parse_ids(ids: &[String]) -> Result<Vec<EndpointId>> {
 fn parse_id(id: &str) -> Result<EndpointId> {
     id.parse()
         .map_err(|_| SeloError::Message("Unknown device".into()))
+}
+
+fn parse_metadata(json: Option<String>) -> Result<serde_json::Value> {
+    let Some(json) = json else {
+        return Ok(serde_json::Value::Null);
+    };
+    serde_json::from_str(&json).map_err(|_| SeloError::Message("Invalid metadata JSON".into()))
 }
 
 impl From<engine::Peer> for Device {

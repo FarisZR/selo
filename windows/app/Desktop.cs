@@ -10,6 +10,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 using BatteryChargeStatus = System.Windows.Forms.BatteryChargeStatus;
+using static Selo.Strings;
 
 namespace Selo;
 
@@ -65,7 +66,7 @@ static class Desktop
             dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell", true)!)!;
             dynamic link = shell.CreateShortcut(Shortcut);
             link.TargetPath = Environment.ProcessPath;
-            link.Description = "Send with Selo";
+            link.Description = Tr("Send with Selo");
             link.Save();
         }
     }
@@ -100,7 +101,7 @@ sealed class ClipboardSync
         var handle = new WindowInteropHelper(window).EnsureHandle();
         source = HwndSource.FromHwnd(handle);
         source.AddHook(WindowMessage);
-        if (!AddClipboardFormatListener(handle)) report("Could not watch the clipboard. You can still send it manually.");
+        if (!AddClipboardFormatListener(handle)) report(Tr("Could not watch the clipboard. You can still send it manually."));
     }
 
     public void Stop()

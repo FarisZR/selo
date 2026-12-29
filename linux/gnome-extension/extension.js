@@ -5,10 +5,14 @@ import GObject from 'gi://GObject';
 import Meta from 'gi://Meta';
 import St from 'gi://St';
 
-import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+import {Extension, gettext} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import * as QuickSettings from 'resource:///org/gnome/shell/ui/quickSettings.js';
+
+function tr(key, ...args) {
+    return gettext(key).replace(/\{(\d+)\}/g, (_, i) => args[i]);
+}
 
 const BUS_NAME = 'io.github.fariszr.Selo';
 const OBJECT_PATH = '/io/github/fariszr/Selo';
@@ -71,7 +75,7 @@ function isActivePhase(phase) {
 }
 
 function devicesKey(devices) {
-    return JSON.stringify(devices.map(d => [d.id, d.name, d.kind, d.connected, d.ring]));
+    return JSON.stringify(devices.map(d => [d.id, d.name, d.kind, d.connected, d.takesFiles, d.canRing, d.ring]));
 }
 
 function unpackTransfer(variant) {
@@ -96,20 +100,20 @@ function transferPercent(t) {
 
 function formatTransferSubtitle(t) {
     if (t.phase === 'connecting')
-        return `Connecting to ${t.deviceName}`;
+        return tr('Connecting to {0}', t.deviceName);
     if (t.phase === 'waiting')
-        return `Waiting for ${t.deviceName}`;
+        return tr('Waiting for {0}', t.deviceName);
     if (t.total > 0)
         return `${t.title} · ${transferPercent(t)}%`;
-    return t.incoming ? `From ${t.deviceName}` : `To ${t.deviceName}`;
+    return t.incoming ? tr('From {0}', t.deviceName) : tr('To {0}', t.deviceName);
 }
 
 function formatTransferMeta(t) {
     if (t.phase === 'connecting')
-        return `Connecting to ${t.deviceName}`;
+        return tr('Connecting to {0}', t.deviceName);
     if (t.phase === 'waiting')
-        return `Waiting for ${t.deviceName}`;
-    const dir = t.incoming ? `From ${t.deviceName}` : `To ${t.deviceName}`;
+        return tr('Waiting for {0}', t.deviceName);
+    const dir = t.incoming ? tr('From {0}', t.deviceName) : tr('To {0}', t.deviceName);
     if (t.total > 0)
         return `${dir} · ${transferPercent(t)}%`;
     return dir;
@@ -149,6 +153,8 @@ class SeloTransferItem extends PopupMenu.PopupBaseMenuItem {
         });
         this._fill = new St.Widget({
             style_class: 'selo-progress-fill',
+            // Clutter.BinLayout centers children unless they expand.
+            x_expand: true,
             x_align: Clutter.ActorAlign.START,
         });
         this._track.set_child(this._fill);
@@ -162,7 +168,7 @@ class SeloTransferItem extends PopupMenu.PopupBaseMenuItem {
             style_class: 'selo-row-button icon-button',
             can_focus: true,
             y_align: Clutter.ActorAlign.CENTER,
-            accessible_name: `Cancel ${transfer.title || 'transfer'}`,
+            accessible_name: tr('Cancel {0}', transfer.title || tr('transfer')),
             child: new St.Icon({
                 icon_name: 'process-stop-symbolic',
                 icon_size: 16,
@@ -180,7 +186,7 @@ class SeloTransferItem extends PopupMenu.PopupBaseMenuItem {
     }
 
     update(transfer) {
-        this._titleLabel.text = transfer.title || 'Transfer';
+        this._titleLabel.text = transfer.title || tr('Transfer');
         this._metaLabel.text = formatTransferMeta(transfer);
 
         const showBar = transfer.phase === 'active' && transfer.total > 0;
@@ -246,7 +252,7 @@ class SeloQuickToggle extends QuickSettings.QuickMenuToggle {
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
 
         this._clipboardItem = new PopupMenu.PopupImageMenuItem(
-            'Send clipboard',
+            tr('Send clipboard'),
             'edit-paste-symbolic'
         );
         this._clipboardItem.visible = false;
@@ -256,7 +262,7 @@ class SeloQuickToggle extends QuickSettings.QuickMenuToggle {
         });
         this.menu.addMenuItem(this._clipboardItem);
 
-        const addItem = new PopupMenu.PopupImageMenuItem('Add device', 'list-add-symbolic');
+        const addItem = new PopupMenu.PopupImageMenuItem(tr('Add device'), 'list-add-symbolic');
         addItem.connect('activate', () => {
             Main.panel.statusArea.quickSettings?.menu.close();
             this._callbacks.onAddDevice();
@@ -280,9 +286,9 @@ class SeloQuickToggle extends QuickSettings.QuickMenuToggle {
         }
     }
 
-    updateDevices(devices) {
+    updateDevices(devices, canSendClipboard) {
         this._devices = devices;
-        this._clipboardItem.visible = devices.length > 0;
+        this._clipboardItem.visible = canSendClipboard;
         const key = devicesKey(devices);
         if (key !== this._devicesKey) {
             this._devicesKey = key;
@@ -299,14 +305,14 @@ class SeloQuickToggle extends QuickSettings.QuickMenuToggle {
         for (const {device, item, icon, level} of this._connectedRows) {
             const battery = batteries[device.id];
             icon.visible = level.visible = Boolean(battery);
-            const status = [device.name, device.connected && 'connected', device.ring?.[2]].filter(Boolean);
+            const status = [device.name, device.connected && tr('Connected'), device.ring?.[2]].filter(Boolean);
             if (battery) {
                 const [percent, charging] = battery;
                 icon.icon_name = batteryIconName(percent, charging);
                 level.text = `${percent}%`;
-                status.push(`battery ${percent}%`);
+                status.push(tr('battery {0}%', percent));
                 if (charging)
-                    status.push('charging');
+                    status.push(tr('charging'));
             }
             item.accessible_name = status.join(', ');
         }
@@ -327,11 +333,11 @@ class SeloQuickToggle extends QuickSettings.QuickMenuToggle {
         if (running) {
             this.subtitle = formatTransferSubtitle(running);
         } else if (this._devices.length === 0) {
-            this.subtitle = 'No devices';
+            this.subtitle = tr('No devices');
         } else if (this._devices.length === 1) {
             this.subtitle = this._devices[0].name;
         } else {
-            this.subtitle = `${this._devices.length} devices`;
+            this.subtitle = tr('{0} devices', this._devices.length);
         }
     }
 
@@ -340,7 +346,7 @@ class SeloQuickToggle extends QuickSettings.QuickMenuToggle {
         this._connectedRows = [];
 
         if (devices.length === 0) {
-            const empty = new PopupMenu.PopupMenuItem('No devices paired', {
+            const empty = new PopupMenu.PopupMenuItem(tr('No devices paired'), {
                 reactive: false,
                 can_focus: false,
             });
@@ -357,7 +363,7 @@ class SeloQuickToggle extends QuickSettings.QuickMenuToggle {
             const [ringing, , ringNote] = device.ring ?? [];
             if (ringNote || device.connected) {
                 const status = new St.Label({
-                    text: ringNote || 'Connected',
+                    text: ringNote || tr('Connected'),
                     style_class: 'selo-device-status',
                     y_align: Clutter.ActorAlign.CENTER,
                 });
@@ -373,12 +379,12 @@ class SeloQuickToggle extends QuickSettings.QuickMenuToggle {
                 item.label_actor = null;
                 this._connectedRows.push({device, item, icon, level});
             }
-            if (device.ring) {
+            if (device.ring && device.canRing) {
                 const ringBtn = new St.Button({
                     style_class: 'selo-row-button icon-button',
                     can_focus: true,
                     y_align: Clutter.ActorAlign.CENTER,
-                    accessible_name: ringing ? `Stop ringing ${device.name}` : `Ring ${device.name}`,
+                    accessible_name: ringing ? tr('Stop ringing {0}', device.name) : tr('Ring {0}', device.name),
                     child: new St.Icon({
                         icon_name: ringing ? 'media-playback-stop-symbolic' : 'alarm-symbolic',
                         icon_size: 16,
@@ -387,10 +393,15 @@ class SeloQuickToggle extends QuickSettings.QuickMenuToggle {
                 ringBtn.connect('clicked', () => this._callbacks.onRing(device.id, !ringing));
                 item.add_child(ringBtn);
             }
-            item.connect('activate', () => {
-                Main.panel.statusArea.quickSettings?.menu.close();
-                this._callbacks.onDeviceClicked(device);
-            });
+            if (device.takesFiles) {
+                item.connect('activate', () => {
+                    Main.panel.statusArea.quickSettings?.menu.close();
+                    this._callbacks.onDeviceClicked(device);
+                });
+            } else {
+                item.reactive = false;
+                item.can_focus = false;
+            }
             this._deviceSection.addMenuItem(item);
         }
     }
@@ -475,6 +486,7 @@ export default class SeloExtension extends Extension {
         this._portalSeq = 0;
         this._clipboardSync = true;
         this._lastRemoteClip = null;
+        this._takesText = false;
         this._takesImages = false;
         this._imageAddress = null;
         this._isKept = false;
@@ -606,6 +618,8 @@ export default class SeloExtension extends Extension {
     _onDaemonVanished() {
         this._disconnectDaemon();
         this._devices = [];
+        this._takesText = false;
+        this._takesImages = false;
         this._rings = {};
         this._transfers?.clear();
         this._indicator?.setTransferActive(false);
@@ -725,6 +739,8 @@ export default class SeloExtension extends Extension {
     }
 
     _readClipboardForSync() {
+        if (!this._takesText && !this._takesImages)
+            return;
         const mimetypes = this._getClipboardMimeTypes();
         if (mimetypes !== null) {
             if (mimetypes.length === 0 ||
@@ -736,7 +752,7 @@ export default class SeloExtension extends Extension {
             const mimetype = TEXT_MIMETYPES.find(type => mimetypes.includes(type));
             const image = this._takesImages &&
                 IMAGE_MIMETYPES.find(type => mimetypes.includes(type));
-            if (!mimetype) {
+            if (!mimetype || !this._takesText) {
                 this._lastRemoteClip = null;
                 if (image)
                     this._sendImage(image, false);
@@ -754,7 +770,8 @@ export default class SeloExtension extends Extension {
             }, mimetype);
             return;
         }
-        this._readClipboard(text => this._shareCopiedText(text), null);
+        if (this._takesText)
+            this._readClipboard(text => this._shareCopiedText(text), null);
     }
 
     _getClipboardMimeTypes() {
@@ -786,8 +803,9 @@ export default class SeloExtension extends Extension {
             ? TEXT_MIMETYPES.find(type => mimetypes.includes(type)) ?? null
             : null;
         const image = IMAGE_MIMETYPES.find(type => mimetypes?.includes(type));
-        if (image && !mimetype) {
-            this._sendImage(image, true);
+        if (!this._takesText || (image && !mimetype)) {
+            if (image)
+                this._sendImage(image, true);
             return;
         }
         this._readClipboard(text => {
@@ -798,6 +816,8 @@ export default class SeloExtension extends Extension {
     }
 
     _sendImage(mimetype, explicit) {
+        if (!this._takesImages)
+            return;
         const cancellable = this._daemonCancellable;
         const stream = Gio.MemoryOutputStream.new_resizable();
         global.display.get_selection().transfer_async(
@@ -869,6 +889,8 @@ export default class SeloExtension extends Extension {
     }
 
     _pushClipboard(text, explicit) {
+        if (!this._takesText)
+            return;
         this._callDaemon(
             'PushClipboard',
             new GLib.Variant('(sb)', [text, explicit]),
@@ -910,26 +932,20 @@ export default class SeloExtension extends Extension {
 
     _refreshDevices() {
         this._callDaemon(
-            'DeviceReceives',
-            null,
-            new GLib.VariantType('(a{sas})'),
-            reply => {
-                const [receives] = reply.deepUnpack();
-                this._takesImages = Object.values(receives).some(
-                    names => names.includes('clipboard_image'));
-            }
-        );
-        this._callDaemon(
             'ListDevices',
             null,
-            new GLib.VariantType('(a(sssb))'),
+            new GLib.VariantType('(a(sssbas))'),
             reply => {
                 const [rows] = reply.deepUnpack();
-                this._devices = rows.map(([id, name, kind, connected]) => ({
+                this._takesText = rows.some(row => row[4].includes('clipboard'));
+                this._takesImages = rows.some(row => row[4].includes('clipboard_image'));
+                this._devices = rows.map(([id, name, kind, connected, receives]) => ({
                     id,
                     name,
                     kind,
                     connected,
+                    takesFiles: receives.includes('file'),
+                    canRing: receives.includes('ring'),
                 }));
                 this._syncDevices();
             }
@@ -986,7 +1002,8 @@ export default class SeloExtension extends Extension {
 
     _syncDevices() {
         this._indicator?.toggle?.updateDevices(
-            this._devices.map(d => ({...d, ring: this._rings[d.id]}))
+            this._devices.map(d => ({...d, ring: this._rings[d.id]})),
+            this._takesText || this._takesImages
         );
     }
 
@@ -1067,7 +1084,7 @@ export default class SeloExtension extends Extension {
         const options = {
             handle_token: new GLib.Variant('s', token),
             multiple: new GLib.Variant('b', true),
-            accept_label: new GLib.Variant('s', 'Send'),
+            accept_label: new GLib.Variant('s', tr('Send')),
         };
 
         const cancellable = this._portalCancellable;
@@ -1076,7 +1093,7 @@ export default class SeloExtension extends Extension {
             PORTAL_PATH,
             PORTAL_FILE_CHOOSER,
             'OpenFile',
-            new GLib.Variant('(ssa{sv})', ['', `Send to ${device.name}`, options]),
+            new GLib.Variant('(ssa{sv})', ['', tr('Send to {0}', device.name), options]),
             new GLib.VariantType('(o)'),
             Gio.DBusCallFlags.NONE,
             -1,

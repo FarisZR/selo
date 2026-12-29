@@ -35,8 +35,8 @@ final class BackgroundSend {
         guard !files.isEmpty else { return }
         ids.formUnion(files.map(\.id))
         if !submitted {
-            let request = BGContinuedProcessingTaskRequest(identifier: Self.identifier, title: "Sending files",
-                                                           subtitle: files.first?.title ?? "Preparing")
+            let request = BGContinuedProcessingTaskRequest(identifier: Self.identifier, title: localized("Sending files"),
+                                                           subtitle: files.first?.title ?? localized("Preparing"))
             request.strategy = .fail
             do {
                 try BGTaskScheduler.shared.submit(request)

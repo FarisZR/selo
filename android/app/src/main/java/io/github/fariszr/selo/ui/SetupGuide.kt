@@ -46,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -74,14 +75,14 @@ internal data class SetupState(
     val automaticClipboard: Boolean,
     val localNetwork: Boolean,
 ) {
-    fun missingItems(features: Features): List<String> = buildList {
-        if (!localNetwork) add("local network")
-        if (!notificationsGranted) add("notifications")
-        if (features.calls && !phoneStateGranted) add("phone calls")
-        if (features.notifications && !notificationAccessGranted) add("notification access")
-        if (!batteryAllowed) add("background activity")
+    fun missingItems(features: Features): List<Int> = buildList {
+        if (!localNetwork) add(R.string.local_network_lower)
+        if (!notificationsGranted) add(R.string.notifications_lower)
+        if (features.calls && !phoneStateGranted) add(R.string.phone_calls_lower)
+        if (features.notifications && !notificationAccessGranted) add(R.string.notification_access_lower)
+        if (!batteryAllowed) add(R.string.background_activity_lower)
         if (features.clipboard && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !automaticClipboard) {
-            add("automatic clipboard")
+            add(R.string.automatic_clipboard_lower)
         }
     }
 
@@ -173,12 +174,12 @@ fun SetupSheet(
         ) {
             Column(modifier = Modifier.padding(horizontal = 4.dp)) {
                 Text(
-                    text = "Set up Selo",
+                    text = stringResource(R.string.set_up_selo),
                     style = MaterialTheme.typography.headlineSmall,
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Allow these permissions so files, clipboard, notifications, and call muting work smoothly.",
+                    text = stringResource(R.string.allow_these_permissions_so_files_clipboard),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -186,11 +187,11 @@ fun SetupSheet(
 
             if (Build.VERSION.SDK_INT >= 37) {
                 SetupPermissionCard(
-                    title = "Local network",
-                    subtitle = "Find nearby devices and connect directly over Wi-Fi",
+                    title = stringResource(R.string.local_network),
+                    subtitle = stringResource(R.string.find_nearby_devices_and_connect_directly),
                     done = state.localNetwork,
-                    doneLabel = "Allowed",
-                    actionLabel = "Allow",
+                    doneLabel = stringResource(R.string.allowed),
+                    actionLabel = stringResource(R.string.allow),
                     onAction = {
                         val permission = Manifest.permission.ACCESS_LOCAL_NETWORK
                         if (prefs.getBoolean(KEY_LOCAL_NETWORK, false) &&
@@ -206,11 +207,11 @@ fun SetupSheet(
             }
 
             SetupPermissionCard(
-                title = "Notifications",
-                subtitle = "Show received files, copied text, and alerts from other devices",
+                title = stringResource(R.string.notifications),
+                subtitle = stringResource(R.string.show_received_files_copied_text_and),
                 done = state.notificationsGranted,
-                doneLabel = "Allowed",
-                actionLabel = "Allow",
+                doneLabel = stringResource(R.string.allowed),
+                actionLabel = stringResource(R.string.allow),
                 onAction = {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         val asked = prefs.getBoolean(KEY_NOTIF_REQUESTED, false)
@@ -233,11 +234,11 @@ fun SetupSheet(
             )
 
             SetupPermissionCard(
-                title = "Phone calls",
-                subtitle = "Mute computers and pause media during incoming and outgoing calls",
+                title = stringResource(R.string.phone_calls),
+                subtitle = stringResource(R.string.mute_computers_and_pause_media_during),
                 done = state.phoneStateGranted,
-                doneLabel = "Allowed",
-                actionLabel = "Allow",
+                doneLabel = stringResource(R.string.allowed),
+                actionLabel = stringResource(R.string.allow),
                 onAction = {
                     val asked = prefs.getBoolean(KEY_PHONE_REQUESTED, false)
                     val canPrompt = !asked || (
@@ -256,38 +257,38 @@ fun SetupSheet(
             )
 
             SetupPermissionCard(
-                title = "Notification access",
-                subtitle = "Mirror phone notifications and VoIP calls from apps like WhatsApp or Signal",
+                title = stringResource(R.string.notification_access),
+                subtitle = stringResource(R.string.mirror_phone_notifications_and_voip_calls),
                 done = state.notificationAccessGranted,
-                doneLabel = "Allowed",
-                actionLabel = "Allow",
+                doneLabel = stringResource(R.string.allowed),
+                actionLabel = stringResource(R.string.allow),
                 onAction = { openNotificationAccess(context) },
             )
 
             SetupPermissionCard(
-                title = "Background activity",
-                subtitle = "Help Selo stay reachable when the screen is off",
+                title = stringResource(R.string.background_activity),
+                subtitle = stringResource(R.string.help_selo_stay_reachable_when_the),
                 done = state.batteryAllowed,
-                doneLabel = "Allowed",
-                actionLabel = "Allow",
+                doneLabel = stringResource(R.string.allowed),
+                actionLabel = stringResource(R.string.allow),
                 onAction = { requestIgnoreBatteryOptimizations(context) },
             )
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 SetupPermissionCard(
-                    title = "Automatic clipboard",
-                    subtitle = "Enable Selo automatic clipboard in Accessibility to send what you copy in other apps. Anything marked sensitive stays here.",
+                    title = stringResource(R.string.automatic_clipboard_title),
+                    subtitle = stringResource(R.string.enable_selo_automatic_clipboard_in_accessibility_description),
                     done = state.automaticClipboard,
-                    doneLabel = "On",
-                    actionLabel = "Set up",
+                    doneLabel = stringResource(R.string.enabled),
+                    actionLabel = stringResource(R.string.set_up),
                     onAction = { openClipboardAccess(context) },
                 )
                 SetupPermissionCard(
-                    title = "Clipboard tile (optional)",
-                    subtitle = "Use Quick Settings if a copy doesn’t sync.",
+                    title = stringResource(R.string.clipboard_tile_optional),
+                    subtitle = stringResource(R.string.use_quick_settings_if_a_copy),
                     done = state.clipboardTileAdded,
-                    doneLabel = "Added",
-                    actionLabel = "Add tile",
+                    doneLabel = stringResource(R.string.added),
+                    actionLabel = stringResource(R.string.add_tile),
                     onAction = {
                         requestClipboardTileTracked(context) { refresh() }
                     },
@@ -301,7 +302,7 @@ fun SetupSheet(
                     .fillMaxWidth()
                     .height(50.dp),
             ) {
-                Text(if (state.needsAttention(features)) "Continue" else "Done")
+                Text(if (state.needsAttention(features)) stringResource(R.string.continue_setup) else stringResource(R.string.done))
             }
         }
     }
@@ -389,7 +390,7 @@ internal fun requestClipboardTileTracked(context: Context, onUpdated: () -> Unit
             }
             StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED -> {
                 markTileAdded(context)
-                Toast.makeText(context, "The tile is already there", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, context.getString(R.string.the_tile_is_already_there), Toast.LENGTH_SHORT).show()
                 onUpdated()
             }
         }

@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
+using static Selo.Strings;
 
 namespace Selo;
 
@@ -35,10 +36,11 @@ public partial class MainWindow
 
     void LabelSharing()
     {
-        foreach (var (check, label, content) in new[] { (PeerClipboard, "Clipboard", "clipboard"),
-            (PeerNotifications, "Notifications", "notification"), (PeerCalls, "Calls", "call") })
-            check.Content = sharing!.Receives.Contains(content) ? label
-                : $"{label} · {sharing.Name} doesn’t accept this right now";
+        if (sharing == null) return;
+        foreach (var (check, label, content) in new[] { (PeerClipboard, Tr("Clipboard"), "clipboard"),
+            (PeerNotifications, Tr("Notifications"), "notification"), (PeerCalls, Tr("Calls"), "call") })
+            check.Content = (content == "clipboard" ? sharing.CanReceiveClipboard : sharing.Receives.Contains(content)) ? label
+                : Tr("{0} · {1} doesn’t accept this right now", label, sharing.Name);
     }
 
     void SavePeer(object sender, RoutedEventArgs e) => Run(async () =>
@@ -50,8 +52,8 @@ public partial class MainWindow
     void Unpair(object sender, RoutedEventArgs e)
     {
         var device = sharing!;
-        if (MessageBox.Show(this, $"Remove {device.Name} from all your devices? Pending transfers with it will stop.",
-            "Remove device", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes)
+        if (MessageBox.Show(this, Tr("Remove {0} from all your devices? Pending transfers with it will stop.", device.Name),
+            Tr("Remove device"), MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes)
             Run(async () => await engine.Request(new { op = "unpair", peer = device.Id }));
     }
 
@@ -67,8 +69,8 @@ public partial class MainWindow
         if (sharing?.Id != peer) return;
         Apps.Children.Clear();
         AppHint.Text = result.GetProperty("block_new").GetBoolean()
-            ? "New apps are blocked. Apps appear here as notifications arrive."
-            : "New apps are allowed. Apps appear here as notifications arrive.";
+            ? Tr("New apps are blocked. Apps appear here as notifications arrive.")
+            : Tr("New apps are allowed. Apps appear here as notifications arrive.");
         foreach (var app in result.GetProperty("apps").EnumerateObject().OrderBy(a => a.Value[0].GetString()))
         {
             var id = app.Name;
@@ -104,7 +106,7 @@ public partial class MainWindow
         // Windows shows five buttons, and the last two are ours.
         var choices = (item.Buttons ?? []).Take(3).Select(b => new Toasts.Choice(b.Title,
             text => _ = Press(notice, b, text, Guid.NewGuid().ToString()), b.Reply)).ToArray();
-        toasts.Show(item.Title.Length == 0 ? "Notification" : item.Title,
+        toasts.Show(item.Title.Length == 0 ? Tr("Notification") : item.Title,
             $"{notice.Source}\n{item.Text}", notice.Key, OpenPhone, () => Dismiss(notice),
             () => SetApp(peer, item.AppId, false), choices);
         if (sharing?.Id == peer) Run(LoadApps);
@@ -121,7 +123,7 @@ public partial class MainWindow
     void UpdateNoticeCount()
     {
         NoNotifications.Visibility = Visible(notices.Count == 0);
-        PhoneTitle.Text = notices.Count == 0 ? "Phone" : $"Phone ({notices.Count})";
+        PhoneTitle.Text = notices.Count == 0 ? Tr("Phone") : Tr("Phone ({0})", notices.Count);
     }
 
     void Dismiss(object sender, RoutedEventArgs e) => Dismiss((Mirrored)((Button)sender).DataContext);
@@ -162,20 +164,20 @@ public partial class MainWindow
             var request = engine.Request(new { op = "act", peer = notice.Peer,
                 action = new { id, notification, button = button.Id, text } });
             if (await Task.WhenAny(request, Task.Delay(TimeSpan.FromSeconds(2))) != request)
-                toasts.Show($"Waiting for {notice.Name}", text ?? button.Title, key);
+                toasts.Show(Tr("Waiting for {0}", notice.Name), text ?? button.Title, key);
             await request;
             toasts.Hide(key);
-            if (text != null) toasts.Show($"Reply to {title} sent", text, key);
+            if (text != null) toasts.Show(Tr("Reply to {0} sent", title), text, key);
             return true;
         }
         catch (Exception error)
         {
             if (stopped) return false;
             Report(error.Message);
-            var retry = new Toasts.Choice("Try again", _ => { var again = Press(notice, button, text, id); });
+            var retry = new Toasts.Choice(Tr("Try again"), _ => { var again = Press(notice, button, text, id); });
             if (text == null) toasts.Show($"{title}: {button.Title}", error.Message, key, choices: retry);
-            else toasts.Show($"Reply to {title}", $"{error.Message}\n{text}", key,
-                choices: [retry, new Toasts.Choice("Copy", _ => Copy(text))]);
+            else toasts.Show(Tr("Reply to {0}", title), $"{error.Message}\n{text}", key,
+                choices: [retry, new Toasts.Choice(Tr("Copy"), _ => Copy(text))]);
             return false;
         }
     }
@@ -193,9 +195,9 @@ public partial class MainWindow
         if (call.Phase != "ended" && Alerts.IsChecked == true && Allows(peer, f => f.Calls))
         {
             var ringing = call.Phase == "ringing";
-            var caller = string.IsNullOrWhiteSpace(call.Caller) ? "Unknown caller" : call.Caller;
+            var caller = string.IsNullOrWhiteSpace(call.Caller) ? Tr("Unknown caller") : call.Caller;
             var source = string.IsNullOrWhiteSpace(call.App) ? name : $"{call.App} · {name}";
-            var title = ringing ? "Incoming call" : "Call in progress";
+            var title = ringing ? Tr("Incoming call") : Tr("Call in progress");
             var label = new TextBlock { Text = $"{title} · {caller}\n{source}", TextWrapping = TextWrapping.Wrap,
                 Style = (Style)FindResource("Section") };
             CallList.Children.Add(label);

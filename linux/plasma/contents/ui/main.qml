@@ -50,12 +50,19 @@ PlasmoidItem {
         const ids = id ? [id] : selo.devices.map(d => d.id);
         // Browsers add the address of a copied picture.
         const address = /^(https?|file|data):\S*$/.test(text.trim());
-        if (image && (!text || address && ids.some(selo.takesImages))) {
+        const takesText = (id && selo.takes(id, "text")) || ids.some(peer => selo.takes(peer, "clipboard"));
+        if (image && (!text || !takesText || address) && ids.some(peer => selo.takes(peer, "clipboard_image"))) {
             selo.call("SendCopiedImage", "(as)", [id ? [id] : []]);
             return;
         }
-        if (id)
+        if (!text || !takesText) {
+            selo.error = i18n("Could not send clipboard");
+            return;
+        }
+        if (id && selo.takes(id, "text"))
             selo.call("SendText", "(ss)", [id, text]);
+        else if (id)
+            selo.call("PushClipboardTo", "(ass)", [[id], text]);
         else
             selo.call("PushClipboard", "(sb)", [text, true]);
     }
@@ -158,6 +165,7 @@ PlasmoidItem {
                         Layout.fillWidth: true
                         PC.ItemDelegate {
                             Layout.fillWidth: true
+                            enabled: selo.takes(row.modelData.id, "file")
                             highlighted: drop.containsDrag
                             onClicked: root.choose([row.modelData.id], row.modelData.name)
                             Accessible.name: i18n("Send files to %1", row.modelData.name)
@@ -205,6 +213,7 @@ PlasmoidItem {
                         }
                         PC.ToolButton {
                             icon.name: "edit-paste"
+                            visible: ["text", "clipboard", "clipboard_image"].some(name => selo.takes(row.modelData.id, name))
                             text: i18n("Send clipboard to %1", row.modelData.name)
                             display: PC.ToolButton.IconOnly
                             PC.ToolTip.text: text
@@ -212,7 +221,7 @@ PlasmoidItem {
                             onClicked: root.sendClipboard(row.modelData.id)
                         }
                         PC.ToolButton {
-                            visible: row.ring !== undefined
+                            visible: row.ring !== undefined && row.modelData.receives.includes("ring")
                             icon.name: row.ring?.on ? "media-playback-stop" : "notifications"
                             text: row.ring?.on ? i18n("Stop ringing %1", row.modelData.name) : i18n("Ring %1", row.modelData.name)
                             display: PC.ToolButton.IconOnly
@@ -230,10 +239,12 @@ PlasmoidItem {
                         Layout.fillWidth: true
                         icon.name: "document-send"
                         text: i18n("Send to all")
-                        onClicked: root.choose(selo.devices.map(d => d.id), i18n("all devices"))
+                        enabled: selo.fileTargets.length > 1
+                        onClicked: root.choose(selo.fileTargets, i18n("all devices"))
                     }
                     PC.ToolButton {
                         icon.name: "edit-paste"
+                        visible: selo.devices.some(d => d.receives.includes("clipboard") || d.receives.includes("clipboard_image"))
                         text: i18n("Send clipboard to all devices")
                         display: PC.ToolButton.IconOnly
                         PC.ToolTip.text: text

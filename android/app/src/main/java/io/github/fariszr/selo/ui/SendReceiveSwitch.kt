@@ -10,6 +10,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import io.github.fariszr.selo.R
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -29,13 +31,13 @@ internal fun SendReceiveSwitch(
             onCheckedChange = { onSelect(true) },
             shapes = ButtonGroupDefaults.connectedLeadingButtonShapes(),
             modifier = Modifier.weight(1f),
-        ) { Text("Send") }
+        ) { Text(stringResource(R.string.send)) }
         ToggleButton(
             enabled = enabled,
             checked = !sending,
             onCheckedChange = { onSelect(false) },
             shapes = ButtonGroupDefaults.connectedTrailingButtonShapes(),
             modifier = Modifier.weight(1f),
-        ) { Text("Receive") }
+        ) { Text(stringResource(R.string.receive)) }
     }
 }

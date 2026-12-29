@@ -258,8 +258,9 @@ impl CliClient for Linux<'_> {
         let mut rings = self.call(self.proxy.device_rings()).unwrap_or_default();
         Ok(devices
             .into_iter()
-            .map(|(id, name, kind, connected)| CliDevice {
+            .map(|(id, name, kind, connected, receives)| CliDevice {
                 version_note: notes.remove(&id).unwrap_or_default(),
+                receives,
                 battery: batteries
                     .remove(&id)
                     .map(|(percent, charging)| CliBattery { percent, charging }),

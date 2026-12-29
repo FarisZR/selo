@@ -6,7 +6,8 @@ struct Snapshot {
     var devices: [Device] = []
     var transfers: [Transfer] = []
     var features = Features(clipboard: true, notifications: true, calls: true)
-    var pendingShare = false
+    var pendingContent: Set<String> = []
+    var pendingShare: Bool { !pendingContent.isEmpty }
     var batteryWanted = false
 }
 
@@ -24,7 +25,7 @@ actor Session {
         try Task.checkCancellation()
         if engine != nil { return true }
         let fd = open(root.appendingPathComponent("session.lock").path, O_CREAT | O_RDWR, 0o600)
-        guard fd >= 0 else { throw Problem("Couldn’t open Selo’s storage.") }
+        guard fd >= 0 else { throw Problem(localized("Couldn’t open Selo’s storage.")) }
         guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
             close(fd)
             return false
@@ -36,7 +37,7 @@ actor Session {
             let client = try Selo.start(dataDir: root.path, downloadDir: log.inbox.path,
                                         defaultName: tablet ? "iPad" : "iPhone",
                                         kind: tablet ? .tablet : .phone,
-                                        receives: ["file", "text", "clipboard", "clipboard_image", "notification", "call", "battery"],
+                                        receives: ["file", "text", "clipboard", "clipboard_image", "notification", "notification_dismiss", "call", "ringing", "battery"],
                                         listener: events)
             lock = fd
             engine = client
@@ -50,7 +51,7 @@ actor Session {
     }
 
     func run<T>(_ operation: @Sendable (Selo) throws -> T) throws -> T {
-        guard let engine else { throw Problem("Open Selo and try again.") }
+        guard let engine else { throw Problem(localized("Open Selo and try again.")) }
         return try operation(engine)
     }
 
@@ -60,9 +61,11 @@ actor Session {
         let cache = root.appendingPathComponent("Devices.json")
         let data = try JSONEncoder().encode(devices.map(Destination.init))
         if (try? Data(contentsOf: cache)) != data { try data.write(to: cache, options: .atomic) }
-        let unaddressed = try Outbox.pending(in: root).contains { $0.1.devices.isEmpty }
+        let unaddressed = try Outbox.pending(in: root).compactMap { _, request in
+            request.devices.isEmpty ? request.capability : nil
+        }
         return Snapshot(name: engine.name(), relay: engine.relayUrl(), devices: devices, transfers: try transfers(),
-                        features: engine.features(), pendingShare: unaddressed, batteryWanted: engine.batteryWanted())
+                        features: engine.features(), pendingContent: Set(unaddressed), batteryWanted: engine.batteryWanted())
     }
 
     func transfers() throws -> [Transfer] {
@@ -76,7 +79,7 @@ actor Session {
     }
 
     func sendOnce(link: String, files: [URL], text: String?) throws -> String {
-        guard let engine else { throw Problem("Open Selo and try again.") }
+        guard let engine else { throw Problem(localized("Open Selo and try again.")) }
         var opened: [OpenFile] = []
         #if os(iOS)
         let scoped = files.filter { $0.startAccessingSecurityScopedResource() }
@@ -94,7 +97,7 @@ actor Session {
                 #else
                 fd = open(url.path, O_RDONLY | O_NOFOLLOW)
                 #endif
-                guard fd >= 0 else { throw Problem("Couldn’t open \(url.lastPathComponent).") }
+                guard fd >= 0 else { throw Problem(localized("Couldn’t open {0}.", url.lastPathComponent)) }
                 opened.append(OpenFile(fd: fd, name: url.lastPathComponent))
             }
         } catch {
@@ -126,18 +129,21 @@ actor Session {
             } else if let text, !text.isEmpty {
                 return try client.sendTextMany(devices: devices, text: text)
             } else {
-                throw Problem("Choose something to send.")
+                throw Problem(localized("Choose something to send."))
             }
         }
         box.discard()
         return ids
     }
 
-    func drain(to chosen: [String]? = nil) throws {
+    func drain(to chosen: [Device] = []) throws {
         guard let root = history?.root else { return }
         var firstError: Error?
         for (box, request) in try Outbox.pending(in: root) {
-            let targets = request.devices.isEmpty ? (chosen ?? []) : request.devices
+            // Deferred shares may contain several different kinds of content.
+            let targets = request.devices.isEmpty
+                ? chosen.filter { $0.receives.contains(request.capability) }.map(\.id)
+                : request.devices
             guard !targets.isEmpty else { continue }
             do { try submit(box, devices: targets, text: request.text) }
             catch {

@@ -18,7 +18,17 @@ import io.github.fariszr.selo.engine.Features
 private const val SHORTCUTS_TAG = "SeloShortcuts"
 
 object Shortcuts {
-    const val SHARE_CATEGORY = "io.github.fariszr.selo.category.SHARE_TARGET"
+    internal enum class Target(val category: String) {
+        File("io.github.fariszr.selo.category.SHARE_TARGET"),
+        Text("io.github.fariszr.selo.category.SHARE_TEXT"),
+    }
+
+    internal fun target(receives: List<String>): Target? = when {
+        "file" in receives -> Target.File
+        "text" in receives -> Target.Text
+        else -> null
+    }
+
     const val ACTION_SEND_TO_DEVICE = "io.github.fariszr.selo.action.SEND_TO_DEVICE"
     const val EXTRA_DEVICE_ID = "io.github.fariszr.selo.extra.DEVICE_ID"
 
@@ -26,6 +36,7 @@ object Shortcuts {
         val id: String,
         val name: String,
         val kind: DeviceKind,
+        val target: Target,
     )
 
     private val lock = Any()
@@ -34,20 +45,24 @@ object Shortcuts {
     fun update(context: Context, devices: List<Device>) {
         val app = context.applicationContext
         val max = ShortcutManagerCompat.getMaxShortcutCountPerActivity(app).coerceAtLeast(4)
-        val keep = devices.take(max)
-        val nextKeys = keep.map { DeviceKey(it.id, it.name.ifBlank { "Device" }, it.kind) }
+        fun keys(devices: List<Device>) = devices.mapNotNull { device ->
+            val target = target(device.receives) ?: return@mapNotNull null
+            val label = device.name.ifBlank { app.getString(R.string.device_fallback) }
+            DeviceKey(device.id, label, device.kind, target)
+        }.take(max)
+        val nextKeys = keys(devices)
 
         synchronized(lock) {
-            // Skip ShortcutManager calls on connect/disconnect when (id, name, kind) did not change.
+            // Connecting and disconnecting alone leave the shortcuts unchanged.
             if (nextKeys == lastSynced) return
 
             val existing = ShortcutManagerCompat.getDynamicShortcuts(app)
             if (lastSynced == null) {
-                val existingPairs = existing.map { it.id to it.shortLabel.toString() }
-                val nextPairs = nextKeys.map { it.id to it.name }
-                val cachedKeys = Core.readDeviceCache(app).take(max)
-                    .map { DeviceKey(it.id, it.name.ifBlank { "Device" }, it.kind) }
-                if (existingPairs == nextPairs && cachedKeys == nextKeys) {
+                val current = existing.size == nextKeys.size && existing.zip(nextKeys).all { (shortcut, key) ->
+                    shortcut.id == key.id && shortcut.shortLabel.toString() == key.name &&
+                        key.target.category in shortcut.categories.orEmpty()
+                }
+                if (current && keys(Core.readDeviceCache(app)) == nextKeys) {
                     lastSynced = nextKeys
                     return
                 }
@@ -60,8 +75,8 @@ object Shortcuts {
                 ShortcutManagerCompat.removeLongLivedShortcuts(app, removed)
             }
 
-            val shortcuts = keep.mapIndexed { index, device ->
-                val label = device.name.ifBlank { "Device" }
+            val shortcuts = nextKeys.mapIndexed { index, device ->
+                val label = device.name
                 val intent = Intent(app, MainActivity::class.java).apply {
                     action = ACTION_SEND_TO_DEVICE
                     putExtra(EXTRA_DEVICE_ID, device.id)
@@ -69,7 +84,7 @@ object Shortcuts {
                 ShortcutInfoCompat.Builder(app, device.id)
                     .setShortLabel(label)
                     .setLongLabel(label)
-                    .setCategories(setOf(SHARE_CATEGORY))
+                    .setCategories(setOf(device.target.category))
                     .setLongLived(true)
                     .setRank(index)
                     .setPerson(
@@ -82,9 +97,10 @@ object Shortcuts {
                     .setIntent(intent)
                     .build()
             }
-            ShortcutManagerCompat.setDynamicShortcuts(app, shortcuts)
-            lastSynced = nextKeys
-            Log.d(SHORTCUTS_TAG, "Updated ${shortcuts.size} dynamic shortcuts")
+            if (ShortcutManagerCompat.setDynamicShortcuts(app, shortcuts)) {
+                lastSynced = nextKeys
+                Log.d(SHORTCUTS_TAG, "Updated ${shortcuts.size} dynamic shortcuts")
+            }
         }
     }
 
@@ -108,7 +124,7 @@ object Shortcuts {
                 connected = false,
                 versionNote = "",
                 share = Features(clipboard = true, notifications = true, calls = true),
-                receives = Core.BASIC_CONTENT, // Until the engine knows better.
+                receives = emptyList(),
             )
         }
     }

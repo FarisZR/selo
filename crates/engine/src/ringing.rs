@@ -17,7 +17,7 @@ use crate::{
     Engine, Event, RingEvent, RingStatus,
     continuity::{Parcel, Refused, now_ms},
     engine::{Inner, new_id},
-    proto::{Msg, WakePayload, clamp, content},
+    proto::{Msg, RingRequest, WakePayload, clamp, content},
     wake::Urgency,
 };
 
@@ -28,7 +28,7 @@ const ANSWER_TIMEOUT: Duration = Duration::from_secs(60);
 const RING_TIMEOUT: Duration = Duration::from_secs(5 * 60 + 30);
 /// How long the outcome stays visible.
 const NOTE_TIMEOUT: Duration = Duration::from_secs(60);
-/// A push service may deliver late. By then nobody is listening for the sound.
+/// A push or queued request may arrive long after the search is over.
 const MAX_AGE_MS: u64 = 2 * 60 * 1000;
 
 const NO_ANSWER: &str = "Could not ring. It may be off or offline.";
@@ -81,8 +81,8 @@ impl Engine {
     /// Makes `peer` ring until someone stops it, here with `on` false or
     /// there. Returns at once; [`crate::Peer::ring`] tells how it goes.
     pub fn ring(&self, peer: EndpointId, on: bool) -> Result<()> {
+        self.inner.check_takes(&[peer], content::RING)?;
         let id = if on {
-            self.inner.check_takes(&[peer], content::RING)?;
             let id = new_id();
             self.inner.track_ring(peer, |_, _| {
                 Some((id.clone(), Phase::Waiting, "Asking it to ring".into()))
@@ -100,18 +100,17 @@ impl Engine {
             self.inner.emit(Event::PeersChanged);
             id
         };
-        let timestamp_ms = now_ms();
+        let body = RingRequest {
+            id: id.clone(),
+            on,
+            timestamp_ms: now_ms(),
+        };
         let parcel = Parcel {
-            msg: Msg::Ring {
-                id: id.clone(),
-                on,
-                timestamp_ms,
-            },
+            image_ms: None,
+            msg: Msg::data(content::RING, &body),
             push: Some(WakePayload::Ring {
                 from_name: self.name(),
-                id: id.clone(),
-                on,
-                timestamp_ms,
+                body,
             }),
             urgency: Urgency::High,
             insist: true,
@@ -125,6 +124,7 @@ impl Engine {
                 if inner.live(&peer).is_some()
                     && let Some(payload) = &parcel.push
                     && let Some(body) = inner.inline(payload).await
+                    && inner.can_push(peer, payload)
                 {
                     let topic = payload.topic();
                     inner.push_body(peer, &body, parcel.urgency, topic).await;
@@ -143,7 +143,13 @@ impl Engine {
     /// Tells `peer` that the ringing it asked for as `id` started or stopped
     /// here, or why it cannot. For the client that got [`Event::Ring`].
     pub fn report_ring(&self, peer: EndpointId, id: String, on: bool, problem: Option<String>) {
-        let msg = Msg::Ringing { id, on, problem };
+        if self.inner.check_takes(&[peer], content::RINGING).is_err() {
+            return;
+        }
+        let msg = Msg::data(
+            content::RINGING,
+            &crate::proto::RingReport { id, on, problem },
+        );
         let (inner, pending) = (self.inner.clone(), self.inner.pending());
         tokio::spawn(async move {
             let _pending = pending;
@@ -315,8 +321,8 @@ impl Inner {
     }
 }
 
-/// Whether a push that asks to ring is recent enough to follow. Stopping
-/// never does harm.
+/// Only delayed delivery needs a wall-clock check. Two live devices may
+/// disagree on the time, and stopping is never too late.
 pub(crate) fn is_current(on: bool, timestamp_ms: u64) -> bool {
     !on || now_ms().abs_diff(timestamp_ms) <= MAX_AGE_MS
 }
@@ -371,7 +377,7 @@ mod tests {
     async fn ringable() -> (Engine, Engine, tempfile::TempDir) {
         let (phone, laptop, home) = paired_engines(DeviceKind::Laptop).await;
         phone.inner.link(laptop.id(), false).await.unwrap();
-        phone.set_receivable(&[content::RING], true);
+        phone.set_receivable(&[content::RING], true).unwrap();
         until("the phone lists it", || lists_ring(&laptop)).await;
         (phone, laptop, home)
     }
@@ -436,7 +442,7 @@ mod tests {
         until("the refusal shows", || note(&laptop) == refused).await;
         receivable.lock().unwrap().insert(content::RING.into());
 
-        phone.set_receivable(&[content::RING], false);
+        phone.set_receivable(&[content::RING], false).unwrap();
         until("the phone no longer lists it", || !lists_ring(&laptop)).await;
         let error = laptop.ring(phone.id(), true).unwrap_err().to_string();
         assert_eq!(error, "A can’t ring right now");
@@ -506,15 +512,89 @@ mod tests {
         laptop.shutdown().await;
     }
 
+    #[tokio::test]
+    async fn withdrawing_ring_keeps_the_request_until_the_final_report() {
+        let (phone, laptop, _home) = ringable().await;
+        let mut events = phone.events();
+        laptop.ring(phone.id(), true).unwrap();
+        let ring = next_ring(&mut events).await;
+        phone.report_ring(ring.peer, ring.id.clone(), true, None);
+        until("it rings", || note(&laptop).2 == "Ringing").await;
+
+        phone.set_receivable(&[content::RING], false).unwrap();
+        until("ring was withdrawn", || !lists_ring(&laptop)).await;
+        assert!(laptop.ring(phone.id(), false).is_err());
+        assert_eq!(note(&laptop), (true, false, "Ringing".into()));
+
+        phone.report_ring(ring.peer, ring.id, false, None);
+        until("the final report arrived", || {
+            note(&laptop) == (false, false, "Stopped ringing".into())
+        })
+        .await;
+        phone.shutdown().await;
+        laptop.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn live_ringing_tolerates_clock_skew() {
+        let (phone, laptop, _home) = ringable().await;
+        let mut events = phone.events();
+        let skew = 3 * 60 * 1000;
+        for timestamp_ms in [now_ms() - skew, now_ms() + skew] {
+            let id = new_id();
+            let body = json!({"id": id, "on": true, "timestamp_ms": timestamp_ms});
+            laptop
+                .send_live(phone.id(), content::RING, body.to_string().as_bytes())
+                .await
+                .unwrap();
+            let ring = next_ring(&mut events).await;
+            assert!(ring.on);
+            assert_eq!(ring.id, id);
+        }
+        phone.shutdown().await;
+        laptop.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn delayed_delivery_cannot_start_ringing() {
+        let (phone, laptop, _home) = ringable().await;
+        let mut events = phone.events();
+        let body = br#"{"id":"r1","on":true,"timestamp_ms":1}"#;
+        let job = laptop.send_data(phone.id(), content::RING, body).unwrap();
+        until("expired request refused", || {
+            laptop
+                .transfers()
+                .iter()
+                .any(|t| t.id == job && t.phase == crate::Phase::Failed)
+        })
+        .await;
+        while let Ok(event) = events.try_recv() {
+            assert!(!matches!(event, Event::Ring(_)));
+        }
+        phone.shutdown().await;
+        laptop.shutdown().await;
+    }
+
     #[test]
     fn an_old_push_does_not_ring() {
         let from = iroh::SecretKey::from_bytes(&[7; 32]).public();
         let ring = [content::RING.to_owned()];
         let push = |receives: &[String], on: bool, timestamp_ms: u64| {
-            let push = json!({"from": {"id": from, "addrs": []}, "payload": {
-                "kind": "ring", "from_name": "Laptop", "id": "r1", "on": on,
-                "timestamp_ms": timestamp_ms,
-            }});
+            let payload = WakePayload::Ring {
+                from_name: "Laptop".into(),
+                body: RingRequest {
+                    id: "r1".into(),
+                    on,
+                    timestamp_ms,
+                },
+            };
+            assert_eq!(
+                payload.topic(),
+                if on { "selo-ring" } else { "selo-ring-stop" }
+            );
+            let push = json!({"from": {"id": from, "addrs": []}, "payload": payload});
+            assert_eq!(push["payload"]["capability"], content::RING);
+            assert_eq!(push["payload"]["body"]["on"], on);
             let mut event = None;
             let body = push.to_string();
             let known = |id| id == from;

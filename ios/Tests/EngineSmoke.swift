@@ -34,7 +34,7 @@ struct EngineSmoke {
         let b = try Selo.start(dataDir: root.appendingPathComponent("b").path,
                                downloadDir: root.appendingPathComponent("b/downloads").path,
                                defaultName: "Desktop", kind: .desktop,
-                               receives: ["file", "text", "clipboard", "clipboard_image", "notification", "call"],
+                               receives: ["file", "text", "clipboard", "clipboard_image", "notification", "notification_dismiss", "call", "ringing"],
                                listener: Events { update in
             switch update {
             case .transfer(let item) where item.incoming && item.phase == .done: received.signal()
@@ -96,7 +96,14 @@ struct EngineSmoke {
         let remaining = try Outbox.pending(in: home)
         precondition(remaining.count == 1 && remaining[0].1.devices.isEmpty)
         precondition(received.wait(timeout: .now() + 20) == .success)
-        try await share.drain(to: [peer.id])
+        let retry = try await share.snapshot()
+        precondition(retry.pendingContent == ["text"])
+        let reader = Device(id: "reader", name: "Reader", kind: .tablet, connected: true,
+                            versionNote: "", share: sharing, receives: ["org.example.reader.progress.v1"])
+        try await share.drain(to: [reader])
+        let skipped = try Outbox.pending(in: home)
+        precondition(skipped.count == 1 && skipped[0].1.text == "Resend me")
+        try await share.drain(to: [reader, peer])
         let drained = try Outbox.pending(in: home)
         precondition(drained.isEmpty)
         precondition(received.wait(timeout: .now() + 20) == .success)

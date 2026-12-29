@@ -31,7 +31,7 @@ private struct SendSheet: View {
                 } else if queued {
                     Label("Open Selo to finish sending.", systemImage: "clock")
                 } else if box == nil || sending {
-                    ProgressView(sending ? "Sending" : "Preparing")
+                    ProgressView(sending ? localized("Sending") : localized("Preparing"))
                 } else if devices.isEmpty {
                     Text("Save these items, then open Selo to pair a device and send them.")
                     Button("Save for pairing") { send([]) }
@@ -49,7 +49,7 @@ private struct SendSheet: View {
             .navigationTitle("Send with Selo")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(queued ? "Done" : "Cancel") {
+                    Button(queued ? localized("Done") : localized("Cancel")) {
                         box?.discard()
                         complete()
                     }.disabled(sending)
@@ -85,7 +85,7 @@ private struct SendSheet: View {
                 let value = parts.joined(separator: "\n")
                 let paths = (try? staging.files()) ?? []
                 if paths.isEmpty {
-                    guard !value.isEmpty else { throw Problem("Nothing to send.") }
+                    guard !value.isEmpty else { throw Problem(localized("Nothing to send.")) }
                     summary = value
                     text = value
                 } else {
@@ -95,8 +95,10 @@ private struct SendSheet: View {
                         try value.write(to: dir.appendingPathComponent("Message.txt"), atomically: true, encoding: .utf8)
                     }
                     let count = paths.count + (value.isEmpty ? 0 : 1)
-                    summary = count == 1 ? URL(fileURLWithPath: paths[0]).lastPathComponent : "\(count) files"
+                    summary = count == 1 ? URL(fileURLWithPath: paths[0]).lastPathComponent : localized("{0} files", count)
                 }
+                let content = paths.isEmpty ? "text" : "file"
+                devices = devices.filter { $0.receives?.contains(content) == true }
                 try Task.checkCancellation()
                 box = staging
             } catch { staging.discard(); throw error }

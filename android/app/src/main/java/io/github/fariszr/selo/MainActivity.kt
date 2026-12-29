@@ -37,10 +37,8 @@ import io.github.fariszr.selo.ui.SetupSheet
 import io.github.fariszr.selo.ui.inspectSetupState
 import io.github.fariszr.selo.ui.isSetupShown
 import io.github.fariszr.selo.ui.markSetupShown
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private var lease: Core.Lease? = null
@@ -50,18 +48,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private data class PendingShare(
-        val uris: List<Uri>,
-        val text: String?,
-    )
-
     private var showPairing by mutableStateOf(false)
     private var showSettings by mutableStateOf(false)
     private var showSetup by mutableStateOf(false)
     private var receiveLink by mutableStateOf<String?>(null)
     private var pendingDeepLink by mutableStateOf<String?>(null)
     private var pendingShortcutDeviceId by mutableStateOf<String?>(null)
-    private var pendingShare by mutableStateOf<PendingShare?>(null)
+    private var pendingShare by mutableStateOf<SharedItems?>(null)
 
     @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -106,36 +99,8 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                fun sendPendingShareIfAny(device: Device) {
-                    val share = pendingShare ?: return
-                    pendingShare = null
-                    scope.launch {
-                        val result = withContext(Dispatchers.IO) {
-                            runCatching {
-                                if (share.uris.isNotEmpty()) {
-                                    val safeUris = share.uris.filter {
-                                        Core.isAllowedExternalUri(this@MainActivity, it)
-                                    }
-                                    val files = Core.openFilesFromUris(this@MainActivity, safeUris)
-                                    if (files.isEmpty()) error("Could not read shared files")
-                                    core.sendFiles(device.id, files, device.name)
-                                } else if (!share.text.isNullOrEmpty()) {
-                                    core.sendText(device.id, share.text, device.name)
-                                }
-                            }
-                        }
-                        result.onSuccess {
-                            Toast.makeText(
-                                this@MainActivity,
-                                "Sending to ${device.name}",
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        }.onFailure { err ->
-                            val msg = Core.readableError(err)
-                            Notifications.showSendFailed(this@MainActivity, device.name, msg)
-                            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
-                        }
-                    }
+                fun send(items: SharedItems, device: Device, fromPicker: Boolean = false) {
+                    scope.launch { items.send(this@MainActivity, listOf(device), fromPicker) }
                 }
 
                 val filePicker = rememberLauncherForActivityResult(
@@ -144,26 +109,7 @@ class MainActivity : ComponentActivity() {
                     val target = pickTargetDevice
                     pickTargetDevice = null
                     if (target == null || uris.isEmpty()) return@rememberLauncherForActivityResult
-                    scope.launch {
-                        val result = withContext(Dispatchers.IO) {
-                            runCatching {
-                                val files = Core.openFilesFromUris(this@MainActivity, uris)
-                                if (files.isEmpty()) error("Could not read selected files")
-                                core.sendFiles(target.id, files, target.name)
-                            }
-                        }
-                        result.onSuccess {
-                            Toast.makeText(
-                                this@MainActivity,
-                                "Sending to ${target.name}",
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        }.onFailure { err ->
-                            val msg = Core.readableError(err)
-                            Notifications.showSendFailed(this@MainActivity, target.name, msg)
-                            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
-                        }
-                    }
+                    send(SharedItems(uris), target, fromPicker = true)
                 }
 
                 // Register for push when the app is opened with at least one paired device.
@@ -176,15 +122,6 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // Launcher long-press on a device shortcut opens the file picker for that device.
-                LaunchedEffect(pendingShortcutDeviceId, devices) {
-                    val id = pendingShortcutDeviceId ?: return@LaunchedEffect
-                    val device = devices.firstOrNull { it.id == id } ?: return@LaunchedEffect
-                    pendingShortcutDeviceId = null
-                    pickTargetDevice = device
-                    filePicker.launch("*/*")
-                }
-
                 RequestLocalNetwork(showPairing || pendingDeepLink != null)
                 if (showPairing) {
                     PairingScreen(
@@ -193,7 +130,8 @@ class MainActivity : ComponentActivity() {
                         onPairedDone = { device ->
                             val wasFirst = devices.size <= 1
                             showPairing = false
-                            sendPendingShareIfAny(device)
+                            pendingShare?.let { send(it, device) }
+                            pendingShare = null
                             if (wasFirst) {
                                 maybeShowSetup()
                             }
@@ -208,10 +146,12 @@ class MainActivity : ComponentActivity() {
                     MainScreen(
                         receiveLink = receiveLink,
                         onLinkHandled = { receiveLink = null },
+                        shortcutDeviceId = pendingShortcutDeviceId,
+                        onShortcutHandled = { pendingShortcutDeviceId = null },
                         devices = devices,
                         transfers = transfers,
                         missingPermissionsSummary = if (!setupDismissed && missingItems.isNotEmpty()) {
-                            missingItems.joinToString(", ")
+                            missingItems.joinToString(", ") { getString(it) }
                         } else {
                             null
                         },
@@ -224,14 +164,7 @@ class MainActivity : ComponentActivity() {
                             pickTargetDevice = device
                             filePicker.launch("*/*")
                         },
-                        onSendText = { device, text ->
-                            core.sendText(device.id, text, device.name)
-                            Toast.makeText(
-                                this@MainActivity,
-                                "Sending to ${device.name}",
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        },
+                        onSendText = { device, text -> send(SharedItems(text = text), device) },
                         onSendClipboard = { device ->
                             val status = ClipboardSync.readAndPushStatus(
                                 this@MainActivity,
@@ -243,16 +176,16 @@ class MainActivity : ComponentActivity() {
                                     runOnUiThread {
                                         Toast.makeText(
                                             this@MainActivity,
-                                            if (ok) "Clipboard sent to ${device.name}" else "Could not send clipboard",
+                                            if (ok) getString(R.string.clipboard_sent_to, device.name) else getString(R.string.could_not_send_clipboard),
                                             Toast.LENGTH_SHORT,
                                         ).show()
                                     }
                                 },
                             )
                             val msg = if (status == ClipboardSync.ReadStatus.Sent) {
-                                "Sending clipboard to ${device.name}..."
+                                getString(R.string.sending_clipboard_to, device.name)
                             } else {
-                                status.message
+                                getString(status.message)
                             }
                             Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
                         },
@@ -266,7 +199,7 @@ class MainActivity : ComponentActivity() {
                                     runOnUiThread {
                                         Toast.makeText(
                                             this@MainActivity,
-                                            if (ok) "Clipboard sent" else "Could not send clipboard",
+                                            if (ok) getString(R.string.clipboard_sent) else getString(R.string.could_not_send_clipboard),
                                             Toast.LENGTH_SHORT,
                                         ).show()
                                     }
@@ -287,7 +220,7 @@ class MainActivity : ComponentActivity() {
                                     .onFailure {
                                         Toast.makeText(
                                             this@MainActivity,
-                                            it.message ?: "Could not update sharing settings",
+                                            it.message ?: getString(R.string.could_not_update_sharing_settings),
                                             Toast.LENGTH_SHORT,
                                         ).show()
                                     }
@@ -299,7 +232,7 @@ class MainActivity : ComponentActivity() {
                                     .onFailure {
                                         Toast.makeText(
                                             this@MainActivity,
-                                            it.message ?: "Could not remove device",
+                                            it.message ?: getString(R.string.could_not_remove_device),
                                             Toast.LENGTH_SHORT,
                                         ).show()
                                     }
@@ -356,12 +289,12 @@ class MainActivity : ComponentActivity() {
                                 deepLinkError = null
                             }
                         },
-                        title = { Text("Pair with this device?") },
+                        title = { Text(getString(R.string.pair_with_this_device)) },
                         text = {
                             when {
                                 deepLinkPairing -> LoadingIndicator()
                                 deepLinkError != null -> Text(deepLinkError.orEmpty())
-                                else -> Text("It joins your network, and files between your devices arrive without asking.")
+                                else -> Text(getString(R.string.it_joins_your_network_and_files))
                             }
                         },
                         confirmButton = {
@@ -384,7 +317,7 @@ class MainActivity : ComponentActivity() {
                                                     pendingDeepLink = null
                                                     Toast.makeText(
                                                         this@MainActivity,
-                                                        "Paired with ${paired.name}",
+                                                        getString(R.string.paired_with, paired.name),
                                                         Toast.LENGTH_SHORT,
                                                     ).show()
                                                     if (hadNone) {
@@ -393,12 +326,12 @@ class MainActivity : ComponentActivity() {
                                                 }
                                                 .onFailure { err ->
                                                     deepLinkPairing = false
-                                                    deepLinkError = err.message ?: "Could not pair"
+                                                    deepLinkError = err.message ?: getString(R.string.could_not_pair)
                                                 }
                                         }
                                     },
                                 ) {
-                                    Text("Pair")
+                                    Text(getString(R.string.pair))
                                 }
                             }
                         },
@@ -410,7 +343,7 @@ class MainActivity : ComponentActivity() {
                                         deepLinkError = null
                                     },
                                 ) {
-                                    Text("Cancel")
+                                    Text(getString(R.string.cancel))
                                 }
                             }
                         },
@@ -490,10 +423,8 @@ class MainActivity : ComponentActivity() {
                     Uri::class.java,
                 ).orEmpty()
                 val text = intent.getStringExtra(EXTRA_SHARE_TEXT)
-                if (uris.isNotEmpty() || !text.isNullOrEmpty()) {
-                    pendingShare = PendingShare(uris = uris, text = text)
-                    showPairing = true
-                }
+                pendingShare = incomingShare(uris, text) ?: return
+                showPairing = true
             }
         }
     }

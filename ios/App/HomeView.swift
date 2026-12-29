@@ -2,6 +2,10 @@ import QuickLook
 import SwiftUI
 import UniformTypeIdentifiers
 
+extension Device {
+    var takesClipboard: Bool { receives.contains("clipboard") || receives.contains("clipboard_image") }
+}
+
 struct HomeView: View {
     @ObservedObject var client: Client
     @Environment(\.openURL) private var openURL
@@ -73,7 +77,7 @@ struct HomeView: View {
             Button("Pair") { client.pair(link) }
             Button("Cancel", role: .cancel) {}
         } message: { _ in Text("Pair only your own devices. They can send files without asking.") }
-        .alert("Remove \(client.remove?.name ?? "device")?", isPresented: Binding(
+        .alert(localized("Remove {0}?", client.remove?.name ?? localized("device")), isPresented: Binding(
             get: { client.remove != nil }, set: { if !$0 { client.remove = nil } }),
             presenting: client.remove) { device in
             Button("Remove", role: .destructive) { client.perform { try $0.unpair(device: device.id) } }
@@ -119,7 +123,7 @@ struct HomeView: View {
     private var actions: some View {
         GlassEffectContainer(spacing: 12) {
             HStack(spacing: 12) {
-                if !devices.isEmpty {
+                if devices.contains(where: \.takesClipboard) {
                     Button { client.sendClipboard() } label: {
                         Label("Clipboard", systemImage: "doc.on.clipboard").fontWeight(.medium)
                     }
@@ -150,7 +154,9 @@ struct HomeView: View {
                     Text("Devices")
                 } footer: {
                     if client.importing { ProgressView("Preparing files") }
-                    else if transfers.isEmpty { Text("Tap a device to send files.") }
+                    else if transfers.isEmpty && !client.state.pendingShare && devices.contains(where: { $0.receives.contains("file") }) {
+                        Text("Tap a device to send files.")
+                    }
                 }
                 .disabled(client.importing)
             }
@@ -177,9 +183,14 @@ struct HomeView: View {
 
     private func destination(_ targets: [Device]) -> some View {
         let one = targets.count == 1 ? targets.first : nil
-        let name = one?.name ?? "All devices"
+        let name = one?.name ?? localized("All devices")
+        let files = targets.filter { $0.receives.contains("file") }
+        let texts = targets.filter { $0.receives.contains("text") }
+        let primary = client.state.pendingShare
+            ? targets.filter { !client.state.pendingContent.isDisjoint(with: $0.receives) }
+            : files
         return HStack {
-            Button { client.pick(targets) } label: {
+            Button { client.pick(primary) } label: {
                 HStack(spacing: 14) {
                     Image(systemName: one.map { Destination($0).symbol } ?? "laptopcomputer.and.iphone")
                         .font(.system(size: 23, weight: .medium))
@@ -191,9 +202,9 @@ struct HomeView: View {
                         HStack(spacing: 5) {
                             if let one {
                                 Circle().fill(one.connected ? Color.green : Color.secondary).frame(width: 7, height: 7)
-                                Text(one.connected ? "Connected" : "Offline")
+                                Text(one.connected ? localized("Connected") : localized("Offline"))
                                 if let battery = one.battery { BatteryLevel(battery: battery) }
-                            } else { Text("\(targets.count) devices") }
+                            } else { Text(localized("{0} devices", targets.count)) }
                         }
                         .font(.subheadline).foregroundStyle(.secondary)
                         if let one, !one.versionNote.isEmpty {
@@ -208,17 +219,24 @@ struct HomeView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .disabled(primary.isEmpty)
             .accessibilityHint("Choose files to send")
             Menu {
-                Button("Send files", systemImage: "folder") { client.pick(targets) }
-                Button("Send photos or videos", systemImage: "photo.on.rectangle") { client.sheet = .photos(targets) }
-                Button("Send text", systemImage: "text.bubble") { client.sheet = .text(targets) }
-                Button("Send clipboard", systemImage: "doc.on.clipboard") { client.sendClipboard(to: one == nil ? nil : targets) }
-                    .disabled(client.sendingClipboard)
+                if !files.isEmpty {
+                    Button("Send files", systemImage: "folder") { client.picker = files }
+                    Button("Send photos or videos", systemImage: "photo.on.rectangle") { client.sheet = .photos(files) }
+                }
+                if !texts.isEmpty {
+                    Button("Send text", systemImage: "text.bubble") { client.sheet = .text(texts) }
+                }
+                if targets.contains(where: \.takesClipboard) {
+                    Button("Send clipboard", systemImage: "doc.on.clipboard") { client.sendClipboard(to: one) }
+                        .disabled(client.sendingClipboard)
+                }
                 if let one {
                     let ringing = one.ring?.on == true
-                    if ringing || one.receives.contains("ring") {
-                        Button(ringing ? "Stop ringing" : "Ring", systemImage: ringing ? "bell.slash" : "bell") {
+                    if one.receives.contains("ring") {
+                        Button(ringing ? localized("Stop ringing") : localized("Ring"), systemImage: ringing ? "bell.slash" : "bell") {
                             client.perform { try $0.ring(device: one.id, on: !ringing) }
                         }
                     }
@@ -230,7 +248,7 @@ struct HomeView: View {
                 Image(systemName: "ellipsis.circle").font(.title2).frame(width: 44, height: 44)
                     .foregroundStyle(.secondary)
             }
-            .accessibilityLabel("Options for \(name)")
+            .accessibilityLabel(localized("Options for {0}", name))
         }
         .padding(.vertical, 5)
     }
@@ -238,7 +256,7 @@ struct HomeView: View {
     private func open(_ item: Transfer) {
         if item.phase == .done && item.incoming {
             if let url = item.webURL { openURL(url); return }
-            if let text = item.text { client.copy(text); client.message("Copied"); return }
+            if let text = item.text { client.copy(text); client.message(localized("Copied")); return }
             if item.saved.count == 1, let path = item.saved.first, FileManager.default.fileExists(atPath: path) {
                 let url = URL(fileURLWithPath: path)
                 if QLPreviewController.canPreview(url as NSURL) { previewFile = url; return }
@@ -259,7 +277,7 @@ struct BatteryLevel: View {
             Text(verbatim: "\(battery.percent)%")
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Battery \(battery.percent)%" + (battery.charging ? ", charging" : ""))
+        .accessibilityLabel(localized(battery.charging ? "Battery {0}%, charging" : "Battery {0}%", battery.percent))
     }
 }
 

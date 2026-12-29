@@ -22,31 +22,31 @@ internal fun deviceIconRes(kind: DeviceKind): Int = when (kind) {
     DeviceKind.DESKTOP -> R.drawable.ic_device_desktop
 }
 
-internal fun deviceKindLabel(kind: DeviceKind): String = when (kind) {
-    DeviceKind.PHONE -> "Phone"
-    DeviceKind.TABLET -> "Tablet"
-    DeviceKind.LAPTOP -> "Laptop"
-    DeviceKind.DESKTOP -> "Desktop"
+internal fun deviceKindLabel(kind: DeviceKind): Int = when (kind) {
+    DeviceKind.PHONE -> R.string.phone
+    DeviceKind.TABLET -> R.string.tablet
+    DeviceKind.LAPTOP -> R.string.laptop
+    DeviceKind.DESKTOP -> R.string.desktop
 }
 
-internal fun transferTitle(transfer: Transfer): String {
+internal fun transferTitle(context: Context, transfer: Transfer): String {
     val text = transfer.text
     if (text != null && transfer.fileCount == 0u) {
-        return text.trim().lineSequence().firstOrNull()?.take(80).orEmpty().ifEmpty { "Text" }
+        return text.trim().lineSequence().firstOrNull()?.take(80).orEmpty().ifEmpty { context.getString(R.string.text_item) }
     }
-    return Notifications.itemSummary(transfer)
+    return Notifications.itemSummary(context, transfer)
 }
 
 internal fun transferSubtitle(context: Context, transfer: Transfer): String {
-    val peer = if (transfer.incoming) "From ${transfer.deviceName}" else "To ${transfer.deviceName}"
+    val peer = if (transfer.incoming) context.getString(R.string.from_device, transfer.deviceName) else context.getString(R.string.to_device, transfer.deviceName)
     return when (transfer.phase) {
-        Phase.CONNECTING -> "$peer · Connecting"
-        Phase.WAITING -> "Waiting for ${transfer.deviceName}"
+        Phase.CONNECTING -> context.getString(R.string.peer_connecting, peer)
+        Phase.WAITING -> context.getString(R.string.waiting_for, transfer.deviceName)
         Phase.ACTIVE -> {
             if (transfer.bytesTotal > 0uL) {
                 val done = Notifications.formatBytes(context, transfer.bytesDone)
                 val total = Notifications.formatBytes(context, transfer.bytesTotal)
-                "$peer · $done of $total"
+                context.getString(R.string.transfer_progress, peer, done, total)
             } else {
                 peer
             }
@@ -59,8 +59,8 @@ internal fun transferSubtitle(context: Context, transfer: Transfer): String {
             }
             "$peer$size"
         }
-        Phase.FAILED -> transfer.error?.takeIf { it.isNotBlank() } ?: "$peer · Failed"
-        Phase.CANCELLED -> "$peer · Cancelled"
+        Phase.FAILED -> transfer.error?.takeIf { it.isNotBlank() } ?: context.getString(R.string.peer_failed, peer)
+        Phase.CANCELLED -> context.getString(R.string.peer_cancelled, peer)
     }
 }
 
@@ -90,14 +90,14 @@ internal fun openReceivedTransfer(context: Context, transfer: Transfer) {
     runCatching {
         context.startActivity(intent)
     }.onFailure {
-        Toast.makeText(context, "No app can open ${file.name}", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, context.getString(R.string.no_app_can_open, file.name), Toast.LENGTH_SHORT).show()
     }
 }
 
 internal fun copyToClipboard(context: Context, text: String) {
     val cm = context.getSystemService(ClipboardManager::class.java)
     cm.setPrimaryClip(ClipData.newPlainText("Selo", text))
-    Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+    Toast.makeText(context, context.getString(R.string.copied), Toast.LENGTH_SHORT).show()
 }
 
 internal fun readClipboardText(context: Context): String? {

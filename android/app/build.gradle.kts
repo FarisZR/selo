@@ -101,6 +101,25 @@ val hasReleaseSigning = !releaseStoreFile.isNullOrBlank() &&
 val releaseVersionName = System.getenv("SELO_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "0.1.0"
 val releaseVersionCode = System.getenv("SELO_VERSION_CODE")?.toIntOrNull() ?: 100
 
+abstract class GenerateTranslations : DefaultTask() {
+    @get:OutputDirectory
+    abstract val resources: DirectoryProperty
+
+    @get:Inject
+    abstract val execOperations: ExecOperations
+
+    @get:Inject
+    abstract val fs: FileSystemOperations
+
+    @TaskAction
+    fun generate() {
+        fs.delete { delete(resources) }
+        execOperations.exec {
+            commandLine("python3", "../../locales/build.py", "android", resources.get().asFile)
+        }
+    }
+}
+
 android {
     namespace = "io.github.fariszr.selo"
     compileSdk {
@@ -177,6 +196,11 @@ android {
 androidComponents {
     onVariants { variant ->
         val cap = variant.name.replaceFirstChar { it.uppercase() }
+        val translations = tasks.register<GenerateTranslations>("generate${cap}Translations") {
+            inputs.dir("../../locales")
+            inputs.file("src/main/res/values/strings.xml")
+        }
+        variant.sources.res?.addGeneratedSourceDirectory(translations, GenerateTranslations::resources)
         val profileName = if (variant.buildType == "release") "release" else "debug"
         val task = tasks.register<BuildNativeTask>("buildNative$cap") {
             profile.set(profileName)
@@ -200,6 +224,8 @@ androidComponents {
 }
 
 dependencies {
+    testImplementation(libs.junit)
+
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.material3)
     implementation(libs.compose.ui)

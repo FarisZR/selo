@@ -10,6 +10,7 @@ on:
       - rustfmt.toml
       - 'crates/**'
       - 'linux/**'
+      - 'locales/**'
       - 'android/**'
       - 'ios/**'
       - 'macos/**'
@@ -67,6 +68,7 @@ jobs:
         # Reuse per-OS test dependencies, separate from the release jobs.
         with: &test-cache
           shared-key: engine
+      - run: python3 locales/build.py check
       - run: cargo fmt --check
         if: fromJSON(needs.changes.outputs.checks).fmt
       - run: cargo clippy --locked ${{ fromJSON(needs.changes.outputs.checks).lint }} --all-targets -- -D warnings
@@ -93,7 +95,7 @@ jobs:
   macos:
     needs: changes
     if: fromJSON(needs.changes.outputs.checks).mac
-    runs-on: macos-latest
+    runs-on: ${{ github.event_name == 'pull_request' && 'macos-26-intel' || 'macos-latest' }}
     steps:
       - uses: actions/checkout@v4
       - name: Check Swift, scripts and release tests
@@ -102,12 +104,13 @@ jobs:
           for script in macos/*.sh; do bash -n "$script"; done
           swiftc -frontend -parse -D SPARKLE macos/*.swift macos/App/*.swift
       - uses: dtolnay/rust-toolchain@stable
-        if: fromJSON(needs.changes.outputs.checks).engine
       - uses: Swatinem/rust-cache@v2
-        if: fromJSON(needs.changes.outputs.checks).engine
         with: *test-cache
       - run: cargo test --locked -p selo-engine
         if: fromJSON(needs.changes.outputs.checks).engine
+      - name: Build the app, agent and CLI
+        run: macos/build.sh
+      - run: SELO_NATIVE_BUILT=1 macos/test.sh
 
   windows:
     needs: changes
@@ -206,5 +209,5 @@ jobs:
         with:
           shared-key: android-debug
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew -Pselo.abis=arm64-v8a assembleDebug lintDebug ${{ steps.jni.outputs.cache-hit == 'true' && '-x buildNativeDebug' || '' }}
+      - run: ./gradlew -Pselo.abis=arm64-v8a assembleDebug testDebugUnitTest lintDebug ${{ steps.jni.outputs.cache-hit == 'true' && '-x buildNativeDebug' || '' }}
         working-directory: android

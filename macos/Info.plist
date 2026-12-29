@@ -2,6 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
     <key>CFBundleIdentifier</key><string>io.github.fariszr.Selo</string>
     <key>CFBundleExecutable</key><string>Selo</string>
     <key>CFBundleName</key><string>Selo</string>
@@ -11,9 +12,9 @@
     <key>LSMultipleInstancesProhibited</key><true/>
     <key>NSBonjourServices</key><array><string>_irohv1._udp</string></array>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>Selo connects directly to your devices to transfer files on this network.</string>
+    <string>Find and connect to your devices on the same Wi-Fi.</string>
     <key>NSCameraUsageDescription</key>
-    <string>Scan a Selo pairing or one-time transfer code.</string>
+    <string>Scan a code to pair a device or send a one-time transfer.</string>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>

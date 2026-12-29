@@ -1,5 +1,6 @@
 //! Desktop notifications for things that happened without the user watching.
 
+use crate::i18n::{message, tr};
 use std::{
     collections::{HashMap, VecDeque},
     path::PathBuf,
@@ -12,7 +13,7 @@ use anyhow::Result;
 use futures_util::{FutureExt, StreamExt};
 use selo_engine::{
     CallAlert, CallEvent, CallPhase, Direction, EndpointId, Engine, NotificationAction,
-    NotificationButton, NotificationEvent, Phase, RingStatus, Transfer,
+    NotificationButton, NotificationEvent, Phase, RingStatus, Transfer, content,
 };
 use tokio::sync::Mutex;
 use zbus::{
@@ -211,15 +212,15 @@ impl Notifier {
             (Direction::Receive, Phase::Done) => {
                 let (summary, body, actions, subject) = match &t.text {
                     Some(text) if is_link(text) => (
-                        format!("From {peer}"),
+                        message("From {0}", peer),
                         text.clone(),
-                        vec!["default", "Open", "copy", "Copy"],
+                        vec!["default", tr("Open"), "copy", tr("Copy")],
                         Subject::Text(text.trim().into()),
                     ),
                     Some(text) => (
-                        format!("From {peer}"),
+                        message("From {0}", peer),
                         text.chars().take(300).collect(),
-                        vec!["copy", "Copy"],
+                        vec!["copy", tr("Copy")],
                         Subject::Text(text.clone()),
                     ),
                     None => {
@@ -235,11 +236,11 @@ impl Notifier {
                                     .file_name()
                                     .map(|n| n.to_string_lossy().into_owned())
                             })
-                            .unwrap_or_else(|| "Downloads".into());
+                            .unwrap_or_else(|| tr("Downloads").into());
                         (
-                            format!("Received from {peer}"),
-                            format!("{}\nSaved to {folder}", title(t)),
-                            vec!["default", "Open", "show", "Show in Files"],
+                            message("Received from {0}", peer),
+                            format!("{}\n{}", title(t), message("Saved to {0}", &folder)),
+                            vec!["default", tr("Open"), "show", tr("Show in Files")],
                             Subject::Files(t.saved.clone()),
                         )
                     }
@@ -249,37 +250,42 @@ impl Notifier {
                 }
             }
             (Direction::Send, Phase::Waiting) => {
-                let summary = format!("Waiting for {peer}");
-                let body = format!("{} will be sent once it can be reached", title(t));
+                let summary = message("Waiting for {0}", peer);
+                let body = message("{0} will be sent when it is back", &title(t));
                 if let Some(id) = self.show(replaces, &summary, &body, &[]).await {
                     self.waiting.lock().await.insert(t.id.clone(), id);
                 }
             }
             (Direction::Send, Phase::Done) => {
                 let hints = HashMap::from([("transient", true.into())]);
-                self.show_with(replaces, &format!("Sent to {peer}"), &title(t), &[], hints)
-                    .await;
+                self.show_with(
+                    replaces,
+                    &message("Sent to {0}", peer),
+                    &title(t),
+                    &[],
+                    hints,
+                )
+                .await;
             }
             (_, Phase::Failed) => {
-                let verb = if t.direction == Direction::Send {
-                    "send to"
+                let summary = if t.direction == Direction::Send {
+                    message("Could not send to {0}", peer)
                 } else {
-                    "receive from"
+                    message("Could not receive from {0}", peer)
                 };
                 let body = t.error.clone().unwrap_or_default();
-                self.show(replaces, &format!("Could not {verb} {peer}"), &body, &[])
-                    .await;
+                self.show(replaces, &summary, &body, &[]).await;
             }
             _ => {}
         }
     }
 
     pub async fn relay_warning(&self, message: &str) {
-        self.show(0, "Selo connection", message, &[]).await;
+        self.show(0, tr("Selo connection"), message, &[]).await;
     }
 
     pub async fn desktop_setup(&self, notice: &str) -> bool {
-        self.show(0, "Selo desktop integration", notice, &[])
+        self.show(0, tr("Selo desktop integration"), notice, &[])
             .await
             .is_some()
     }
@@ -287,8 +293,8 @@ impl Notifier {
     pub async fn paired(&self, name: &str) {
         self.show(
             0,
-            "Device paired",
-            &format!("{name} can now send files to this computer"),
+            tr("Device paired"),
+            &message("Paired with {0}", name),
             &[],
         )
         .await;
@@ -301,7 +307,7 @@ impl Notifier {
         let (buttons, inline) = self.remote_buttons(&n.buttons).await;
         let mut hints = HashMap::from([("category", "im.received".into())]);
         if let Some(label) = &inline {
-            hints.insert("x-kde-reply-submit-button-text", "Send".into());
+            hints.insert("x-kde-reply-submit-button-text", tr("Send").into());
             hints.insert("x-kde-reply-placeholder-text", label.as_str().into());
         }
         // Held while showing, so that closing it at once is not missed.
@@ -363,7 +369,7 @@ impl Notifier {
                 ]);
                 let body = call_text(&event.call, &event.peer_name);
                 if let Some(id) = self
-                    .show_with(replaces, "Incoming call", &body, &[], hints)
+                    .show_with(replaces, tr("Incoming call"), &body, &[], hints)
                     .await
                 {
                     calls.insert(key, id);
@@ -389,17 +395,19 @@ impl Notifier {
             }
         }
         for peer in peers {
-            let Some(status) = peer.ring else {
+            let Some(mut status) = peer.ring else {
                 rings.remove(&peer.id);
                 continue;
             };
+            // Keep the note, but remove Stop if the device withdrew the command.
+            status.on &= peer.receives.contains(content::RING);
             let replaces = match rings.get(&peer.id) {
                 Some((_, shown)) if *shown == status => continue,
                 shown => shown.map_or(0, |(id, _)| *id),
             };
             let (actions, urgency): (&[&str], u8) = if status.on {
                 // Critical: stays on screen for as long as it rings.
-                (&["stop-ring", "Stop"], 2)
+                (&["stop-ring", tr("Stop")], 2)
             } else {
                 (&[], 1)
             };
@@ -549,7 +557,7 @@ impl Notifier {
             let result = tokio::select! {
                 result = &mut act => result,
                 () = tokio::time::sleep(QUICK) => {
-                    let summary = format!("Waiting for {}", press.peer_name);
+                    let summary = message("Waiting for {0}", &press.peer_name);
                     this.close(shown).await;
                     shown = this.show(0, &summary, text.unwrap_or(&press.button), &[]).await;
                     act.await
@@ -560,13 +568,13 @@ impl Notifier {
             match (result, text) {
                 (Ok(()), None) => {}
                 (Ok(()), Some(text)) => {
-                    let summary = format!("Reply to {} sent", press.title);
+                    let summary = message("Reply to {0} sent", &press.title);
                     let hints = HashMap::from([("transient", true.into())]);
                     this.show_with(0, &summary, text, &[], hints).await;
                 }
                 (Err(e), text) => {
                     let summary = match text {
-                        Some(_) => format!("Reply to {}", press.title),
+                        Some(_) => message("Reply to {0}", &press.title),
                         None => format!("{}: {}", press.title, press.button),
                     };
                     let body = [Some(e.to_string().as_str()), text]
@@ -575,9 +583,9 @@ impl Notifier {
                         .collect::<Vec<_>>()
                         .join("\n");
                     // A click on the text itself is the default action.
-                    let mut actions = vec!["default", "Try again", "retry", "Try again"];
+                    let mut actions = vec!["default", tr("Try again"), "retry", tr("Try again")];
                     if text.is_some() {
-                        actions.extend(["copy", "Copy"]);
+                        actions.extend(["copy", tr("Copy")]);
                     }
                     // Critical stays on screen, and resident is not cleared
                     // with the others: the text is only kept here.
@@ -688,7 +696,7 @@ impl Replies {
     async fn find(&self, id: u32) -> fdo::Result<NotificationEvent> {
         let answering = self.0.answering.lock().await;
         let event = answering.iter().find(|(other, _)| *other == id);
-        let gone = || fdo::Error::Failed("This notification is no longer available.".into());
+        let gone = || fdo::Error::Failed(tr("This notification is no longer available.").into());
         event.map(|(_, event)| event.clone()).ok_or_else(gone)
     }
 }
@@ -723,7 +731,7 @@ fn press(event: &NotificationEvent, button: &NotificationButton, text: Option<St
 
 /// Puts the buttons of the other device next to ours.
 fn arrange(remote: &[(String, String)]) -> Vec<&str> {
-    let mut actions = vec!["dismiss", "Dismiss", "mute-app", "Mute app here"];
+    let mut actions = vec!["dismiss", tr("Dismiss"), "mute-app", tr("Mute app here")];
     if !remote.is_empty() {
         // GNOME only shows three. Its own close button also dismisses.
         actions.rotate_left(2);
@@ -743,7 +751,7 @@ fn remote_text<'a>(app: &'a str, title: &'a str, text: &str, peer: &str) -> (&'a
     let summary = [title, app]
         .into_iter()
         .find(|s| !s.is_empty())
-        .unwrap_or("Notification");
+        .unwrap_or(tr("Notification"));
     let mut body = if app.is_empty() || app == summary {
         peer.to_owned()
     } else {
@@ -757,13 +765,13 @@ fn remote_text<'a>(app: &'a str, title: &'a str, text: &str, peer: &str) -> (&'a
 
 fn call_text(call: &CallAlert, peer: &str) -> String {
     let caller = if call.caller.is_empty() {
-        "Unknown caller"
+        tr("Unknown caller")
     } else {
         &call.caller
     };
     match call.app.as_str() {
-        "" | "Phone" => format!("{caller} on {peer}"),
-        app => format!("{caller} ({app}) on {peer}"),
+        "" | "Phone" => format!("{caller} · {peer}"),
+        app => format!("{caller} ({app}) · {peer}"),
     }
 }
 
@@ -842,21 +850,31 @@ mod tests {
         );
         assert_eq!(text("Chat", "", "Hi"), ("Chat", "Pixel\nHi".into()));
         assert_eq!(text("Chat", "Chat", ""), ("Chat", "Pixel".into()));
-        assert_eq!(text("", "", ""), ("Notification", "Pixel".into()));
+        assert_eq!(text("", "", ""), (tr("Notification"), "Pixel".into()));
     }
 
     #[test]
     fn the_first_three_buttons_matter_most() {
         let buttons = ["a", "b", "c"].map(|s| (s.to_owned(), s.to_uppercase()));
-        let ours = ["dismiss", "Dismiss", "mute-app", "Mute app here"];
+        let ours = ["dismiss", tr("Dismiss"), "mute-app", tr("Mute app here")];
         assert_eq!(arrange(&[]), ours);
         assert_eq!(
             arrange(&buttons[..1]),
-            ["a", "A", "mute-app", "Mute app here", "dismiss", "Dismiss"]
+            [
+                "a",
+                "A",
+                "mute-app",
+                tr("Mute app here"),
+                "dismiss",
+                tr("Dismiss")
+            ]
         );
         let all = arrange(&buttons);
-        assert_eq!(all[..6], ["a", "A", "b", "B", "mute-app", "Mute app here"]);
-        assert_eq!(all[6..], ["dismiss", "Dismiss", "c", "C"]);
+        assert_eq!(
+            all[..6],
+            ["a", "A", "b", "B", "mute-app", tr("Mute app here")]
+        );
+        assert_eq!(all[6..], ["dismiss", tr("Dismiss"), "c", "C"]);
     }
 
     #[test]
@@ -871,8 +889,8 @@ mod tests {
             };
             call_text(&call, "Pixel")
         };
-        assert_eq!(text("Dana", "Phone"), "Dana on Pixel");
-        assert_eq!(text("Dana", "Signal"), "Dana (Signal) on Pixel");
-        assert_eq!(text("", ""), "Unknown caller on Pixel");
+        assert_eq!(text("Dana", "Phone"), "Dana · Pixel");
+        assert_eq!(text("Dana", "Signal"), "Dana (Signal) · Pixel");
+        assert_eq!(text("", ""), format!("{} · Pixel", tr("Unknown caller")));
     }
 }

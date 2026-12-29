@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
+using static Selo.Strings;
 
 namespace Selo;
 
@@ -14,12 +15,15 @@ record RingStatus(bool On, bool Failed, string Note);
 record Battery(int Percent, bool Charging);
 record Peer(string Id, string Name, string Kind, bool Connected, Features Share, string[] Receives, Battery? Battery, RingStatus? Ring)
 {
-    public string Status => Ring?.Note ?? (!Connected ? "Available on demand"
-        : Battery == null ? "Connected"
-        : $"Connected · Battery {Battery.Percent}%{(Battery.Charging ? ", charging" : "")}");
+    public string Status => Ring?.Note ?? (!Connected ? Tr("Available on demand")
+        : Battery == null ? Tr("Connected")
+        : Tr(Battery.Charging ? "Connected, battery {0}%, charging" : "Connected, battery {0}%", Battery.Percent));
+    public string SendLabel => Tr("Send to {0}", Name);
     public bool Ringing => Ring?.On == true;
-    public bool CanRing => Ringing || Receives.Contains("ring");
-    public string RingAction => Ringing ? "Stop ringing" : "Ring";
+    public bool CanRing => Receives.Contains("ring");
+    public bool CanReceiveDraft => Receives.Contains("file") || Receives.Contains("text");
+    public bool CanReceiveClipboard => Receives.Contains("clipboard") || Receives.Contains("clipboard_image");
+    public string RingAction => Ringing ? Tr("Stop ringing") : Tr("Ring");
     public string Icon => Kind switch { "phone" => "\uE8EA", "tablet" => "\uE70A", "laptop" => "\uE7F8", _ => "\uE7F4" };
 }
 
@@ -36,23 +40,23 @@ record Transfer(string Id, string Peer, string Name, bool Incoming, string Phase
     public bool CanReveal => Incoming && Phase == "done" && Saved.Length > 0;
     public double Percent => Total == 0 ? 0 : 100.0 * Done / Total;
     public string Title => Text != null ? Text[..Math.Min(120, Text.Length)].ReplaceLineEndings(" ")
-        : Names.Length == 1 ? Names[0] : $"{Count} files";
+        : Names.Length == 1 ? Names[0] : Tr("{0} files", Count);
     public string Status => Phase switch
     {
-        "connecting" => $"Connecting to {Name}",
-        "waiting" => $"Waiting for {Name}",
-        "active" => Incoming ? $"Receiving from {Name}" : $"Sending to {Name}",
-        "done" => Incoming ? $"Received from {Name}" : $"Sent to {Name}",
-        "failed" => $"Transfer with {Name} failed",
-        _ => $"Cancelled · {Name}",
+        "connecting" => Tr("Connecting to {0}", Name),
+        "waiting" => Tr("Waiting for {0}", Name),
+        "active" => Incoming ? Tr("Receiving from {0}", Name) : Tr("Sending to {0}", Name),
+        "done" => Incoming ? Tr("Received from {0}", Name) : Tr("Sent to {0}", Name),
+        "failed" => Tr("Transfer with {0} failed", Name),
+        _ => Tr("Cancelled · {0}", Name),
     };
     public string Detail => Phase switch
     {
-        "failed" => Error ?? "Try again",
-        "active" => $"{Size(Done)} of {Size(Total)} · {(Direct ? "Direct" : "Via relay")}",
-        "waiting" => "Will resume automatically",
+        "failed" => Error ?? Tr("Try again"),
+        "active" => Tr("{0} of {1} · {2}", Size(Done), Size(Total), Direct ? Tr("Direct") : Tr("Via relay")),
+        "waiting" => Tr("Will resume automatically"),
         _ when CanReveal => string.Join(Environment.NewLine, Saved.Take(3)),
-        _ => Text == null ? Size(Total) : "Text",
+        _ => Text == null ? Size(Total) : Tr("Text"),
     };
 
     static string Size(ulong bytes) => bytes switch
@@ -121,7 +125,7 @@ sealed class Engine(Action<JsonElement> onEvent) : IDisposable
         if (!selo_post(id, JsonSerializer.Serialize(command, JsonSerializerOptions.Web)))
         {
             pending.TryRemove(id, out _);
-            source.TrySetException(new InvalidOperationException("Selo is not running"));
+            source.TrySetException(new InvalidOperationException(Tr("Selo is not running")));
         }
         return source.Task;
     }

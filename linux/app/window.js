@@ -5,6 +5,7 @@ import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Gtk from 'gi://Gtk?version=4.0';
 
+import {tr} from './i18n.js';
 import {cleanBusError, SeloClient} from './bus.js';
 import {QrCodeWidget} from './qr.js';
 
@@ -51,26 +52,26 @@ function deviceIconName(kind) {
 const CONTINUITY = [
     {
         key: 'clipboardSync',
-        title: 'Shared clipboard',
-        subtitle: 'Sync copied text across your devices',
+        title: tr('Shared clipboard'),
+        subtitle: tr('Sync copied text across your devices'),
         save: (client, enabled) => client.setClipboardSync(enabled),
     },
     {
         key: 'notificationSync',
-        title: 'Phone notifications',
-        subtitle: 'Show notifications from paired phones',
+        title: tr('Phone notifications'),
+        subtitle: tr('Show notifications from paired phones'),
         save: (client, enabled) => client.setNotificationSync(enabled),
     },
     {
         key: 'callAlerts',
-        title: 'Call alerts',
-        subtitle: 'Show incoming calls from paired phones',
+        title: tr('Call alerts'),
+        subtitle: tr('Show incoming calls from paired phones'),
         save: (client, enabled) => client.setCallAlerts(enabled),
     },
     {
         key: 'muteOnCall',
-        title: 'Mute during calls',
-        subtitle: 'Mute audio and pause media during calls',
+        title: tr('Mute during calls'),
+        subtitle: tr('Mute audio and pause media during calls'),
         save: (client, enabled) => client.setMuteOnCall(enabled),
     },
 ];
@@ -90,15 +91,15 @@ function devicesKey(devices) {
 function deviceStatus({connected, battery, versionNote, ring}) {
     const [percent, charging] = battery ?? [];
     return [
-        connected && 'Connected',
-        battery && `Battery ${percent}%${charging ? ', charging' : ''}`,
+        connected && tr('Connected'),
+        battery && tr(charging ? 'Battery {0}%, charging' : 'Battery {0}%', percent),
         ring?.[2],
         versionNote,
     ].filter(Boolean).join(' · ');
 }
 
 function devicesLabel(devices) {
-    return devices.length === 1 ? devices[0].name : 'all devices';
+    return devices.length === 1 ? devices[0].name : tr('all devices');
 }
 
 function isLink(text) {
@@ -124,19 +125,19 @@ function formatSize(bytes) {
 function formatTransferSubtitle(t) {
     switch (t.phase) {
     case 'connecting':
-        return `Connecting to ${t.deviceName}`;
+        return tr('Connecting to {0}', t.deviceName);
     case 'waiting':
-        return `Waiting for ${t.deviceName}`;
+        return tr('Waiting for {0}', t.deviceName);
     case 'active': {
-        const dir = t.incoming ? `From ${t.deviceName}` : `To ${t.deviceName}`;
+        const dir = t.incoming ? tr('From {0}', t.deviceName) : tr('To {0}', t.deviceName);
         if (t.total > 0) {
             const pct = Math.min(100, Math.max(0, Math.round((t.done / t.total) * 100)));
-            return `${dir} · ${pct}% of ${formatSize(t.total)}`;
+            return tr('{0} · {1}% of {2}', dir, pct, formatSize(t.total));
         }
         return dir;
     }
     case 'done': {
-        const dir = t.incoming ? `From ${t.deviceName}` : `Sent to ${t.deviceName}`;
+        const dir = t.incoming ? tr('From {0}', t.deviceName) : tr('Sent to {0}', t.deviceName);
         if (t.text) {
             const preview = t.text.replace(/\s+/g, ' ').trim();
             const short = preview.length > 60 ? `${preview.slice(0, 57)}…` : preview;
@@ -147,9 +148,9 @@ function formatTransferSubtitle(t) {
     case 'failed':
         return t.error
             ? `${t.deviceName} · ${t.error}`
-            : `Failed with ${t.deviceName}`;
+            : tr('Failed with {0}', t.deviceName);
     case 'cancelled':
-        return `Cancelled · ${t.deviceName}`;
+        return tr('Cancelled · {0}', t.deviceName);
     default:
         return t.deviceName;
     }
@@ -298,35 +299,35 @@ class SeloWindow extends Adw.ApplicationWindow {
 
         const addButton = new Gtk.Button({
             icon_name: 'list-add-symbolic',
-            tooltip_text: 'Add device',
+            tooltip_text: tr('Add device'),
             action_name: 'win.pair',
         });
-        addButton.update_property([Gtk.AccessibleProperty.LABEL], ['Add device']);
+        addButton.update_property([Gtk.AccessibleProperty.LABEL], [tr('Add device')]);
         header.pack_start(addButton);
-        this._onceButton = new Gtk.Button({label: 'One-time transfer', sensitive: false});
+        this._onceButton = new Gtk.Button({label: tr('One-time transfer'), sensitive: false});
         this._onceButton.connect('clicked', () => this.openOneTime());
         header.pack_start(this._onceButton);
 
         const menu = new Gio.Menu();
-        menu.append('Preferences', 'win.preferences');
-        menu.append('About Selo', 'win.about');
+        menu.append(tr('Preferences'), 'win.preferences');
+        menu.append(tr('About Selo'), 'win.about');
 
         const menuButton = new Gtk.MenuButton({
             icon_name: 'open-menu-symbolic',
-            tooltip_text: 'Main menu',
+            tooltip_text: tr('Main menu'),
             menu_model: menu,
             primary: true,
         });
-        menuButton.update_property([Gtk.AccessibleProperty.LABEL], ['Main menu']);
+        menuButton.update_property([Gtk.AccessibleProperty.LABEL], [tr('Main menu')]);
         header.pack_end(menuButton);
 
         toolbar.add_top_bar(header);
 
-        this._selection = new Adw.Banner({button_label: 'Cancel', use_markup: false});
+        this._selection = new Adw.Banner({button_label: tr('Cancel'), use_markup: false});
         this._selection.connect('button-clicked', () => this.selectFiles([]));
         toolbar.add_top_bar(this._selection);
 
-        this._desktopNotice = new Adw.Banner({button_label: 'Dismiss', use_markup: false});
+        this._desktopNotice = new Adw.Banner({button_label: tr('Dismiss'), use_markup: false});
         this._desktopNotice.connect('button-clicked', () => this._desktopNotice.revealed = false);
         toolbar.add_top_bar(this._desktopNotice);
 
@@ -341,11 +342,11 @@ class SeloWindow extends Adw.ApplicationWindow {
         // Empty state
         const emptyStatus = new Adw.StatusPage({
             icon_name: 'io.github.fariszr.Selo-symbolic',
-            title: 'No devices yet',
-            description: 'Pair a phone or computer to send files between them.',
+            title: tr('No devices yet'),
+            description: tr('Pair a phone or computer to send files between them.'),
         });
         const emptyAddBtn = new Gtk.Button({
-            label: 'Add device',
+            label: tr('Add device'),
             halign: Gtk.Align.CENTER,
             action_name: 'win.pair',
         });
@@ -357,8 +358,8 @@ class SeloWindow extends Adw.ApplicationWindow {
         // Unavailable daemon state
         this._offlineStatus = new Adw.StatusPage({
             icon_name: 'network-offline-symbolic',
-            title: 'Service unavailable',
-            description: 'Could not reach the Selo background service.',
+            title: tr('Service unavailable'),
+            description: tr('Could not reach the Selo background service.'),
         });
         const offlineActions = new Gtk.Box({
             orientation: Gtk.Orientation.HORIZONTAL,
@@ -366,7 +367,7 @@ class SeloWindow extends Adw.ApplicationWindow {
             halign: Gtk.Align.CENTER,
         });
         this._enableServiceBtn = new Gtk.Button({
-            label: 'Start service',
+            label: tr('Start service'),
         });
         this._enableServiceBtn.add_css_class('suggested-action');
         this._enableServiceBtn.add_css_class('pill');
@@ -374,7 +375,7 @@ class SeloWindow extends Adw.ApplicationWindow {
         offlineActions.append(this._enableServiceBtn);
 
         this._retryBtn = new Gtk.Button({
-            label: 'Try again',
+            label: tr('Try again'),
         });
         this._retryBtn.add_css_class('pill');
         this._retryBtn.connect('clicked', () => this._loadAll());
@@ -402,26 +403,26 @@ class SeloWindow extends Adw.ApplicationWindow {
         });
 
         this._devicesGroup = new Adw.PreferencesGroup({
-            title: 'Devices',
-            description: 'Select a device or drop files on it to send.',
+            title: tr('Devices'),
+            description: tr('Select a device or drop files on it to send.'),
         });
         this._sendAllBtn = new Gtk.Button({
-            label: 'Send to all',
-            tooltip_text: 'Send files to all devices',
+            label: tr('Send to all'),
+            tooltip_text: tr('Send files to all devices'),
             valign: Gtk.Align.CENTER,
             visible: false,
         });
         this._sendAllBtn.add_css_class('flat');
-        this._sendAllBtn.connect('clicked', () => this._chooseAndSend(this._devices));
+        this._sendAllBtn.connect('clicked', () => this._chooseAndSend(this._devices.filter(d => d.receives.includes('file'))));
         this._devicesGroup.set_header_suffix(this._sendAllBtn);
         contentBox.append(this._devicesGroup);
 
         this._transfersGroup = new Adw.PreferencesGroup({
-            title: 'Recent transfers',
+            title: tr('Recent transfers'),
             visible: false,
         });
         this._clearBtn = new Gtk.Button({
-            label: 'Clear',
+            label: tr('Clear'),
             valign: Gtk.Align.CENTER,
             visible: false,
         });
@@ -446,8 +447,9 @@ class SeloWindow extends Adw.ApplicationWindow {
     _buildSetupPage() {
         const page = new Adw.StatusPage({
             icon_name: 'io.github.fariszr.Selo',
-            title: 'Set up Selo',
-            description: 'Selo needs a background service to send and receive files. Run these <a href="https://brew.sh/">Homebrew</a> commands in a terminal to install it.',
+            title: tr('Set up Selo'),
+            description: tr('Selo needs a background service to send and receive files. Run these {0} commands in a terminal to install it.',
+                '<a href="https://brew.sh/">Homebrew</a>'),
         });
         const box = new Gtk.Box({
             orientation: Gtk.Orientation.VERTICAL,
@@ -464,24 +466,25 @@ class SeloWindow extends Adw.ApplicationWindow {
         box.append(commands);
         const actions = new Gtk.Box({spacing: 12, halign: Gtk.Align.CENTER});
         const copy = new Gtk.Button({
-            label: 'Copy commands',
+            label: tr('Copy commands'),
             css_classes: ['pill', 'suggested-action'],
         });
         copy.connect('clicked', () => {
             this.get_clipboard().set(INSTALL_COMMANDS);
-            this._toast('Commands copied');
+            this._toast(tr('Commands copied'));
         });
         actions.append(copy);
-        const retry = new Gtk.Button({label: 'Check again', css_classes: ['flat']});
+        const retry = new Gtk.Button({label: tr('Check again'), css_classes: ['flat']});
         retry.connect('clicked', async () => {
             await this._loadAll();
             if (this._client && !this._daemonAvailable)
-                this._toast('Still waiting for the Selo service');
+                this._toast(tr('Still waiting for the Selo service'));
         });
         actions.append(retry);
         box.append(actions);
         box.append(new Gtk.Label({
-            label: 'Selo will connect automatically.\n<a href="https://github.com/FarisZR/selo#install-on-linux">Installation guide</a>',
+            label: tr('Selo will connect automatically.') + '\n' +
+                '<a href="https://github.com/FarisZR/selo#install-on-linux">' + tr('Installation guide') + '</a>',
             use_markup: true,
             wrap: true,
             justify: Gtk.Justification.CENTER,
@@ -546,7 +549,7 @@ class SeloWindow extends Adw.ApplicationWindow {
         this._qrStack.add_named(this._qrWidget, 'qr');
 
         this._qrErrorLabel = new Gtk.Label({
-            label: 'Could not generate pairing code.',
+            label: tr('Could not generate pairing code.'),
             wrap: true,
             width_request: 224,
             height_request: 224,
@@ -559,7 +562,7 @@ class SeloWindow extends Adw.ApplicationWindow {
         qrSection.append(this._qrFrame);
 
         const qrHint = new Gtk.Label({
-            label: 'Scan this code with Selo on the other device.',
+            label: tr('Scan this code with Selo on the other device.'),
             wrap: true,
             justify: Gtk.Justification.CENTER,
         });
@@ -567,7 +570,7 @@ class SeloWindow extends Adw.ApplicationWindow {
         qrSection.append(qrHint);
 
         this._copyLinkBtn = new Gtk.Button({
-            label: 'Copy pairing link',
+            label: tr('Copy pairing link'),
             halign: Gtk.Align.CENTER,
             sensitive: false,
         });
@@ -576,24 +579,24 @@ class SeloWindow extends Adw.ApplicationWindow {
             if (!this._pairingLink)
                 return;
             this.get_clipboard().set(this._pairingLink);
-            this._toast('Pairing link copied');
+            this._toast(tr('Pairing link copied'));
         });
         qrSection.append(this._copyLinkBtn);
         box.append(qrSection);
 
         // Paste a link group
         const linkGroup = new Adw.PreferencesGroup({
-            title: 'Or paste a link',
+            title: tr('Or paste a link'),
         });
 
         this._linkEntry = new Adw.EntryRow({
-            title: 'Pairing link',
+            title: tr('Pairing link'),
             show_apply_button: false,
         });
         this._linkEntry.connect('entry-activated', () => this._submitPairLink());
 
         this._pairSubmitBtn = new Gtk.Button({
-            label: 'Pair',
+            label: tr('Pair'),
             valign: Gtk.Align.CENTER,
             sensitive: false,
         });
@@ -615,7 +618,7 @@ class SeloWindow extends Adw.ApplicationWindow {
 
         this._pairPage = new Adw.NavigationPage({
             tag: 'pair',
-            title: 'Add device',
+            title: tr('Add device'),
             child: toolbar,
         });
     }
@@ -638,11 +641,11 @@ class SeloWindow extends Adw.ApplicationWindow {
             return this.openOneTime(link);
 
         const dialog = new Adw.AlertDialog({
-            heading: 'Pair with this device?',
-            body: 'Paired devices join your network and can share files and clipboard without asking.',
+            heading: tr('Pair with this device?'),
+            body: tr('Paired devices join your network and can share files and clipboard without asking.'),
         });
-        dialog.add_response('cancel', 'Cancel');
-        dialog.add_response('pair', 'Pair');
+        dialog.add_response('cancel', tr('Cancel'));
+        dialog.add_response('pair', tr('Pair'));
         dialog.set_response_appearance('pair', Adw.ResponseAppearance.SUGGESTED);
         dialog.set_default_response('pair');
         dialog.set_close_response('cancel');
@@ -752,7 +755,7 @@ class SeloWindow extends Adw.ApplicationWindow {
             this._pairingActive = false;
             this._navView.pop();
         }
-        this._toast(`Paired with ${name}`);
+        this._toast(tr('Paired with {0}', name));
     }
 
     async _updateOfflineStatus() {
@@ -771,14 +774,14 @@ class SeloWindow extends Adw.ApplicationWindow {
         this._enableServiceBtn.visible = Boolean(status);
         this._retryBtn.visible = !status?.disabled;
         if (status?.disabled) {
-            this._offlineStatus.title = 'Background service is off';
+            this._offlineStatus.title = tr('Background service is off');
             this._offlineStatus.description =
-                'Turn on the background service to send and receive files.';
-            this._enableServiceBtn.label = 'Enable service';
+                tr('Turn on the background service to send and receive files.');
+            this._enableServiceBtn.label = tr('Enable service');
         } else {
-            this._offlineStatus.title = 'Service unavailable';
-            this._offlineStatus.description = 'Could not reach the Selo background service.';
-            this._enableServiceBtn.label = 'Start service';
+            this._offlineStatus.title = tr('Service unavailable');
+            this._offlineStatus.description = tr('Could not reach the Selo background service.');
+            this._enableServiceBtn.label = tr('Start service');
         }
     }
 
@@ -791,7 +794,7 @@ class SeloWindow extends Adw.ApplicationWindow {
             this._serviceRow.sensitive = false;
         try {
             await this._client.setServiceEnabled(enabled);
-            this._toast(enabled ? 'Background service enabled' : 'Background service disabled');
+            this._toast(enabled ? tr('Background service enabled') : tr('Background service disabled'));
             if (enabled) {
                 await this._loadAll();
             } else {
@@ -857,14 +860,14 @@ class SeloWindow extends Adw.ApplicationWindow {
         this._deviceRows = [];
 
         this._devicesGroup.visible = this._devices.length > 0;
-        this._sendAllBtn.visible = this._devices.length > 1;
+        this._sendAllBtn.visible = this._devices.filter(d => d.receives.includes('file')).length > 1;
 
         for (const device of this._devices) {
             const [ringing] = device.ring ?? [];
             const row = new Adw.ActionRow({
                 title: device.name,
                 subtitle: deviceStatus(device),
-                activatable: true,
+                activatable: device.receives.includes('file'),
                 use_markup: false,
             });
 
@@ -880,27 +883,28 @@ class SeloWindow extends Adw.ApplicationWindow {
 
             const clipBtn = new Gtk.Button({
                 icon_name: 'edit-paste-symbolic',
-                tooltip_text: 'Send clipboard',
+                tooltip_text: tr('Send clipboard'),
+                visible: ['text', 'clipboard', 'clipboard_image'].some(name => device.receives.includes(name)),
                 valign: Gtk.Align.CENTER,
             });
             clipBtn.add_css_class('flat');
             clipBtn.update_property(
                 [Gtk.AccessibleProperty.LABEL],
-                [`Send clipboard to ${device.name}`]
+                [tr('Send clipboard to {0}', device.name)]
             );
             clipBtn.connect('clicked', () => this._sendClipboard(device));
             actions.append(clipBtn);
 
-            if (device.ring) {
+            if (device.ring && device.receives.includes('ring')) {
                 const ringBtn = new Gtk.Button({
                     icon_name: ringing ? 'media-playback-stop-symbolic' : 'alarm-symbolic',
-                    tooltip_text: ringing ? 'Stop ringing' : 'Ring to find it',
+                    tooltip_text: ringing ? tr('Stop ringing') : tr('Ring to find it'),
                     valign: Gtk.Align.CENTER,
                 });
                 ringBtn.add_css_class('flat');
                 ringBtn.update_property(
                     [Gtk.AccessibleProperty.LABEL],
-                    [ringing ? `Stop ringing ${device.name}` : `Ring ${device.name}`]
+                    [ringing ? tr('Stop ringing {0}', device.name) : tr('Ring {0}', device.name)]
                 );
                 ringBtn.connect('clicked', () => {
                     this._client.ring(device.id, !ringing)
@@ -911,26 +915,26 @@ class SeloWindow extends Adw.ApplicationWindow {
 
             const shareBtn = new Gtk.Button({
                 icon_name: 'emblem-system-symbolic',
-                tooltip_text: 'Sharing settings',
+                tooltip_text: tr('Sharing settings'),
                 valign: Gtk.Align.CENTER,
             });
             shareBtn.add_css_class('flat');
             shareBtn.update_property(
                 [Gtk.AccessibleProperty.LABEL],
-                [`Sharing settings for ${device.name}`]
+                [tr('Sharing settings for {0}', device.name)]
             );
             shareBtn.connect('clicked', () => this._openDeviceSharing(device));
             actions.append(shareBtn);
 
             const removeBtn = new Gtk.Button({
                 icon_name: 'user-trash-symbolic',
-                tooltip_text: 'Remove device',
+                tooltip_text: tr('Remove device'),
                 valign: Gtk.Align.CENTER,
             });
             removeBtn.add_css_class('flat');
             removeBtn.update_property(
                 [Gtk.AccessibleProperty.LABEL],
-                [`Remove ${device.name}`]
+                [tr('Remove {0}', device.name)]
             );
             removeBtn.connect('clicked', () => this._confirmRemoveDevice(device));
             actions.append(removeBtn);
@@ -956,13 +960,14 @@ class SeloWindow extends Adw.ApplicationWindow {
                         uris.push(file.get_uri());
                 }
                 if (uris.length === 0) {
-                    this._toast('Only local files can be sent');
+                    this._toast(tr('Only local files can be sent'));
                     return false;
                 }
                 this._sendFiles([device], uris);
                 return true;
             });
-            row.add_controller(dropTarget);
+            if (device.receives.includes('file'))
+                row.add_controller(dropTarget);
 
             this._devicesGroup.add(row);
             this._deviceRows.push(row);
@@ -993,7 +998,7 @@ class SeloWindow extends Adw.ApplicationWindow {
 
     _createTransferRow(t) {
         const row = new Adw.ActionRow({
-            title: t.title || 'Transfer',
+            title: t.title || tr('Transfer'),
             subtitle: formatTransferSubtitle(t),
             use_markup: false,
             activatable: false,
@@ -1028,13 +1033,13 @@ class SeloWindow extends Adw.ApplicationWindow {
 
             const cancelBtn = new Gtk.Button({
                 icon_name: 'process-stop-symbolic',
-                tooltip_text: 'Cancel',
+                tooltip_text: tr('Cancel'),
                 valign: Gtk.Align.CENTER,
             });
             cancelBtn.add_css_class('flat');
             cancelBtn.update_property(
                 [Gtk.AccessibleProperty.LABEL],
-                [`Cancel ${t.title || 'transfer'}`]
+                [tr('Cancel {0}', t.title || tr('transfer'))]
             );
             cancelBtn.connect('clicked', () => this._cancelTransfer(t.id));
             suffixBox.append(cancelBtn);
@@ -1048,7 +1053,7 @@ class SeloWindow extends Adw.ApplicationWindow {
             if (t.text) {
                 if (isLink(t.text)) {
                     const openBtn = new Gtk.Button({
-                        label: 'Open',
+                        label: tr('Open'),
                         valign: Gtk.Align.CENTER,
                     });
                     openBtn.add_css_class('flat');
@@ -1057,26 +1062,26 @@ class SeloWindow extends Adw.ApplicationWindow {
                 }
                 const copyBtn = new Gtk.Button({
                     icon_name: 'edit-copy-symbolic',
-                    tooltip_text: 'Copy text',
+                    tooltip_text: tr('Copy text'),
                     valign: Gtk.Align.CENTER,
                 });
                 copyBtn.add_css_class('flat');
-                copyBtn.update_property([Gtk.AccessibleProperty.LABEL], ['Copy text']);
+                copyBtn.update_property([Gtk.AccessibleProperty.LABEL], [tr('Copy text')]);
                 copyBtn.connect('clicked', () => {
                     this.get_clipboard().set(t.text);
-                    this._toast('Copied');
+                    this._toast(tr('Copied'));
                 });
                 suffixBox.append(copyBtn);
             } else if (t.incoming && t.saved.length > 0) {
                 const openBtn = new Gtk.Button({
                     icon_name: 'folder-open-symbolic',
-                    tooltip_text: 'Open',
+                    tooltip_text: tr('Open'),
                     valign: Gtk.Align.CENTER,
                 });
                 openBtn.add_css_class('flat');
                 openBtn.update_property(
                     [Gtk.AccessibleProperty.LABEL],
-                    [`Open ${t.title || 'received files'}`]
+                    [tr('Open {0}', t.title || tr('received files'))]
                 );
                 openBtn.connect('clicked', () => this._openSaved(t.saved));
                 suffixBox.append(openBtn);
@@ -1100,7 +1105,7 @@ class SeloWindow extends Adw.ApplicationWindow {
     openOneTime(initialLink = '') {
         const client = this._client;
         const dialog = new Adw.Dialog({
-            title: 'One-time transfer', content_width: 400, content_height: 492,
+            title: tr('One-time transfer'), content_width: 400, content_height: 492,
         });
         const toolbar = new Adw.ToolbarView();
         toolbar.add_top_bar(new Adw.HeaderBar());
@@ -1121,27 +1126,27 @@ class SeloWindow extends Adw.ApplicationWindow {
         };
         const form = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 12});
         body.append(form);
-        const title = new Gtk.Label({label: 'Send without pairing', xalign: 0});
+        const title = new Gtk.Label({label: tr('Send without pairing'), xalign: 0});
         title.add_css_class('title-3');
         form.append(title);
-        const link = new Gtk.Entry({placeholder_text: 'Paste a one-time link', text: initialLink});
+        const link = new Gtk.Entry({placeholder_text: tr('Paste a one-time link'), text: initialLink});
         form.append(link);
-        const files = new Gtk.Button({label: 'Choose files to send'});
+        const files = new Gtk.Button({label: tr('Choose files to send')});
         files.add_css_class('suggested-action');
         form.append(files);
-        const text = new Gtk.Entry({placeholder_text: 'Or enter text'});
+        const text = new Gtk.Entry({placeholder_text: tr('Or enter text')});
         form.append(text);
-        const sendText = new Gtk.Button({label: 'Send text'});
+        const sendText = new Gtk.Button({label: tr('Send text')});
         form.append(sendText);
         form.append(new Gtk.Separator({margin_top: 8, margin_bottom: 8}));
-        const receive = new Gtk.Label({label: 'Receive once', xalign: 0});
+        const receive = new Gtk.Label({label: tr('Receive once'), xalign: 0});
         receive.add_css_class('title-3');
         form.append(receive);
         form.append(new Gtk.Label({
-            label: 'Let someone send files or text without adding them to your devices.',
+            label: tr('Let someone send files or text without adding them to your devices.'),
             xalign: 0, wrap: true,
         }));
-        const show = new Gtk.Button({label: 'Show code'});
+        const show = new Gtk.Button({label: tr('Show code')});
         form.append(show);
 
         let active = true;
@@ -1180,24 +1185,24 @@ class SeloWindow extends Adw.ApplicationWindow {
                 this._receiver = {id: code.id, dialog};
                 form.visible = false;
                 const qr = new QrCodeWidget();
-                qr.update_property([Gtk.AccessibleProperty.LABEL], ['One-time transfer code']);
+                qr.update_property([Gtk.AccessibleProperty.LABEL], [tr('One-time transfer code')]);
                 qr.setCode(code.width, code.modules);
                 body.append(qr);
                 body.append(new Gtk.Label({
-                    label: 'Anyone with this code can send one transfer. Keep this window open. The code expires in 10 minutes.',
+                    label: tr('Anyone with this code can send one transfer. Keep this window open. The code expires in 10 minutes.'),
                     wrap: true, justify: Gtk.Justification.CENTER,
                 }));
-                const copy = new Gtk.Button({label: 'Copy link'});
+                const copy = new Gtk.Button({label: tr('Copy link')});
                 copy.add_css_class('suggested-action');
                 copy.connect('clicked', () => {
                     this.get_clipboard().set(code.link);
-                    copy.label = 'Link copied';
+                    copy.label = tr('Link copied');
                 });
                 body.append(copy);
                 timer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 600, () => {
                     timer = 0;
                     dialog.close();
-                    this._toast('Code expired. Show a new code to receive.');
+                    this._toast(tr('Code expired. Show a new code to receive.'));
                     return GLib.SOURCE_REMOVE;
                 });
             } catch (err) {
@@ -1224,8 +1229,8 @@ class SeloWindow extends Adw.ApplicationWindow {
         this._desktopNotice.visible = this._daemonAvailable && !this._selection.revealed;
         if (paths.length)
             this._selection.title = paths.length === 1
-                ? `Choose a device for ${GLib.path_get_basename(paths[0])}`
-                : `Choose a device for ${paths.length} items`;
+                ? tr('Choose a device for {0}', GLib.path_get_basename(paths[0]))
+                : tr('Choose a device for {0} items', paths.length);
     }
 
     _chooseAndSend(devices, onSelected = null) {
@@ -1235,8 +1240,8 @@ class SeloWindow extends Adw.ApplicationWindow {
             return this._sendFiles(devices, paths);
         }
         const dialog = new Gtk.FileDialog({
-            title: onSelected ? 'Send without pairing' : `Send to ${devicesLabel(devices)}`,
-            accept_label: 'Send',
+            title: onSelected ? tr('Send without pairing') : tr('Send to {0}', devicesLabel(devices)),
+            accept_label: tr('Send'),
         });
         dialog.open_multiple(this, null, (dlg, res) => {
             let list;
@@ -1254,7 +1259,7 @@ class SeloWindow extends Adw.ApplicationWindow {
                     uris.push(file.get_uri());
             }
             if (uris.length === 0)
-                this._toast('Only local files can be sent');
+                this._toast(tr('Only local files can be sent'));
             else if (onSelected)
                 onSelected(uris);
             else
@@ -1268,7 +1273,7 @@ class SeloWindow extends Adw.ApplicationWindow {
                 await this._client.send(devices[0].id, uris);
             else
                 await this._client.sendMany(devices.map(d => d.id), uris);
-            this._toast(`Sending to ${devicesLabel(devices)}`);
+            this._toast(tr('Sending to {0}', devicesLabel(devices)));
             await this._refreshTransfers();
         } catch (err) {
             this._toast(cleanBusError(err));
@@ -1278,8 +1283,16 @@ class SeloWindow extends Adw.ApplicationWindow {
     _sendClipboard(device) {
         const formats = this.get_clipboard().get_formats();
         const image = ['image/png', 'image/jpeg'].find(type => formats.contain_mime_type(type));
-        if (image && !formats.contain_gtype(GObject.TYPE_STRING)) {
+        const textTaken = device.receives.includes('text') || device.receives.includes('clipboard');
+        const imageTaken = device.receives.includes('clipboard_image');
+        const textAvailable = formats.contain_gtype(GObject.TYPE_STRING);
+        if (image && imageTaken && (!textTaken || !textAvailable)) {
             this._sendImage(device, image);
+            return;
+        }
+        if (!textTaken || !textAvailable) {
+            this._toast(!image && !textAvailable ? tr('Clipboard has no text or image')
+                : tr('{0} doesn’t accept this right now', device.name));
             return;
         }
         this.get_clipboard().read_text_async(null, (clipboard, res) => {
@@ -1290,21 +1303,23 @@ class SeloWindow extends Adw.ApplicationWindow {
                 text = null;
             }
             if (!text || !text.length) {
-                this._toast('Clipboard has no text or image');
+                this._toast(tr('Clipboard has no text or image'));
                 return;
             }
             // Browsers add the address of a copied picture.
-            if (image && device.receives?.includes('clipboard_image') &&
+            if (image && imageTaken &&
                 /^(https?|file|data):\S*$/.test(text.trim())) {
                 this._sendImage(device, image);
                 return;
             }
-            this._client.sendText(device.id, text)
-                .then(() => {
-                    this._toast(`Sending text to ${device.name}`);
-                    return this._refreshTransfers();
-                })
-                .catch(err => this._toast(cleanBusError(err)));
+            // The desktop normally queues an explicit send in the peer's history.
+            const send = device.receives.includes('text')
+                ? this._client.sendText(device.id, text)
+                : this._client.pushClipboardTo([device.id], text);
+            send.then(() => {
+                this._toast(tr('Sending text to {0}', device.name));
+                return this._refreshTransfers();
+            }).catch(err => this._toast(cleanBusError(err)));
         });
     }
 
@@ -1320,7 +1335,7 @@ class SeloWindow extends Adw.ApplicationWindow {
                     null
                 );
                 await this._client.pushClipboardImageTo([device.id], output.steal_as_bytes());
-                this._toast(`Sending image to ${device.name}`);
+                this._toast(tr('Sending image to {0}', device.name));
             } catch (err) {
                 this._toast(cleanBusError(err));
             }
@@ -1373,11 +1388,11 @@ class SeloWindow extends Adw.ApplicationWindow {
 
     _confirmRemoveDevice(device) {
         const dialog = new Adw.AlertDialog({
-            heading: `Remove ${device.name}?`,
-            body: `Removing ${device.name} disconnects it from all of your devices.`,
+            heading: tr('Remove {0}?', device.name),
+            body: tr('Removing {0} disconnects it from all of your devices.', device.name),
         });
-        dialog.add_response('cancel', 'Cancel');
-        dialog.add_response('remove', 'Remove');
+        dialog.add_response('cancel', tr('Cancel'));
+        dialog.add_response('remove', tr('Remove'));
         dialog.set_response_appearance('remove', Adw.ResponseAppearance.DESTRUCTIVE);
         dialog.set_default_response('cancel');
         dialog.set_close_response('cancel');
@@ -1392,7 +1407,7 @@ class SeloWindow extends Adw.ApplicationWindow {
     async _removeDevice(device) {
         try {
             await this._client.unpair(device.id);
-            this._toast(`Removed ${device.name}`);
+            this._toast(tr('Removed {0}', device.name));
             await this._refreshDevices();
         } catch (err) {
             this._toast(cleanBusError(err));
@@ -1451,7 +1466,7 @@ class SeloWindow extends Adw.ApplicationWindow {
             this._linkEntry.set_text('');
             if (this._navView.visible_page === this._pairPage)
                 this._navView.pop();
-            this._toast(`Paired with ${name}`);
+            this._toast(tr('Paired with {0}', name));
             await this._refreshDevices();
         } catch (err) {
             this._toast(cleanBusError(err));
@@ -1468,14 +1483,17 @@ class SeloWindow extends Adw.ApplicationWindow {
         });
         const page = new Adw.PreferencesPage();
         const group = new Adw.PreferencesGroup({
-            title: 'Share with this device',
+            title: tr('Share with this device'),
         });
         const current = {clipboard: true, notifications: true, calls: true};
+        const images = device.receives.includes('clipboard_image');
+        const text = device.receives.includes('clipboard');
         const items = [
-            {key: 'clipboard', content: 'clipboard', title: 'Shared clipboard', subtitle: device.receives?.includes('clipboard_image')
-                ? 'Send copied text and images to this device' : 'Send copied text to this device'},
-            {key: 'notifications', content: 'notification', title: 'Notifications', subtitle: 'Send notifications to this device'},
-            {key: 'calls', content: 'call', title: 'Call alerts', subtitle: 'Send incoming call alerts to this device'},
+            {key: 'clipboard', content: text ? 'clipboard' : 'clipboard_image', title: tr('Shared clipboard'),
+                subtitle: text && images ? tr('Send copied text and images to this device')
+                    : images ? tr('Image') : tr('Send copied text to this device')},
+            {key: 'notifications', content: 'notification', title: tr('Notifications'), subtitle: tr('Send notifications to this device')},
+            {key: 'calls', content: 'call', title: tr('Call alerts'), subtitle: tr('Send incoming call alerts to this device')},
         ];
         const rows = new Map();
         let syncing = true;
@@ -1483,8 +1501,8 @@ class SeloWindow extends Adw.ApplicationWindow {
             const row = new Adw.SwitchRow({
                 title: item.title,
                 use_markup: false,
-                subtitle: device.receives?.includes(item.content) === false
-                    ? `${device.name} doesn’t accept this right now` : item.subtitle,
+                subtitle: !device.receives.includes(item.content)
+                    ? tr('{0} doesn’t accept this right now', device.name) : item.subtitle,
                 active: current[item.key],
                 sensitive: false,
             });
@@ -1524,7 +1542,7 @@ class SeloWindow extends Adw.ApplicationWindow {
     }
 
     async _addNotificationApps(page, deviceId, dialog) {
-        const group = new Adw.PreferencesGroup({title: 'Receive notifications from'});
+        const group = new Adw.PreferencesGroup({title: tr('Receive notifications from')});
         page.add(group);
         let allowNew, apps;
         try {
@@ -1536,13 +1554,13 @@ class SeloWindow extends Adw.ApplicationWindow {
 
         const rows = new Map();
         const describe = () => {
-            group.description = allowNew ? 'New apps are allowed.' : 'New apps are blocked.';
+            group.description = allowNew ? tr('New apps are allowed.') : tr('New apps are blocked.');
             if (!apps.length)
-                group.description += ' Apps appear here when this device sends a notification.';
+                group.description += ' ' + tr('Apps appear here when this device sends a notification.');
         };
         describe();
         const buttons = new Gtk.Box({spacing: 8, margin_bottom: 8});
-        const search = new Gtk.SearchEntry({placeholder_text: 'Search apps', hexpand: true});
+        const search = new Gtk.SearchEntry({placeholder_text: tr('Search apps'), hexpand: true});
         search.connect('search-changed', () => {
             const query = search.text.trim().toLowerCase();
             for (const [id, row] of rows)
@@ -1573,7 +1591,7 @@ class SeloWindow extends Adw.ApplicationWindow {
                 saving = false;
             }
         };
-        for (const [label, enabled] of [['Allow all', true], ['Block all', false]]) {
+        for (const [label, enabled] of [[tr('Allow all'), true], [tr('Block all'), false]]) {
             const button = new Gtk.Button({label});
             button.connect('clicked', () => save('', enabled));
             buttons.append(button);
@@ -1595,15 +1613,15 @@ class SeloWindow extends Adw.ApplicationWindow {
 
     _openPreferences() {
         const dialog = new Adw.PreferencesDialog({
-            title: 'Preferences',
+            title: tr('Preferences'),
         });
         const page = new Adw.PreferencesPage();
         const group = new Adw.PreferencesGroup({
-            title: 'This computer',
+            title: tr('This computer'),
         });
 
         const nameRow = new Adw.EntryRow({
-            title: 'Device name',
+            title: tr('Device name'),
             text: this._deviceName,
             show_apply_button: true,
             sensitive: this._daemonAvailable,
@@ -1615,20 +1633,20 @@ class SeloWindow extends Adw.ApplicationWindow {
                     const props = await this._client.getProperties();
                     this._deviceName = props.deviceName;
                     nameRow.set_text(this._deviceName);
-                    this._toast('Device name updated');
+                    this._toast(tr('Device name updated'));
                 })
                 .catch(err => this._toast(cleanBusError(err)));
         });
         group.add(nameRow);
 
         const relay = new Adw.EntryRow({
-            title: 'Relay server', show_apply_button: true, sensitive: false,
-            tooltip_text: 'Enter an HTTPS iroh relay address. Leave blank for public relays.',
+            title: tr('Relay server'), show_apply_button: true, sensitive: false,
+            tooltip_text: tr('Enter an HTTPS iroh relay address. Leave blank for public relays.'),
         });
         group.add(relay);
         const refreshRelay = async () => {
             relay.text = await this._client.getRelay();
-            relay.title = relay.text ? 'Relay server' : 'Relay server (public by default)';
+            relay.title = relay.text ? tr('Relay server') : tr('Relay server (public by default)');
             relay.sensitive = true;
         };
         relay.connect('apply', async () => {
@@ -1636,7 +1654,7 @@ class SeloWindow extends Adw.ApplicationWindow {
                 relay.sensitive = false;
                 await this._client.setRelay(relay.text.trim());
                 await refreshRelay();
-                dialog.add_toast(new Adw.Toast({title: relay.text ? 'Relay updated' : 'Using public relays'}));
+                dialog.add_toast(new Adw.Toast({title: relay.text ? tr('Relay updated') : tr('Using public relays')}));
             } catch (err) {
                 relay.sensitive = true;
                 dialog.add_toast(new Adw.Toast({title: cleanBusError(err)}));
@@ -1645,19 +1663,19 @@ class SeloWindow extends Adw.ApplicationWindow {
         refreshRelay().catch(err => dialog.add_toast(new Adw.Toast({title: cleanBusError(err)})));
 
         const folderRow = new Adw.ActionRow({
-            title: 'Download folder',
-            subtitle: this._downloadFolder || 'Downloads',
+            title: tr('Download folder'),
+            subtitle: this._downloadFolder || tr('Downloads'),
             use_markup: false,
         });
         const openFolderBtn = new Gtk.Button({
             icon_name: 'folder-open-symbolic',
-            tooltip_text: 'Open download folder',
+            tooltip_text: tr('Open download folder'),
             valign: Gtk.Align.CENTER,
         });
         openFolderBtn.add_css_class('flat');
         openFolderBtn.update_property(
             [Gtk.AccessibleProperty.LABEL],
-            ['Open download folder']
+            [tr('Open download folder')]
         );
         openFolderBtn.connect('clicked', () => {
             if (this._downloadFolder)
@@ -1667,8 +1685,8 @@ class SeloWindow extends Adw.ApplicationWindow {
         group.add(folderRow);
 
         const serviceRow = new Adw.SwitchRow({
-            title: 'Background service',
-            subtitle: 'Keep Selo running to send and receive files',
+            title: tr('Background service'),
+            subtitle: tr('Keep Selo running to send and receive files'),
             active: this._daemonAvailable,
             sensitive: false,
         });
@@ -1686,20 +1704,20 @@ class SeloWindow extends Adw.ApplicationWindow {
                 }
             })
             .catch(() => {
-                serviceRow.subtitle = 'Install or update the Selo service on this computer';
+                serviceRow.subtitle = tr('Install or update the Selo service on this computer');
             });
         group.add(serviceRow);
 
         page.add(group);
         if (GLib.getenv('FLATPAK_ID') === 'io.github.fariszr.Selo') {
             const integrations = new Adw.PreferencesGroup({
-                title: 'Desktop integration',
-                description: 'Selo enables the extensions for your desktop automatically. They run outside the app. You may need to log out and back in.',
+                title: tr('Desktop integration'),
+                description: tr('Selo enables the extensions for your desktop automatically. They run outside the app. You may need to log out and back in.'),
             });
-            integrations.add(this._integrationRow(dialog, 'Gnome', 'GNOME Quick Settings and Files',
-                'Show Selo in Quick Settings and the Files menu'));
-            integrations.add(this._integrationRow(dialog, 'Kde', 'KDE Plasma and Dolphin',
-                'Show Selo in the system tray and Dolphin menu on Plasma 6.4 or later'));
+            integrations.add(this._integrationRow(dialog, 'Gnome', tr('GNOME Quick Settings and Files'),
+                tr('Show Selo in Quick Settings and the Files menu')));
+            integrations.add(this._integrationRow(dialog, 'Kde', tr('KDE Plasma and Dolphin'),
+                tr('Show Selo in the system tray and Dolphin menu on Plasma 6.4 or later')));
             page.add(integrations);
         }
         page.add(this._buildContinuityGroup());
@@ -1718,7 +1736,7 @@ class SeloWindow extends Adw.ApplicationWindow {
             if (desktop === 'Gnome' && row.active) {
                 this._client.missingFilesPackage().then(pkg => {
                     if (pkg && row.active)
-                        row.subtitle = `To send from Files, install ${pkg} and restart Files.`;
+                        row.subtitle = tr('To send from Files, install {0} and restart Files.', pkg);
                 }).catch(() => {});
             }
         };
@@ -1734,7 +1752,7 @@ class SeloWindow extends Adw.ApplicationWindow {
                     await this._client.setIntegrationInstalled(desktop, row.active);
                     updateSubtitle();
                     this._desktopNotice.revealed = false;
-                    dialog.add_toast(new Adw.Toast({title: 'If nothing changes, log out and back in'}));
+                    dialog.add_toast(new Adw.Toast({title: tr('If nothing changes, log out and back in')}));
                 } catch (err) {
                     row.active = !row.active;
                     dialog.add_toast(new Adw.Toast({title: cleanBusError(err)}));
@@ -1743,13 +1761,13 @@ class SeloWindow extends Adw.ApplicationWindow {
                 }
             });
         }).catch(() => {
-            row.subtitle = 'Install or update the Selo service on this computer';
+            row.subtitle = tr('Install or update the Selo service on this computer');
         });
         return row;
     }
 
     _buildContinuityGroup() {
-        const group = new Adw.PreferencesGroup({title: 'Continuity'});
+        const group = new Adw.PreferencesGroup({title: tr('Continuity')});
         for (const {key, title, subtitle, save} of CONTINUITY) {
             const row = new Adw.SwitchRow({
                 title,
@@ -1784,9 +1802,9 @@ class SeloWindow extends Adw.ApplicationWindow {
             license_type: Gtk.License.MIT_X11,
         });
         if (APP_VERSION && this._daemonVersion && this._daemonVersion !== APP_VERSION)
-            about.comments = `The running service is version ${this._daemonVersion}.`;
+            about.comments = tr('The running service is version {0}.', this._daemonVersion);
         else if (this._daemonAvailable && !this._daemonVersion)
-            about.comments = 'The running service uses an older version of Selo.';
+            about.comments = tr('The running service uses an older version of Selo.');
         about.present(this);
     }
 

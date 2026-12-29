@@ -8,26 +8,34 @@ struct SendPanel: View {
     @State private var sending = false
 
     var body: some View {
+        let devices = client.devices.filter { $0.receives.contains(files.isEmpty ? "text" : "file") }
+        let rows = devices.isEmpty ? client.devices.count : devices.count + (devices.count > 1 ? 1 : 0)
         VStack(alignment: .leading, spacing: 16) {
-            Text(files.isEmpty ? "Send text" : "Send files").font(.title2.bold())
+            Text(files.isEmpty ? localized("Send text") : localized("Send files")).font(.title2.bold())
             if files.isEmpty {
                 TextDraft(text: $text)
             } else {
                 FileSummary(files: files)
             }
-            if !client.devices.isEmpty { Text("Send to").font(.headline) }
+            if !devices.isEmpty { Text("Send to").font(.headline) }
             ScrollView {
                 VStack(spacing: 4) {
-                    ForEach(client.devices, id: \.id) { target in
+                    if devices.isEmpty {
+                        ForEach(client.devices, id: \.id) { target in
+                            Text(localized("{0} doesn’t accept this right now", target.name))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    ForEach(devices, id: \.id) { target in
                         recipient(target.name, icon: target.icon, ids: [target.id], offline: !target.connected)
                     }
-                    if client.devices.count > 1 {
+                    if devices.count > 1 {
                         Divider()
-                        recipient("All devices", icon: "rectangle.on.rectangle", ids: client.devices.map(\.id))
+                        recipient(localized("All devices"), icon: "rectangle.on.rectangle", ids: devices.map(\.id))
                     }
                 }
             }
-            .frame(height: CGFloat(min(5, client.devices.count + (client.devices.count > 1 ? 1 : 0))) * 48)
+            .frame(height: CGFloat(min(5, rows)) * 48)
             .disabled((files.isEmpty && text.isEmpty) || sending)
             HStack {
                 Button("One-time transfer…") {

@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using static Selo.Strings;
 
 namespace Selo;
 
@@ -19,11 +20,11 @@ public partial class CodeWindow : Window
         InitializeComponent();
         this.engine = engine;
         Pairing = pairing;
-        Title = pairing ? "Pair a device" : "Receive once";
+        Title = pairing ? Tr("Pair a device") : Tr("Receive once");
         Join.Visibility = pairing ? Visibility.Visible : Visibility.Collapsed;
         Instructions.Text = pairing
-            ? "Scan with Selo on a device you trust. It will join your network and can send files without asking."
-            : "Anyone with this code can send one transfer. Keep this window open. The code expires in 10 minutes.";
+            ? Tr("Scan with Selo on a device you trust. It will join your network and can send files without asking.")
+            : Tr("Anyone with this code can send one transfer. Keep this window open. The code expires in 10 minutes.");
         expiry.Tick += (_, _) => Close();
     }
 
@@ -47,7 +48,7 @@ public partial class CodeWindow : Window
             Qr.Source = BitmapSource.Create(side, side, 96, 96, PixelFormats.Gray8, null, pixels, side);
             Link.Text = code.Link;
             CopyButton.IsEnabled = true;
-            Status.Text = "Closing this window disables the code.";
+            Status.Text = Tr("Closing this window disables the code.");
             if (!Pairing) expiry.Start();
         }
         catch (Exception ex) { Status.Text = ex.Message; }
@@ -55,7 +56,7 @@ public partial class CodeWindow : Window
 
     void Copy(object sender, RoutedEventArgs e)
     {
-        try { ClipboardSync.Write(Link.Text, secret: true); Status.Text = "Link copied"; }
+        try { ClipboardSync.Write(Link.Text, secret: true); Status.Text = Tr("Link copied"); }
         catch (Exception ex) { Status.Text = ex.Message; }
     }
 
@@ -64,8 +65,8 @@ public partial class CodeWindow : Window
         PairButton.IsEnabled = false;
         CopyButton.IsEnabled = false;
         Qr.Visibility = Invite.Visibility = Visibility.Collapsed;
-        Instructions.Text = "Only pair devices you trust. Reopen this window to show a new code.";
-        Status.Text = "Pairing…";
+        Instructions.Text = Tr("Only pair devices you trust. Reopen this window to show a new code.");
+        Status.Text = Tr("Pairing…");
         try
         {
             // Retire our invitation before waiting for another device to reply.

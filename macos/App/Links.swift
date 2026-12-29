@@ -23,19 +23,26 @@ struct LinkPanel: View {
 
     var body: some View {
         VStack(spacing: 18) {
-            Text(pairing ? "Add device" : "One-time transfer").font(.title2.bold())
+            Text(pairing ? localized("Add device") : localized("One-time transfer")).font(.title2.bold())
+            let show = Text(pairing ? localized("Show code") : localized("Receive")).tag(true)
+            let use = Text(pairing ? localized("Use a code") : localized("Send")).tag(false)
             Picker("Method", selection: $showCode) {
-                Text(pairing ? "Show code" : "Receive").tag(true)
-                Text(pairing ? "Use a code" : "Send").tag(false)
+                if SeloApp.reverseControls {
+                    use
+                    show
+                } else {
+                    show
+                    use
+                }
             }.pickerStyle(.segmented).labelsHidden().disabled(busy)
             if showCode {
                 Invitation(client: client, pairing: pairing)
             } else {
                 HStack {
-                    TextField(pairing ? "Paste pairing link" : "Paste one-time link", text: $link)
+                    TextField(pairing ? localized("Paste pairing link") : localized("Paste one-time link"), text: $link)
                         .textFieldStyle(.roundedBorder)
                     Button { scanning.toggle() } label: {
-                        Label(scanning ? "Stop" : "Scan", systemImage: "camera")
+                        Label(scanning ? localized("Stop") : localized("Scan"), systemImage: "camera")
                     }
                 }
                 if scanning {
@@ -64,7 +71,7 @@ struct LinkPanel: View {
                 Spacer()
                 if busy { ProgressView().controlSize(.small) }
                 if !showCode {
-                    Button(pairing ? "Pair" : "Send", action: submit)
+                    Button(pairing ? localized("Pair") : localized("Send"), action: submit)
                         .keyboardShortcut(.defaultAction)
                         .disabled(scanning || busy || link.isEmpty || (!pairing && files.isEmpty && text.isEmpty))
                 }
@@ -99,7 +106,7 @@ struct Invitation: View {
                 if let image {
                     Image(nsImage: image).interpolation(.none).resizable()
                         .padding(16).background(.white, in: .rect(cornerRadius: 14))
-                        .accessibilityLabel(pairing ? "Pairing code" : "One-time code")
+                        .accessibilityLabel(pairing ? localized("Pairing code") : localized("One-time code"))
                 } else if expired {
                     Text("Code expired")
                 } else {
@@ -107,14 +114,14 @@ struct Invitation: View {
                 }
             }.frame(width: 236, height: 236)
             Text(pairing
-                 ? "Scan with Selo on your other device. Only share this code with devices you trust."
-                 : "Anyone with this code can send one transfer. Keep this window open. The code expires in 10 minutes.")
+                 ? localized("Scan with Selo on your other device. Only share this code with devices you trust.")
+                 : localized("Anyone with this code can send one transfer. Keep this window open. The code expires in 10 minutes."))
                 .foregroundStyle(.secondary).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Button {
                     if let code { client.copy(code.link); copied = true }
                 } label: {
-                    Label(copied ? "Copied" : "Copy link", systemImage: copied ? "checkmark" : "link")
+                    Label(copied ? localized("Copied") : localized("Copy link"), systemImage: copied ? "checkmark" : "link")
                 }.disabled(code == nil)
                 Button("New code") { stop(); start() }.disabled(code == nil && !expired)
             }
@@ -216,7 +223,7 @@ private struct Scanner: NSViewRepresentable {
                           let input = try? AVCaptureDeviceInput(device: camera),
                           self.session.canAddInput(input), self.session.canAddOutput(output) else {
                         self.finish(.failure(NSError(domain: "Selo", code: 1, userInfo: [
-                            NSLocalizedDescriptionKey: "Camera unavailable. Check camera access in System Settings or paste a link."
+                            NSLocalizedDescriptionKey: localized("Camera unavailable. Check camera access in System Settings or paste a link.")
                         ])))
                         return
                     }

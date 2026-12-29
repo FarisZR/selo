@@ -116,7 +116,7 @@ struct TextComposer: View {
                 TextField("Message or link", text: $text, axis: .vertical)
                     .lineLimit(4...12).focused($editing)
             }
-            .navigationTitle(targets.count == 1 ? "Send to \(targets[0].name)" : "Send to all devices")
+            .navigationTitle(targets.count == 1 ? localized("Send to {0}", targets[0].name) : localized("Send to all devices"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }

@@ -24,12 +24,12 @@ class PhoneButton private constructor(
     /** Presses it. Returns what went wrong, for the user of the other device. */
     fun press(context: Context, text: String?): String? {
         if (needsUnlock && context.getSystemService(KeyguardManager::class.java).isDeviceLocked) {
-            return "The device has to be unlocked for this."
+            return context.getString(R.string.the_device_has_to_be_unlocked)
         }
         // What the system does when the user replies in the notification itself.
         val filled = Intent().addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
         if (input != null) {
-            if (text.isNullOrBlank()) return "There is no text to send."
+            if (text.isNullOrBlank()) return context.getString(R.string.there_is_no_text_to_send)
             val results = Bundle().apply { putCharSequence(input.resultKey, text) }
             RemoteInput.addResultsToIntent(arrayOf(input), filled, results)
             RemoteInput.setResultsSource(filled, RemoteInput.SOURCE_FREE_FORM_INPUT)
@@ -38,7 +38,7 @@ class PhoneButton private constructor(
             intent.send(context, 0, filled)
             null
         } catch (_: PendingIntent.CanceledException) {
-            "The app no longer accepts it."
+            context.getString(R.string.the_app_no_longer_accepts_it)
         }
     }
 

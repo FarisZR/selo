@@ -63,7 +63,7 @@ struct OneTimeView: View {
                     Button("New code") { expired = false }.buttonStyle(.glassProminent)
                 } else {
                     Text("Ask the sender to scan this code. Keep Selo open while you wait.")
-                    LinkCode(code: client.receiving?.link, label: "One-time transfer code", lifetime: 600)
+                    LinkCode(code: client.receiving?.link, label: localized("One-time transfer code"), lifetime: 600)
                     Text("Anyone with this code can send one transfer in the next 10 minutes. Closing this screen ends the invitation.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }

@@ -4,6 +4,7 @@ import GObject from 'gi://GObject';
 import Gtk from 'gi://Gtk?version=4.0';
 import Pango from 'gi://Pango';
 
+import {tr} from './i18n.js';
 import {cleanBusError, SeloClient} from './bus.js';
 
 // Answers a notification of another device on desktops whose notifications
@@ -13,15 +14,15 @@ class ReplyWindow extends Adw.ApplicationWindow {
     _init(app, id) {
         super._init({
             application: app,
-            title: 'Reply',
+            title: tr('Reply'),
             default_width: 420,
             default_height: 260,
         });
         this._id = id;
         this._client = new SeloClient({});
 
-        this._title = new Adw.WindowTitle({title: 'Reply'});
-        this._send = new Gtk.Button({label: 'Send', sensitive: false});
+        this._title = new Adw.WindowTitle({title: tr('Reply')});
+        this._send = new Gtk.Button({label: tr('Send'), sensitive: false});
         this._send.add_css_class('suggested-action');
         this._send.connect('clicked', () => this._submit());
         const header = new Adw.HeaderBar({title_widget: this._title});
@@ -46,7 +47,7 @@ class ReplyWindow extends Adw.ApplicationWindow {
             left_margin: 8,
             right_margin: 8,
         });
-        this._text.update_property([Gtk.AccessibleProperty.LABEL], ['Reply']);
+        this._text.update_property([Gtk.AccessibleProperty.LABEL], [tr('Reply')]);
         this._text.buffer.connect('changed', () => this._update());
         const keys = new Gtk.EventControllerKey();
         keys.connect('key-pressed', (_keys, key, _code, state) => {

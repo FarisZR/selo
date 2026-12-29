@@ -6,9 +6,21 @@ struct SeloApp: App {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
 
+    // The app language can differ from the Mac's language and region.
+    static let direction: LayoutDirection = {
+        let language = Locale.Language(identifier: Bundle.main.preferredLocalizations.first ?? "en")
+        return language.characterDirection == .rightToLeft ? .rightToLeft : .leftToRight
+    }()
+
+    // AppKit lays out tab bars and segmented controls using the Mac’s direction.
+    static var reverseControls: Bool {
+        (direction == .rightToLeft) != (NSApp.userInterfaceLayoutDirection == .rightToLeft)
+    }
+
     var body: some Scene {
         Window("Selo", id: "main") {
             Home(client: delegate.client)
+                .environment(\.layoutDirection, Self.direction)
                 .onAppear {
                     delegate.client.showWindow = {
                         NSApp.activate()
@@ -45,10 +57,14 @@ struct SeloApp: App {
                 Button("Clear history") { delegate.client.clearFinished() }
             }
         }
-        Settings { Preferences(client: delegate.client) }
+        Settings {
+            Preferences(client: delegate.client)
+                .environment(\.layoutDirection, Self.direction)
+        }
 
         MenuBarExtra("Selo", systemImage: "arrow.up.arrow.down.circle") {
             QuickSend(client: delegate.client)
+                .environment(\.layoutDirection, Self.direction)
         }.menuBarExtraStyle(.window)
     }
 }
@@ -104,7 +120,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else if let text = board.string(forType: .string) {
             present(.send([], text))
         } else {
-            error.pointee = "Choose files or text to send."
+            error.pointee = localized("Choose files or text to send.") as NSString
         }
     }
 }
@@ -131,11 +147,11 @@ struct QuickSend: View {
                         } label: {
                             Label(device.name, systemImage: device.icon)
                                 .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                        }.buttonStyle(.plain).help("Send files")
+                        }.buttonStyle(.plain).help("Send files").disabled(!device.receives.contains("file"))
                         RingButton(client: client, device: device).labelStyle(.iconOnly)
-                        Button { client.sendClipboard(to: [device.id]) } label: {
+                        Button { client.sendClipboard(to: device) } label: {
                             Image(systemName: "doc.on.clipboard")
-                        }.help("Send clipboard")
+                        }.help("Send clipboard").disabled(!device.takesClipboard)
                     }
                     RingNote(device: device)
                 }

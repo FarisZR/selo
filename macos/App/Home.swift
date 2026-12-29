@@ -15,6 +15,8 @@ enum Filter: Hashable {
 }
 
 extension Device {
+    var takesClipboard: Bool { receives.contains("clipboard") || receives.contains("clipboard_image") }
+
     var icon: String {
         switch kind {
         case .phone: "iphone"
@@ -31,10 +33,10 @@ struct Home: View {
 
     private var title: String {
         switch client.filter {
-        case .all: "All transfers"
-        case .incoming: "Received"
-        case .outgoing: "Sent"
-        case .device: client.selectedDevice?.name ?? "All transfers"
+        case .all: localized("All transfers")
+        case .incoming: localized("Received")
+        case .outgoing: localized("Sent")
+        case .device: client.selectedDevice?.name ?? localized("All transfers")
         }
     }
 
@@ -75,7 +77,10 @@ struct Home: View {
             }
             .dropDestination(for: URL.self) { urls, _ in
                 guard client.ready, !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return false }
-                if let device = client.selectedDevice { client.send(urls, to: [device.id]) }
+                if let device = client.selectedDevice {
+                    guard device.receives.contains("file") else { return false }
+                    client.send(urls, to: [device.id])
+                }
                 else { client.panel = .send(urls) }
                 return true
             } isTargeted: { targeted = $0 }
@@ -84,17 +89,17 @@ struct Home: View {
                 ToolbarItem(id: "files") {
                     Button { client.chooseFiles(for: client.targets) } label: {
                         Label("Send files", systemImage: "folder.badge.plus")
-                    }.help("Send files or folders").disabled(!client.ready)
+                    }.help("Send files or folders").disabled(!client.ready || client.selectedDevice?.receives.contains("file") == false)
                 }
                 ToolbarItem(id: "text") {
                     Button { client.panel = .send([], "", client.selectedDevice?.id) } label: {
                         Label("Send text", systemImage: "square.and.pencil")
-                    }.help("Send text").disabled(!client.ready)
+                    }.help("Send text").disabled(!client.ready || client.selectedDevice?.receives.contains("text") == false)
                 }
                 ToolbarItem(id: "clipboard") {
                     Menu { ClipboardActions(client: client) } label: {
                         Label("Send clipboard", systemImage: "doc.on.clipboard")
-                    }.help("Send clipboard").disabled(client.devices.isEmpty)
+                    }.help("Send clipboard").disabled(!client.devices.contains(where: \.takesClipboard))
                 }
                 ToolbarItem(id: "once", placement: .primaryAction) {
                     Button { client.panel = .once() } label: {
@@ -110,26 +115,32 @@ struct Home: View {
         }
         .frame(minWidth: 690, minHeight: 460)
         .sheet(item: $client.panel) { panel in
-            if client.ready {
-                switch panel {
-                case .pair(let link, _): LinkPanel(client: client, pairing: true, link: link)
-                case .once(let link, let files, let text, _): LinkPanel(client: client, pairing: false, link: link, files: files, text: text)
-                case .send(let files, let text, let device, _):
-                    SendPanel(client: client, files: files, text: text, device: device)
-                case .sharing(let device): Sharing(client: client, device: device)
-                case .text(let text): TextPanel(client: client, text: text)
-                }
-            } else {
-                ProgressView().padding(40)
+            // AppKit presents sheets in a separate window with its own direction.
+            panelContent(panel).environment(\.layoutDirection, SeloApp.direction)
+        }
+    }
+
+    @ViewBuilder
+    private func panelContent(_ panel: Panel) -> some View {
+        if client.ready {
+            switch panel {
+            case .pair(let link, _): LinkPanel(client: client, pairing: true, link: link)
+            case .once(let link, let files, let text, _): LinkPanel(client: client, pairing: false, link: link, files: files, text: text)
+            case .send(let files, let text, let device, _):
+                SendPanel(client: client, files: files, text: text, device: device)
+            case .sharing(let device): Sharing(client: client, device: device)
+            case .text(let text): TextPanel(client: client, text: text)
             }
+        } else {
+            ProgressView().padding(40)
         }
     }
 
     private var summary: String {
         let count = client.transfers.filter { !$0.finished }.count
-        if count == 1 { return "1 transfer in progress" }
-        if count > 1 { return "\(count) transfers in progress" }
-        return client.ready ? "Ready to receive" : ""
+        if count == 1 { return localized("1 transfer in progress") }
+        if count > 1 { return localized("{0} transfers in progress", count) }
+        return client.ready ? localized("Ready to receive") : ""
     }
 
     private var sidebar: some View {
@@ -181,10 +192,11 @@ struct Home: View {
 struct ClipboardActions: View {
     @ObservedObject var client: Client
     var body: some View {
-        ForEach(client.devices, id: \.id) { device in
-            Button(device.name) { client.sendClipboard(to: [device.id]) }
+        let devices = client.devices.filter(\.takesClipboard)
+        ForEach(devices, id: \.id) { device in
+            Button(device.name) { client.sendClipboard(to: device) }
         }
-        if client.devices.count > 1 {
+        if devices.count > 1 {
             Divider()
             Button("All devices") { client.sendClipboard() }
         }
@@ -202,7 +214,7 @@ struct BatteryLevel: View {
             Text(verbatim: "\(battery.percent)%")
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Battery \(battery.percent)%" + (battery.charging ? ", charging" : ""))
+        .accessibilityLabel(localized(battery.charging ? "Battery {0}%, charging" : "Battery {0}%", battery.percent))
     }
 }
 
@@ -218,7 +230,7 @@ struct DeviceRow: View {
                     Text(device.name).lineLimit(1)
                     HStack(spacing: 4) {
                         Circle().fill(device.connected ? Color.green : Color.secondary).frame(width: 6, height: 6)
-                        Text(device.connected ? "Connected" : "Offline")
+                        Text(device.connected ? localized("Connected") : localized("Offline"))
                         if let battery = device.battery { BatteryLevel(battery: battery) }
                     }.font(.caption).foregroundStyle(.secondary)
                     if !device.versionNote.isEmpty {
@@ -230,22 +242,22 @@ struct DeviceRow: View {
             Spacer(minLength: 0)
             Menu { options } label: { Image(systemName: "ellipsis.circle") }
                 .menuIndicator(.hidden).menuStyle(.borderlessButton).fixedSize()
-                .accessibilityLabel("Options for \(device.name)")
+                .accessibilityLabel(localized("Options for {0}", device.name))
         }
         .padding(.vertical, 4)
         .background(targeted ? Color.accentColor.opacity(0.18) : Color.clear)
         .contextMenu { options }
         .dropDestination(for: URL.self) { urls, _ in
-            guard !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return false }
+            guard device.receives.contains("file"), !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return false }
             client.send(urls, to: [device.id])
             return true
         } isTargeted: { targeted = $0 }
     }
 
     @ViewBuilder private var options: some View {
-        Button("Send files…") { client.chooseFiles(for: [device.id]) }
-        Button("Send text…") { client.panel = .send([], "", device.id) }
-        Button("Send clipboard") { client.sendClipboard(to: [device.id]) }
+        if device.receives.contains("file") { Button("Send files…") { client.chooseFiles(for: [device.id]) } }
+        if device.receives.contains("text") { Button("Send text…") { client.panel = .send([], "", device.id) } }
+        if device.takesClipboard { Button("Send clipboard") { client.sendClipboard(to: device) } }
         RingButton(client: client, device: device)
         Divider()
         Button("Sharing…") { client.panel = .sharing(device) }
@@ -258,10 +270,13 @@ struct RingButton: View {
 
     var body: some View {
         let ringing = device.ring?.on == true
-        if ringing || device.receives.contains("ring") {
+        let canRing = device.receives.contains("ring")
+        if ringing || canRing {
             Button { client.run { try $0.perform(.ring(device.id, !ringing)) } } label: {
-                Label(ringing ? "Stop ringing" : "Ring", systemImage: ringing ? "bell.slash" : "bell")
-            }.help(ringing ? "Stop ringing" : "Ring to find it")
+                Label(ringing ? localized("Stop ringing") : localized("Ring"), systemImage: ringing ? "bell.slash" : "bell")
+            }
+            .disabled(!canRing)
+            .help(ringing ? localized("Stop ringing") : localized("Ring to find it"))
         }
     }
 }
@@ -290,17 +305,19 @@ struct Transfers: View {
         List(selection: $selected) {
             if let device = client.selectedDevice {
                 HStack {
-                    Label(device.connected ? "Connected" : "Send when available", systemImage: device.icon)
+                    Label(device.connected ? localized("Connected") : localized("Send when available"), systemImage: device.icon)
                         .foregroundStyle(.secondary)
                     Spacer()
                     Button("Sharing…") { client.panel = .sharing(device) }
-                    Button("Send files…") { client.chooseFiles(for: [device.id]) }.buttonStyle(.borderedProminent)
+                    if device.receives.contains("file") {
+                        Button("Send files…") { client.chooseFiles(for: [device.id]) }.buttonStyle(.borderedProminent)
+                    }
                 }.padding(.vertical, 6)
             }
             let active = items.filter { !$0.finished }
-            if !active.isEmpty { section("In progress", items: active) }
+            if !active.isEmpty { section(localized("In progress"), items: active) }
             let recent = items.filter(\.finished)
-            if !recent.isEmpty { section("Recent", items: recent) }
+            if !recent.isEmpty { section(localized("Recent"), items: recent) }
         }
         .listStyle(.inset)
         .contextMenu(forSelectionType: String.self) { ids in
@@ -330,7 +347,7 @@ struct Transfers: View {
                 } else { ContentUnavailableView.search(text: search) }
             }
         }
-        .searchable(text: $search, placement: .toolbar, prompt: "Search transfers")
+        .searchable(text: $search, placement: .toolbar, prompt: localized("Search transfers"))
         .onChange(of: client.filter) { selected = nil; search = "" }
     }
 
@@ -381,12 +398,12 @@ struct TransferRow: View {
     private var status: String {
         switch item.phase {
         case .active:
-            "\(size(item.bytesDone)) of \(size(item.bytesTotal)) · \(item.direct ? "Direct" : "Relay")"
-        case .waiting: "Waiting for \(item.deviceName)"
-        case .connecting: "Connecting…"
-        case .failed: item.error ?? "Failed"
-        case .done: item.text == nil ? size(item.bytesTotal) : "Text"
-        case .cancelled: "Cancelled"
+            localized("{0} of {1} · {2}", size(item.bytesDone), size(item.bytesTotal), item.direct ? localized("Direct") : localized("Relay"))
+        case .waiting: localized("Waiting for {0}", item.deviceName)
+        case .connecting: localized("Connecting…")
+        case .failed: item.error ?? localized("Failed")
+        case .done: item.text == nil ? size(item.bytesTotal) : localized("Text")
+        case .cancelled: localized("Cancelled")
         }
     }
 
@@ -413,7 +430,7 @@ struct TransferRow: View {
                 }.help("Cancel transfer")
             } else if let text = item.text {
                 Button { client.panel = .text(text) } label: { Label("View text", systemImage: "eye") }.help("View text")
-                Button { client.copy(text); client.flash("Copied") } label: {
+                Button { client.copy(text); client.flash(localized("Copied")) } label: {
                     Label("Copy text", systemImage: "doc.on.doc")
                 }.help("Copy text")
             } else if !item.saved.isEmpty {

@@ -16,6 +16,7 @@ pub struct CliDevice {
     pub connected: bool,
     #[serde(rename = "versionNote", skip_serializing_if = "String::is_empty")]
     pub version_note: String,
+    pub receives: Vec<String>,
     /// Only while connected, and only if it has one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub battery: Option<CliBattery>,

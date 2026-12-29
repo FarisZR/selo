@@ -1,6 +1,7 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
+import {tr} from './i18n.js';
 export const BUS_NAME = 'io.github.fariszr.Selo';
 export const OBJECT_PATH = '/io/github/fariszr/Selo';
 export const IFACE_NAME = 'io.github.fariszr.Selo1';
@@ -10,10 +11,10 @@ const REPLIES_IFACE = 'io.github.fariszr.Selo.Replies1';
 
 export function cleanBusError(err) {
     if (!err)
-        return 'Something went wrong';
+        return tr('Something went wrong');
     if (Gio.DBusError.is_remote_error(err))
         Gio.DBusError.strip_remote_error(err);
-    return err.message || 'Something went wrong';
+    return err.message || tr('Something went wrong');
 }
 
 function unpackTransfer(variant) {
@@ -209,7 +210,7 @@ export class SeloClient {
             IFACE_NAME,
             'ListDevices',
             null,
-            new GLib.VariantType('(a(sssb))')
+            new GLib.VariantType('(a(sssbas))')
         );
         const [rows] = reply.deepUnpack();
         const optional = async (method, type) => {
@@ -224,18 +225,16 @@ export class SeloClient {
             }
         };
         const notes = await optional('DeviceVersionNotes', '(a{ss})');
-        const receives = await optional('DeviceReceives', '(a{sas})');
         const batteries = await optional('DeviceBatteries', '(a{s(yb)})');
         const rings = await optional('DeviceRings', '(a{s(bbs)})');
-        return rows.map(([id, name, kind, connected]) => ({
+        return rows.map(([id, name, kind, connected, receives]) => ({
             id,
             name,
             kind,
             connected,
             versionNote: notes[id] ?? '',
-            receives: receives[id],
+            receives,
             battery: batteries[id],
-            // Undefined if it cannot ring.
             ring: rings[id],
         }));
     }

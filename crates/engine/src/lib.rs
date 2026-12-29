@@ -11,6 +11,7 @@
 
 mod battery;
 mod continuity;
+mod data;
 mod engine;
 mod files;
 mod mesh;
@@ -28,14 +29,16 @@ use std::{collections::BTreeSet, path::PathBuf, sync::Arc};
 use tokio::sync::mpsc;
 
 pub use continuity::{
-    MAX_CLIPBOARD_IMAGE, decode_wake_payload, dispatch_inline, read_clipboard_image, wake_sender,
+    MAX_CLIPBOARD_IMAGE, Refused, decode_wake_payload, dispatch_inline, read_clipboard_image,
+    wake_sender,
 };
+pub use data::{DataBody, ReceivedData};
 pub use engine::{Engine, needs_sync, queued_for_anyone, wake_is_ready_notice};
 pub use files::{Source, spool};
 pub use iroh::{EndpointId, RelayUrl};
 pub use proto::{
     Battery, CallAlert, CallPhase, Clipboard, DeviceKind, Features, NotificationAction,
-    NotificationButton, RemoteNotification, WakePayload, content,
+    NotificationButton, RemoteNotification, RingRequest, WakePayload, content,
 };
 pub use store::NotificationApps;
 

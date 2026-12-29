@@ -1,6 +1,7 @@
 package io.github.fariszr.selo
 
 import android.content.ClipData
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -24,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.IntentCompat
@@ -39,115 +41,98 @@ import kotlinx.coroutines.withContext
 
 private const val SHARE_TAG = "ShareActivity"
 
+internal class SharedItems(val uris: List<Uri> = emptyList(), val text: String? = null) {
+    val capability = if (uris.isEmpty()) "text" else "file"
+
+    fun summary(context: Context): String = when {
+        uris.size == 1 -> uris.first().lastPathSegment?.substringAfterLast('/') ?: context.getString(R.string.one_file)
+        uris.size > 1 -> context.getString(R.string.file_count, uris.size)
+        else -> text.orEmpty().trim().lineSequence().first().take(60)
+    }
+
+    suspend fun send(context: Context, devices: List<Device>, fromPicker: Boolean = false) {
+        if (devices.isEmpty()) return
+        val name = devices.singleOrNull()?.name
+        val core = context.seloCore
+        val unsupported = devices.firstOrNull { capability !in it.receives }
+        val failure = when {
+            unsupported != null -> context.getString(R.string.device_unavailable, unsupported.name)
+            uris.isEmpty() -> {
+                core.sendText(devices, text.orEmpty())
+                null
+            }
+            else -> withContext(Dispatchers.IO) {
+                // Hand off the open descriptors before the activity loses its temporary URI grants.
+                try {
+                    val files = Core.openFilesFromUris(context, uris)
+                    if (files.isEmpty()) {
+                        context.getString(
+                            if (fromPicker) R.string.could_not_read_selected_files else R.string.could_not_read_shared_files,
+                        )
+                    } else {
+                        core.sendFiles(devices, files)
+                        null
+                    }
+                } catch (e: Exception) {
+                    Log.w(SHARE_TAG, "Failed to open shared files", e)
+                    Core.readableError(context, e)
+                }
+            }
+        }
+        if (failure != null) Notifications.showSendFailed(context, name, failure)
+        val message = failure ?: context.getString(R.string.sending_to, name ?: context.getString(R.string.all_devices_lower))
+        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+    }
+}
+
+// Both the share sheet and the pairing activity can receive intents from other apps.
+internal fun Context.incomingShare(uris: Collection<Uri>, text: String?): SharedItems? {
+    val allowed = uris.filter { Core.isAllowedExternalUri(this, it) }
+    if (uris.isNotEmpty() && allowed.isEmpty()) {
+        Toast.makeText(this, R.string.cannot_share_this_file, Toast.LENGTH_SHORT).show()
+        Notifications.showSendFailed(this, null, getString(R.string.cannot_share_files_from_this_location))
+        return null
+    }
+    if (allowed.isEmpty() && text.isNullOrEmpty()) return null
+    return SharedItems(allowed, text)
+}
+
 class ShareActivity : ComponentActivity() {
     private val sendStarted = AtomicBoolean(false)
-
-    private data class Payload(
-        val uris: List<Uri>,
-        val text: String?,
-        val rejectedUnsafeUri: Boolean,
-    ) {
-        val summary: String
-            get() = when {
-                uris.size == 1 -> uris.first().lastPathSegment?.substringAfterLast('/') ?: "1 file"
-                uris.size > 1 -> "${uris.size} files"
-                !text.isNullOrBlank() -> text.trim().lineSequence().firstOrNull()?.take(60).orEmpty()
-                else -> ""
-            }
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val payload = extractPayload(intent)
-        if (payload == null) {
-            finish()
-            return
+        val payload = extractPayload(intent) ?: return finish()
+        // A stale Direct Share shortcut must never redirect a share to another device.
+        val paired = seloCore.cachedDevices()
+        val devices = paired.filter { payload.capability in it.receives }
+        val shortcut = intent.getStringExtra(Intent.EXTRA_SHORTCUT_ID)?.takeIf { it.isNotBlank() }
+        val targetId = shortcut ?: paired.singleOrNull()?.id
+        if (targetId != null) {
+            val device = devices.firstOrNull { it.id == targetId }
+            if (device != null) return send(listOf(device), payload)
+            val message = getString(R.string.device_unavailable, seloCore.cachedDeviceName(targetId))
+            Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+        } else if (paired.isEmpty()) {
+            launchPairingWithPayload(payload)
+        } else if (devices.isEmpty()) {
+            Toast.makeText(this, R.string.send_failed, Toast.LENGTH_SHORT).show()
+        } else {
+            return showPickerSheet(devices, payload)
         }
-        if (payload.rejectedUnsafeUri && payload.uris.isEmpty()) {
-            Toast.makeText(this, "Cannot share this file", Toast.LENGTH_SHORT).show()
-            Notifications.showSendFailed(this, null, "Cannot share files from this location")
-            finish()
-            return
-        }
-        if (payload.uris.isEmpty() && payload.text.isNullOrEmpty()) {
-            finish()
-            return
-        }
-
-        // Read the persisted device list immediately without starting the engine.
-        val devices = seloCore.cachedDevices()
-        val shortcutId = intent.getStringExtra(Intent.EXTRA_SHORTCUT_ID)
-        if (!shortcutId.isNullOrBlank()) {
-            val targetName = devices.firstOrNull { it.id == shortcutId }?.name
-                ?: seloCore.cachedDeviceName(shortcutId)
-            send(listOf(shortcutId), targetName, payload)
-            return
-        }
-
-        when {
-            devices.size == 1 -> {
-                val only = devices.first()
-                send(listOf(only.id), only.name, payload)
-            }
-            devices.isEmpty() -> {
-                launchPairingWithPayload(payload)
-                finish()
-            }
-            else -> {
-                showPickerSheet(devices, payload)
-            }
-        }
+        finish()
     }
 
-    /** [deviceName] is null when it goes to all devices. */
-    private fun send(deviceIds: List<String>, deviceName: String?, payload: Payload) {
+    private fun send(devices: List<Device>, payload: SharedItems) {
         if (!sendStarted.compareAndSet(false, true)) return
-        val sending = "Sending to ${deviceName ?: "all devices"}"
-        if (payload.uris.isEmpty()) {
-            val text = payload.text
-            if (!text.isNullOrEmpty()) {
-                if (deviceName != null) {
-                    seloCore.sendText(deviceIds.single(), text, deviceName)
-                } else {
-                    seloCore.sendTextMany(deviceIds, text)
-                }
-                Toast.makeText(this, sending, Toast.LENGTH_SHORT).show()
-            }
-            finish()
-            return
-        }
-
-        // Open streams off the main thread while keeping this activity alive so temporary
-        // URI permissions stay granted until descriptors are detached.
         lifecycleScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching { Core.openFilesFromUris(this@ShareActivity, payload.uris) }
-            }
-            result.onSuccess { opened ->
-                if (opened.isEmpty()) {
-                    val msg = "Could not read shared files"
-                    Notifications.showSendFailed(this@ShareActivity, deviceName, msg)
-                    Toast.makeText(this@ShareActivity, msg, Toast.LENGTH_SHORT).show()
-                } else {
-                    if (deviceName != null) {
-                        seloCore.sendFiles(deviceIds.single(), opened, deviceName)
-                    } else {
-                        seloCore.sendFilesMany(deviceIds, opened)
-                    }
-                    Toast.makeText(this@ShareActivity, sending, Toast.LENGTH_SHORT).show()
-                }
-            }.onFailure { err ->
-                Log.w(SHARE_TAG, "Failed to open shared files", err)
-                val msg = Core.readableError(err)
-                Notifications.showSendFailed(this@ShareActivity, deviceName, msg)
-                Toast.makeText(this@ShareActivity, msg, Toast.LENGTH_SHORT).show()
-            }
+            payload.send(this@ShareActivity, devices)
             finish()
         }
     }
 
-    private fun launchPairingWithPayload(payload: Payload) {
+    private fun launchPairingWithPayload(payload: SharedItems) {
         val pairIntent = Intent(this, MainActivity::class.java).apply {
             action = MainActivity.ACTION_PAIR_AND_SHARE
             addFlags(
@@ -157,7 +142,7 @@ class ShareActivity : ComponentActivity() {
             )
             if (payload.uris.isNotEmpty()) {
                 putParcelableArrayListExtra(MainActivity.EXTRA_SHARE_URIS, ArrayList(payload.uris))
-                val clip = ClipData.newUri(contentResolver, "Shared files", payload.uris.first())
+                val clip = ClipData.newUri(contentResolver, getString(R.string.shared_files), payload.uris.first())
                 for (i in 1 until payload.uris.size) {
                     clip.addItem(ClipData.Item(payload.uris[i]))
                 }
@@ -170,15 +155,15 @@ class ShareActivity : ComponentActivity() {
         startActivity(pairIntent)
     }
 
-    private fun showPickerSheet(devices: List<Device>, payload: Payload) {
+    private fun showPickerSheet(devices: List<Device>, payload: SharedItems) {
         enableEdgeToEdge()
         setContent {
             SeloTheme {
                 ShareDevicePickerSheet(
                     devices = devices,
-                    subtitle = payload.summary,
-                    onSelect = { device -> send(listOf(device.id), device.name, payload) },
-                    onSelectAll = { send(devices.map { it.id }, null, payload) },
+                    subtitle = payload.summary(this@ShareActivity),
+                    onSelect = { device -> send(listOf(device), payload) },
+                    onSelectAll = { send(devices, payload) },
                     onDismiss = {
                         if (!sendStarted.get()) finish()
                     },
@@ -187,7 +172,7 @@ class ShareActivity : ComponentActivity() {
         }
     }
 
-    private fun extractPayload(intent: Intent?): Payload? {
+    private fun extractPayload(intent: Intent?): SharedItems? {
         if (intent == null) return null
         val rawUris = LinkedHashSet<Uri>()
         when (intent.action) {
@@ -207,24 +192,7 @@ class ShareActivity : ComponentActivity() {
             }
         }
 
-        val allowedUris = ArrayList<Uri>(rawUris.size)
-        var rejectedUnsafe = false
-        for (uri in rawUris) {
-            if (Core.isAllowedExternalUri(this, uri)) {
-                allowedUris.add(uri)
-            } else {
-                rejectedUnsafe = true
-                Log.w(SHARE_TAG, "Rejected unsafe URI: scheme=${uri.scheme} authority=${uri.authority}")
-            }
-        }
-
-        val text = intent.getStringExtra(Intent.EXTRA_TEXT)
-        if (allowedUris.isEmpty() && text.isNullOrEmpty() && !rejectedUnsafe) return null
-        return Payload(
-            uris = allowedUris,
-            text = text,
-            rejectedUnsafeUri = rejectedUnsafe,
-        )
+        return incomingShare(rawUris, intent.getStringExtra(Intent.EXTRA_TEXT))
     }
 }
 
@@ -255,7 +223,7 @@ private fun ShareDevicePickerSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                text = "Send to",
+                text = stringResource(R.string.send_to),
                 style = MaterialTheme.typography.headlineSmall,
                 modifier = Modifier.padding(horizontal = 4.dp),
             )

@@ -231,7 +231,7 @@ def exercise(sender, receiver, signals):
     key = sender.post()
     wait("Linux notification", lambda: received(signals, key))
     peer = wait("Android notification", lambda: receiver.mirrored(key))
-    name = next(name for device, name, _, _ in bus("ListDevices")[0] if device == peer)
+    name = next(name for device, name, *_ in bus("ListDevices")[0] if device == peer)
     bus("DismissNotification", "ss", peer, key)
     wait("dismissal on sender and other Android", lambda: all(
         key not in phone.notifications() for phone in (sender, receiver)))

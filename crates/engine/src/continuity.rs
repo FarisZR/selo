@@ -10,7 +10,6 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
-use bytes::Bytes;
 use iroh::{
     EndpointId,
     endpoint::{Connection, RecvStream, SendStream},
@@ -24,13 +23,13 @@ use crate::{
     NotificationEvent, RingEvent,
     engine::{Inner, NotPaired, REPLY_TIMEOUT, new_id},
     proto::{
-        self, CallAlert, CallPhase, Clipboard, ClipboardImage, Features, Msg, NotificationAction,
-        RemoteNotification, Wake, WakePayload, clamp, content,
+        self, CallAlert, CallPhase, Clipboard, ClipboardImage, Data, Features, Msg,
+        NotificationAction, RemoteNotification, Wake, WakePayload, clamp, content,
     },
     ringing::is_current,
     store::write_private,
     transfer::reply,
-    wake::{PushResult, Urgency},
+    wake::{MAX_PLAINTEXT, PushResult, Urgency},
 };
 
 const MAX_CLIPBOARD: usize = 256 * 1024;
@@ -39,9 +38,7 @@ const MAX_IMAGE: usize = 16 * 1024 * 1024;
 /// When the user asked for it. Devices hold the whole image in memory.
 pub const MAX_CLIPBOARD_IMAGE: usize = 64 * 1024 * 1024;
 /// An image that takes longer would replace what the user copied since.
-const IMAGE_TIMEOUT: Duration = Duration::from_secs(120);
-/// Push services take 4096 bytes, and encryption and headers need some.
-const MAX_INLINE: usize = 3200;
+pub(crate) const BODY_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Default)]
 pub(crate) struct Continuity {
@@ -70,6 +67,25 @@ struct LastClipboard {
 struct LastText {
     event: ClipboardEvent,
     recipients: Option<Vec<EndpointId>>,
+    sending: Vec<EndpointId>,
+}
+
+// A live copy can open the very link that triggers catch-up. Suppress its
+// replay for that peer until delivery finishes, fails or is cancelled.
+struct SendingCopy<'a> {
+    clipboard: &'a Mutex<LastClipboard>,
+    peer: EndpointId,
+    id: &'a str,
+}
+
+impl Drop for SendingCopy<'_> {
+    fn drop(&mut self) {
+        if let Some(last) = &mut self.clipboard.lock().unwrap().text
+            && last.event.item.id == self.id
+        {
+            last.sending.retain(|p| *p != self.peer);
+        }
+    }
 }
 
 impl LastClipboard {
@@ -99,10 +115,23 @@ impl LastClipboard {
 
 /// The peer answered that it does not take this.
 #[derive(Debug)]
-pub(crate) struct Refused(String);
+pub struct Refused {
+    /// Machine-readable refusal, when supplied. For example, `busy` or `not_taken`.
+    pub code: Option<String>,
+    pub reason: String,
+}
+
+impl Refused {
+    fn not_taken(reason: String) -> Self {
+        Self {
+            code: Some(proto::CODE_NOT_TAKEN.into()),
+            reason,
+        }
+    }
+}
 impl std::fmt::Display for Refused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.reason)
     }
 }
 impl std::error::Error for Refused {}
@@ -113,6 +142,7 @@ type Copied = (Vec<EndpointId>, Parcel, usize);
 /// The same news in both forms it can travel in.
 pub(crate) struct Parcel {
     pub msg: Msg,
+    pub image_ms: Option<u64>,
     /// None if it never fits in one.
     pub push: Option<WakePayload>,
     pub urgency: Urgency,
@@ -126,29 +156,42 @@ impl Engine {
     }
 
     pub fn set_features(&self, features: Features) {
-        {
+        let changed = self.inner.change_receives(|| {
             let mut store = self.inner.store.lock().unwrap();
+            if store.state.features == features {
+                return false;
+            }
             store.state.features = features;
             store.save_logged();
+            true
+        });
+        if changed {
+            self.inner.emit(Event::FeaturesChanged(features));
         }
-        self.inner.emit(Event::FeaturesChanged(features));
-        self.inner.announce_list();
     }
 
-    /// Changes what this client can make use of, from [`content`] or its own,
-    /// after [`crate::Config::receives`]. The others hear about it and send
-    /// only what is listed. That can wake a phone, so it is for lasting changes.
-    pub fn set_receivable(&self, names: &[&str], on: bool) {
-        {
+    /// Update the receive list atomically. Peers that are away learn about
+    /// the change on their next connection.
+    pub fn set_receivable(&self, names: &[&str], on: bool) -> Result<()> {
+        self.inner.change_receives(|| {
             let mut list = self.inner.receivable.lock().unwrap();
-            if on {
-                let names = names.iter().filter(|name| content::is_name(name));
-                list.extend(names.map(|&name| name.to_owned()));
-            } else {
-                list.retain(|name| !names.contains(&name.as_str()));
+            let mut updated = list.clone();
+            for &name in names {
+                if !content::is_name(name) {
+                    bail!("Invalid capability name");
+                }
+                if on {
+                    updated.insert(name.to_owned());
+                } else {
+                    updated.remove(name);
+                }
             }
-        }
-        self.inner.announce_list();
+            if updated.len() > content::MAX_NAMES {
+                bail!("Too many capabilities");
+            }
+            *list = updated;
+            Ok(())
+        })
     }
 
     /// What this device shares automatically with `id`.
@@ -275,17 +318,6 @@ impl Engine {
         let targets = match targets {
             Some(ids) => {
                 self.inner.check_takes(&ids, content::CLIPBOARD)?;
-                // Older recipients can forward this text to a third device on reconnect.
-                let store = self.inner.store.lock().unwrap();
-                for id in &ids {
-                    let peer = store.peer(id).context("this device is not paired")?;
-                    if !peer.private_clipboard {
-                        bail!(
-                            "Update Selo on {} and reconnect before sending clipboard text to just that device.",
-                            peer.name
-                        );
-                    }
-                }
                 ids
             }
             None => self.inner.targets_for(content::CLIPBOARD, explicit),
@@ -307,6 +339,7 @@ impl Engine {
             };
             last.text = Some(LastText {
                 recipients,
+                sending: vec![],
                 event: ClipboardEvent {
                     peer: self.id(),
                     peer_name: from_name.clone(),
@@ -320,7 +353,12 @@ impl Engine {
         Ok(Some((
             targets,
             Parcel {
-                msg: Msg::Clipboard(item.clone()),
+                image_ms: None,
+                msg: Msg::Data(Data::json_with_id(
+                    content::CLIPBOARD,
+                    item.id.clone(),
+                    &item,
+                )),
                 push: Some(WakePayload::Clipboard { from_name, item }),
                 urgency: Urgency::High,
                 insist: explicit,
@@ -363,15 +401,18 @@ impl Engine {
             return Ok(None);
         };
         let bytes = image.len();
+        let mut data = Data::new(content::CLIPBOARD_IMAGE, new_id(), image);
+        data.resume = true;
+        data.metadata = serde_json::to_value(ClipboardImage {
+            mime: mime.into(),
+            size: data.size,
+            timestamp_ms,
+        })?;
         Ok(Some((
             targets,
             Parcel {
-                msg: Msg::ClipboardImage(ClipboardImage {
-                    mime: mime.into(),
-                    size: bytes as u64,
-                    timestamp_ms,
-                    bytes: image.into(),
-                }),
+                image_ms: Some(timestamp_ms),
+                msg: Msg::Data(data),
                 push: None,
                 urgency: Urgency::High,
                 insist: explicit,
@@ -410,7 +451,8 @@ impl Engine {
         self.inner.fan_out(
             targets,
             Parcel {
-                msg: Msg::Notification(notification.clone()),
+                image_ms: None,
+                msg: Msg::data(content::NOTIFICATION, &notification),
                 push: Some(WakePayload::Notification {
                     from_name: self.name(),
                     notification,
@@ -455,10 +497,18 @@ impl Engine {
 
     /// Tells `peer` that its notification was dismissed here.
     pub fn dismiss_notification(&self, peer: EndpointId, id: String) {
+        if self
+            .inner
+            .check_takes(&[peer], content::NOTIFICATION_DISMISS)
+            .is_err()
+        {
+            return;
+        }
         self.inner.fan_out(
             vec![peer],
             Parcel {
-                msg: Msg::NotificationDismiss { id: id.clone() },
+                image_ms: None,
+                msg: Msg::data(content::NOTIFICATION_DISMISS, &id),
                 push: Some(WakePayload::NotificationDismiss { id }),
                 urgency: Urgency::Normal,
                 insist: false,
@@ -483,7 +533,7 @@ impl Engine {
         // Only the wake-up is pushed. A pushed reply could arrive hours later,
         // when it has long been given up here, and nobody would hear of it.
         let sending = action.text.is_some();
-        let msg = Msg::NotificationAction(action);
+        let msg = Msg::data(content::NOTIFICATION_ACTION, &action);
         let mut asked = false;
         for _ in 0..2 {
             let Ok(conn) = self.inner.link(peer, true).await else {
@@ -548,7 +598,8 @@ impl Engine {
         self.inner.fan_out(
             targets,
             Parcel {
-                msg: Msg::Call(call.clone()),
+                image_ms: None,
+                msg: Msg::data(content::CALL, &call),
                 push: Some(WakePayload::Call {
                     from_name: self.name(),
                     call,
@@ -568,21 +619,16 @@ impl Inner {
 
     /// What this device takes right now.
     pub fn receives(&self) -> BTreeSet<String> {
-        let features = self.features();
+        let store = self.store.lock().unwrap();
         let mut list = self.receivable.lock().unwrap().clone();
-        list.retain(|content| features.allow(content));
+        list.retain(|content| store.state.features.allow(content));
         list
     }
 
     /// Whether this device takes `content` right now.
     pub fn takes(&self, content: &str) -> bool {
-        self.features().allow(content) && self.receivable.lock().unwrap().contains(content)
-    }
-
-    /// Everything gets an answer. Silence looks like a broken link, and the
-    /// sender would try again.
-    pub fn refuses(&self, msg: &Msg) -> bool {
-        msg.content().is_some_and(|content| !self.takes(content))
+        let store = self.store.lock().unwrap();
+        store.state.features.allow(content) && self.receivable.lock().unwrap().contains(content)
     }
 
     fn latest_clipboard(&self) -> Option<ClipboardEvent> {
@@ -590,9 +636,9 @@ impl Inner {
         last.text.as_ref().map(|l| l.event.clone())
     }
 
-    /// What a greeting carries for a device that was away.
+    /// What to replay after a device reconnects.
     pub fn clipboard_for_greeting(&self, peer: &EndpointId) -> Option<Clipboard> {
-        let (private, takes_images) = {
+        let takes_images = {
             let store = self.store.lock().unwrap();
             let record = store.peer(peer)?;
             if !store.state.features.clipboard
@@ -601,27 +647,36 @@ impl Inner {
             {
                 return None;
             }
-            (
-                record.private_clipboard,
-                record.takes(content::CLIPBOARD_IMAGE),
-            )
+            record.takes(content::CLIPBOARD_IMAGE)
         };
         // Only the origin knows which devices were selected for this copy.
         let last = self.continuity.clipboard.lock().unwrap();
         let newest = last.timestamp_ms;
         let last = last.text.as_ref()?;
-        // Images are left out: a greeting is one message, repeated on every
-        // connection. The text from before one would replace it on a device
-        // that has it.
+        // Replaying older text would replace a more recent image.
         if takes_images && last.event.item.timestamp_ms < newest {
             return None;
         }
         (last.event.item.origin == self.id()
+            && !last.sending.contains(peer)
             && last
                 .recipients
                 .as_ref()
-                .is_none_or(|ids| private && ids.contains(peer)))
+                .is_none_or(|ids| ids.contains(peer)))
         .then(|| last.event.item.clone())
+    }
+
+    /// Wait for a fresh declaration before replaying a copy.
+    pub fn catch_up_clipboard(self: &Arc<Self>, conn: &Connection) {
+        let Some(item) = self.clipboard_for_greeting(&conn.remote_id()) else {
+            return;
+        };
+        let mut data = Data::json_with_id(content::CLIPBOARD, item.id.clone(), &item);
+        data.replay = true;
+        let (this, conn) = (self.clone(), conn.clone());
+        tokio::spawn(async move {
+            let _ = this.request(&conn, &Msg::Data(data)).await;
+        });
     }
 
     // Sending
@@ -640,6 +695,19 @@ impl Inner {
     }
 
     pub async fn deliver(self: &Arc<Self>, id: EndpointId, parcel: &Parcel) -> Result<()> {
+        let _copy = if let Some(WakePayload::Clipboard { item, .. }) = &parcel.push
+            && let Some(last) = &mut self.continuity.clipboard.lock().unwrap().text
+            && last.event.item.id == item.id
+        {
+            last.sending.push(id);
+            Some(SendingCopy {
+                clipboard: &self.continuity.clipboard,
+                peer: id,
+                id: &item.id,
+            })
+        } else {
+            None
+        };
         let can_wake = {
             let store = self.store.lock().unwrap();
             store.peer(&id).ok_or(NotPaired)?.wake.is_some()
@@ -670,63 +738,106 @@ impl Inner {
         if can_wake
             && let Some(push) = &parcel.push
             && let Some(body) = self.inline(push).await
+            && self.can_push(id, push)
         {
             let topic = push.topic();
             if self.push_body(id, &body, parcel.urgency, topic).await == Some(PushResult::Sent) {
                 return Ok(());
             }
         } else if can_wake {
-            wake = parcel.insist;
+            wake = parcel.insist
+                || self
+                    .store
+                    .lock()
+                    .unwrap()
+                    .peer(&id)
+                    .and_then(|peer| peer.wake.as_ref())
+                    .is_some_and(|target| !target.inline);
         }
         // Push may be down on a working LAN. A large automatic copy also
         // needs a real connection before we can count it as delivered.
         let fresh = self.link(id, wake).await?;
-        if let Msg::ClipboardImage(image) = &parcel.msg
+        if let Some(timestamp) = parcel.image_ms
             && !parcel.insist
-            && image.timestamp_ms < self.continuity.clipboard.lock().unwrap().timestamp_ms
+            && timestamp < self.continuity.clipboard.lock().unwrap().timestamp_ms
         {
             bail!("something newer was copied");
         }
         self.request(&fresh, &parcel.msg).await
     }
 
+    /// Stream credit can take time. Recheck after it arrives.
+    pub(crate) async fn open_request(
+        &self,
+        conn: &Connection,
+        msg: &Msg,
+        body: &[u8],
+    ) -> Result<(SendStream, RecvStream)> {
+        let (mut send, recv) = conn.open_bi().await?;
+        if let Msg::Data(data) = msg {
+            self.check_takes(&[conn.remote_id()], &data.capability)?;
+        }
+        proto::write_frame(&mut send, msg, body).await?;
+        Ok((send, recv))
+    }
+
     /// Sends one message and waits until the peer has handled it.
     pub async fn request(&self, conn: &Connection, msg: &Msg) -> Result<()> {
+        self.request_with_body(conn, msg, msg.body()).await
+    }
+
+    pub(crate) async fn request_with_body(
+        &self,
+        conn: &Connection,
+        msg: &Msg,
+        body: &[u8],
+    ) -> Result<()> {
+        let deferred = matches!(msg, Msg::Data(data) if data.waits_for_accept());
         let work = async {
-            let (mut send, mut recv) = conn.open_bi().await?;
-            proto::write_msg(&mut send, msg).await?;
-            if !matches!(msg, Msg::ClipboardImage(_)) {
+            let (mut send, mut recv) = self.open_request(conn, msg, body).await?;
+            if !deferred {
                 send.finish()?;
             }
             let answer = proto::read_msg(&mut recv).await?;
             anyhow::Ok((send, recv, answer))
         };
-        let answer = match tokio::time::timeout(REPLY_TIMEOUT, work).await {
-            Ok(result) => match (result?, msg) {
-                ((send, recv, Msg::Accept { .. }), Msg::ClipboardImage(image)) => {
-                    let sent = send_image(send, recv, image.bytes.clone());
-                    // Too late to be of use, so not worth another attempt.
-                    let late = || Refused("the connection is too slow".into());
-                    tokio::time::timeout(IMAGE_TIMEOUT, sent)
-                        .await
-                        .map_err(|_| late())??
-                }
-                ((_, _, answer), _) => answer,
-            },
-            Err(_) => {
-                // A busy link may just be slow, and dropping it would interrupt
-                // a file.
-                if !self.is_transferring(&conn.remote_id()) {
-                    self.drop_link(conn);
-                }
-                bail!("no answer")
+        let Ok(result) = tokio::time::timeout(REPLY_TIMEOUT, work).await else {
+            // Dropping a busy link would interrupt a file.
+            if !self.is_transferring(&conn.remote_id()) {
+                self.drop_link(conn);
             }
+            bail!("no answer")
         };
+        let (mut send, mut recv, mut answer) = result?;
+        if deferred && matches!(answer, Msg::Ack) {
+            bail!("expected a resume offset");
+        }
+        if deferred && let Msg::Accept { offsets } = &answer {
+            let bytes = crate::transfer::remaining(body, offsets)?;
+            let sent = async {
+                send.write_all(bytes).await?;
+                send.finish()?;
+                proto::read_msg(&mut recv).await
+            };
+            answer = tokio::time::timeout(BODY_TIMEOUT, sent)
+                .await
+                .map_err(|_| Refused {
+                    reason: "the connection is too slow".into(),
+                    code: None,
+                })??;
+        }
         match answer {
-            Msg::Ack => Ok(()),
-            Msg::Reject { reason, .. } => Err(Refused(reason).into()),
+            Msg::Ack | Msg::Done => Ok(()),
+            Msg::Reject { reason, code } => Err(Refused { reason, code }.into()),
             _ => bail!("unexpected message"),
         }
+    }
+
+    pub fn can_push(&self, id: EndpointId, payload: &WakePayload) -> bool {
+        let store = self.store.lock().unwrap();
+        store.peer(&id).is_some_and(|peer| {
+            peer.wake.as_ref().is_some_and(|wake| wake.inline) && peer.takes(payload.capability())
+        })
     }
 
     /// The push body that carries `payload`, if it fits in one.
@@ -738,7 +849,7 @@ impl Inner {
         };
         loop {
             let body = serde_json::to_vec(&wake).expect("payloads always serialise");
-            if body.len() < MAX_INLINE {
+            if body.len() <= MAX_PLAINTEXT {
                 return Some(body);
             }
             // The start of a long message is still worth showing.
@@ -762,7 +873,8 @@ impl Inner {
     // Receiving
 
     pub fn on_payload(&self, from: EndpointId, payload: WakePayload) {
-        if payload.content().is_some_and(|c| !self.takes(c)) {
+        let name = payload.capability();
+        if self.inbox_names.contains(name) || !self.takes(name) {
             debug!(peer = %from.fmt_short(), "ignored a push that we do not take");
             return;
         }
@@ -773,14 +885,9 @@ impl Inner {
             }
             WakePayload::NotificationDismiss { id } => self.on_dismiss(from, id),
             WakePayload::Call { call, .. } => self.on_call(from, call),
-            WakePayload::Ring {
-                id,
-                on,
-                timestamp_ms,
-                ..
-            } => {
-                if is_current(on, timestamp_ms) {
-                    self.on_ring(from, id, on);
+            WakePayload::Ring { body, .. } => {
+                if is_current(body.on, body.timestamp_ms) {
+                    self.on_ring(from, body.id, body.on);
                 }
             }
             WakePayload::Unknown => {}
@@ -822,6 +929,7 @@ impl Inner {
                 text: Some(LastText {
                     event: event.clone(),
                     recipients: None,
+                    sending: vec![],
                 }),
             };
             self.discard_images(None);
@@ -841,19 +949,18 @@ impl Inner {
         mut send: SendStream,
         mut recv: RecvStream,
         image: ClipboardImage,
+        data: &Data,
     ) -> Result<()> {
-        // A phone may otherwise stop the engine in between.
-        let _pending = self.pending();
         let started = Instant::now();
-        if image.size == 0
-            || image.size > MAX_CLIPBOARD_IMAGE as u64
-            || extension(&image.mime).is_none()
-        {
+        if image.size == 0 || extension(&image.mime).is_none() {
             return refuse(&mut send).await;
         }
-        proto::write_msg(&mut send, &Msg::Accept { offsets: vec![0] }).await?;
-        let mut bytes = vec![0; image.size as usize];
-        tokio::time::timeout(IMAGE_TIMEOUT, recv.read_exact(&mut bytes)).await??;
+        let Some(bytes) = self
+            .read_object(from, data, MAX_CLIPBOARD_IMAGE as u64, &mut send, &mut recv)
+            .await?
+        else {
+            return refuse(&mut send).await;
+        };
         let this = self.clone();
         let saved = tokio::task::spawn_blocking(move || {
             this.on_image(from, bytes, image.timestamp_ms, started)
@@ -861,7 +968,7 @@ impl Inner {
         if let Err(e) = saved.await? {
             return reply(&mut send, &Msg::reject(format!("{e:#}"))).await;
         }
-        reply(&mut send, &Msg::Ack).await
+        reply(&mut send, &crate::data::received(data)).await
     }
 
     fn on_image(
@@ -996,12 +1103,18 @@ impl Inner {
         from: EndpointId,
         action: NotificationAction,
     ) -> Result<(), String> {
+        if action.id.is_empty() || action.id.len() > 64 {
+            return Err("This notification button is invalid.".into());
+        }
         let key = format!("action-{}-{}", from.fmt_short(), action.id);
         // It can come again over a new connection while we are still at it.
         let _acting = self.continuity.acting.lock().await;
         {
             let store = self.store.lock().unwrap();
-            if store.state.completed.contains(&key) {
+            if store
+                .completed(content::NOTIFICATION_ACTION)
+                .any(|id| id == &key)
+            {
                 return Ok(());
             }
             let shared = |p: &crate::store::PeerRecord| p.share.allow(content::NOTIFICATION);
@@ -1019,7 +1132,7 @@ impl Inner {
         outcome.recv().await.unwrap_or_else(refused)?;
         info!(peer = %from.fmt_short(), "notification button pressed");
         let mut store = self.store.lock().unwrap();
-        store.complete(&key);
+        store.complete(content::NOTIFICATION_ACTION, &key);
         store.save_logged();
         Ok(())
     }
@@ -1063,13 +1176,28 @@ impl Inner {
             .collect()
     }
 
+    /// An explicit delivery can be the first contact since a peer added a
+    /// capability. The sender checks the fresh greeting before writing.
+    pub(crate) fn check_data_target(&self, id: EndpointId, content: &str) -> Result<String> {
+        if !content::is_name(content) {
+            bail!("Invalid capability name");
+        }
+        if self.live(&id).is_some() {
+            self.check_takes(&[id], content)?;
+        }
+        self.peer_name(&id).context("this device is not paired")
+    }
+
     pub fn check_takes(&self, ids: &[EndpointId], content: &str) -> Result<()> {
         let store = self.store.lock().unwrap();
         for id in ids {
             let peer = store.peer(id).context("this device is not paired")?;
             if !peer.takes(content) {
                 if content == content::RING {
-                    bail!("{} can’t ring right now", peer.name);
+                    bail!(Refused::not_taken(format!(
+                        "{} can’t ring right now",
+                        peer.name
+                    )));
                 }
                 let what = match content {
                     content::FILE => "files",
@@ -1079,33 +1207,18 @@ impl Inner {
                     content::CLIPBOARD_IMAGE => "copied images",
                     _ => "this",
                 };
-                bail!("{} doesn’t accept {what} right now", peer.name);
+                bail!(Refused::not_taken(format!(
+                    "{} doesn’t accept {what} right now",
+                    peer.name
+                )));
             }
         }
         Ok(())
     }
 }
 
-pub(crate) async fn exchange(conn: &Connection, msg: &Msg) -> Result<()> {
-    let (mut send, mut recv) = conn.open_bi().await?;
-    proto::write_msg(&mut send, msg).await?;
-    send.finish()?;
-    match proto::read_msg(&mut recv).await? {
-        Msg::Ack => Ok(()),
-        Msg::Reject { reason, .. } => Err(Refused(reason).into()),
-        _ => bail!("unexpected message"),
-    }
-}
-
-async fn send_image(mut send: SendStream, mut recv: RecvStream, bytes: Bytes) -> Result<Msg> {
-    send.write_chunk(bytes).await?;
-    send.finish()?;
-    proto::read_msg(&mut recv).await
-}
-
 pub(crate) async fn refuse(send: &mut SendStream) -> Result<()> {
-    let (reason, code) = (proto::NOT_TAKEN.into(), Some(proto::CODE_NOT_TAKEN.into()));
-    reply(send, &Msg::Reject { reason, code }).await
+    reply(send, &Msg::not_taken()).await
 }
 
 /// Delivers a small push through the same event API as a running engine.
@@ -1129,8 +1242,8 @@ pub fn dispatch_inline(
         return false;
     };
     let peer = from.id;
-    let takes = |c: &str| features.allow(c) && receives.iter().any(|name| name == c);
-    if !paired(peer) || payload.content().is_some_and(|c| !takes(c)) {
+    let name = payload.capability();
+    if !paired(peer) || !features.allow(name) || !receives.iter().any(|n| n == name) {
         return true;
     }
     let event = match payload {
@@ -1160,16 +1273,12 @@ pub fn dispatch_inline(
             peer_name: from_name,
             call: call.clamped(),
         }),
-        WakePayload::Ring {
-            on, timestamp_ms, ..
-        } if !is_current(on, timestamp_ms) => return true,
-        WakePayload::Ring {
-            from_name, id, on, ..
-        } => Event::Ring(RingEvent {
+        WakePayload::Ring { body, .. } if !is_current(body.on, body.timestamp_ms) => return true,
+        WakePayload::Ring { from_name, body } => Event::Ring(RingEvent {
             peer,
             peer_name: from_name,
-            id,
-            on,
+            id: body.id,
+            on: body.on,
         }),
     };
     deliver(event);
@@ -1249,7 +1358,9 @@ mod tests {
             download_dir: home.path().join("in"),
             default_name: "Ana".into(),
             kind: DeviceKind::Laptop,
-            receives: crate::content::BASIC.map(Into::into).into(),
+            receives: ["file", "text", "clipboard", "notification", "call"]
+                .map(Into::into)
+                .into(),
             network: Network::Local,
             resident: true,
         })
@@ -1265,11 +1376,14 @@ mod tests {
             },
         };
         // Half a copied text is worse than none.
-        let whole = engine.inner.inline(&copied(2500)).await.unwrap();
-        assert_eq!(decode_wake_payload(&whole), Some(copied(2500)));
-        assert_eq!(engine.inner.inline(&copied(MAX_INLINE)).await, None);
+        let whole = engine.inner.inline(&copied(3000)).await.unwrap();
+        assert_eq!(decode_wake_payload(&whole), Some(copied(3000)));
+        assert_eq!(engine.inner.inline(&copied(MAX_PLAINTEXT)).await, None);
         let target = crate::wake::target_for_test("https://push.example/x".into());
         assert!(crate::wake::encrypt_for_test(&target, &whole).is_ok());
+        let largest = crate::wake::encrypt_for_test(&target, &[0; MAX_PLAINTEXT]).unwrap();
+        assert_eq!(largest.len(), 4096);
+        assert!(crate::wake::encrypt_for_test(&target, &[0; MAX_PLAINTEXT + 1]).is_err());
 
         let long = WakePayload::Notification {
             from_name: "Ana".into(),
@@ -1279,18 +1393,18 @@ mod tests {
                 app_id: "org.example.chat".into(),
                 app: "Chat".into(),
                 title: "Dana".into(),
-                text: "語".repeat(1000),
+                text: "📱".repeat(1000),
                 timestamp_ms: 1,
                 buttons: Vec::new(),
             },
         };
         let body = engine.inner.inline(&long).await.unwrap();
-        assert!(body.len() < MAX_INLINE);
+        assert!(body.len() <= MAX_PLAINTEXT);
         let Some(WakePayload::Notification { notification, .. }) = decode_wake_payload(&body)
         else {
             panic!("not a notification");
         };
-        assert!(notification.text.chars().count() > 300);
+        assert!((301..1000).contains(&notification.text.chars().count()));
 
         // Buttons go before any of the text does.
         let button = |id: &str, reply| NotificationButton {
@@ -1304,7 +1418,7 @@ mod tests {
         else {
             unreachable!()
         };
-        notification.text = "語".repeat(750);
+        notification.text = "📱".repeat(800);
         notification.buttons = vec![button("0", true)];
         notification
             .buttons
@@ -1319,7 +1433,7 @@ mod tests {
             })
             .await
             .unwrap();
-        assert!(body.len() < MAX_INLINE);
+        assert!(body.len() <= MAX_PLAINTEXT);
         let Some(WakePayload::Notification { notification, .. }) = decode_wake_payload(&body)
         else {
             panic!("not a notification");
@@ -1343,7 +1457,9 @@ mod tests {
             download_dir: a_dir.path().join("in"),
             default_name: "Ana".into(),
             kind: DeviceKind::Phone,
-            receives: crate::content::BASIC.map(Into::into).into(),
+            receives: ["file", "text", "clipboard", "notification", "call"]
+                .map(Into::into)
+                .into(),
             network: Network::Local,
             resident: false,
         })
@@ -1354,7 +1470,9 @@ mod tests {
             download_dir: b_dir.path().join("in"),
             default_name: "Ben".into(),
             kind: DeviceKind::Laptop,
-            receives: crate::content::BASIC.map(Into::into).into(),
+            receives: ["file", "text", "clipboard", "notification", "call"]
+                .map(Into::into)
+                .into(),
             network: Network::Local,
             resident: true,
         })

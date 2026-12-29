@@ -161,7 +161,7 @@ install_gnome() {
         "${DATA_HOME}/nautilus-python/extensions"
 
     install -m 755 "${SCRIPT_DIR}/app/selo-app" "${BIN_DIR}/selo-app"
-    for js in main.js bus.js window.js qr.js reply.js; do
+    for js in i18n.js main.js bus.js window.js qr.js reply.js; do
         install -m 644 "${SCRIPT_DIR}/app/${js}" "${APP_DATA_DIR}/${js}"
     done
 
@@ -182,6 +182,7 @@ install_gnome() {
 
     install -m 644 "${SCRIPT_DIR}/nautilus/selo-nautilus.py" "${NAUTILUS_DST}"
 
+    python3 "${NATIVE_DIR}/locales/build.py" gnome "$DATA_HOME"
     refresh_caches
 
     if command -v xdg-mime >/dev/null 2>&1; then

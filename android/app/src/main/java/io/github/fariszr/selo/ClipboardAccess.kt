@@ -44,7 +44,7 @@ class ClipboardAccess : AccessibilityService() {
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             y = pad
-            title = "Selo clipboard"
+            title = getString(R.string.selo_clipboard)
         }
         val view = object : TextView(this) {
             override fun onWindowFocusChanged(focused: Boolean) {

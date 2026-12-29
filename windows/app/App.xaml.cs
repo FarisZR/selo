@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using Microsoft.Win32;
 using Forms = System.Windows.Forms;
+using static Selo.Strings;
 
 namespace Selo;
 
@@ -40,10 +41,10 @@ public partial class App : Application
             window = new MainWindow(engine, Desktop.Downloads(), Balloon);
             MainWindow = window;
             var menu = new Forms.ContextMenuStrip();
-            menu.Items.Add("Open Selo", null, (_, _) => window.BringToFront());
-            menu.Items.Add("Send clipboard", null, (_, _) => window.ShareClipboard());
-            menu.Items.Add("Open downloads", null, (_, _) => window.ShowDownloads());
-            menu.Items.Add("Quit Selo", null, (_, _) => Shutdown());
+            menu.Items.Add(Tr("Open Selo"), null, (_, _) => window.BringToFront());
+            menu.Items.Add(Tr("Send clipboard"), null, (_, _) => window.ShareClipboard());
+            menu.Items.Add(Tr("Open downloads"), null, (_, _) => window.ShowDownloads());
+            menu.Items.Add(Tr("Quit Selo"), null, (_, _) => Shutdown());
             tray = new Forms.NotifyIcon
             {
                 Text = "Selo",
@@ -60,13 +61,13 @@ public partial class App : Application
         }
         catch (Exception error)
         {
-            MessageBox.Show(error.Message, "Could not start Selo", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show(error.Message, Tr("Could not start Selo"), MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown(1);
         }
     }
 
     void Balloon(string title, string body) =>
-        tray?.ShowBalloonTip(5000, title, string.IsNullOrWhiteSpace(body) ? "Open Selo" : body, Forms.ToolTipIcon.None);
+        tray?.ShowBalloonTip(5000, title, string.IsNullOrWhiteSpace(body) ? Tr("Open Selo") : body, Forms.ToolTipIcon.None);
 
     void Launch(string[] args)
     {
