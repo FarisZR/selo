@@ -150,10 +150,11 @@ If a paired phone stays offline after an update or a force stop, open Selo
 once. If transfers arrive late while the screen is off, open **Settings →
 Background activity** in Selo to review Android’s battery settings.
 
-You can update one device at a time. After the devices connect, Android,
-GNOME and `selo devices` show a note if their versions differ. Older releases
-do not report a version number. If the two versions cannot connect, update
-both devices. Paired transfers stay queued and resume after reconnection.
+If you’re upgrading from v0.9.0 or earlier, update Selo on both devices.
+The new version uses a [different protocol](docs/extension-audit.md#upgrade-and-verification)
+for paired transfers. Your devices stay paired and queued transfers resume
+when both devices reconnect. Android, GNOME and `selo devices` show a note
+if connected devices report different versions.
 
 For transfers without internet, keep both devices on the same local network.
 Open Selo on any device using Battery saver. On Android

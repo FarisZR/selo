@@ -67,9 +67,9 @@ tested bundle across tracks. Give changed binaries a new code.
 All features are accessible without credentials, payments or a special
 region. Give reviewers these instructions.
 
-> Open Selo on two devices you control. On one, choose **Add device** and
-> show its code. On the other, choose **Add device** and scan it or paste
-> its pairing link. Skip any optional setup step with **Continue** or
+> Open the current version of Selo on two devices you control. Choose
+> **Add device** on both. Show the code on one device and scan it on
+> the other, or paste the pairing link. Skip optional setup with **Continue** or
 > **Done**. Tap the paired device to send a file. Use its menu for
 > **Send clipboard**, **Sharing** and **Ring**. Ring plays a loud sound
 > on the receiving Android device. Tap **Stop** to silence it.
@@ -115,6 +115,10 @@ to review the final build and providers before attesting.
 - Install from the internal track on a phone and tablet. Also update a signed
   GitHub APK in place. Check Play's pre-launch report, native library
   alignment and the signing certificate in App integrity.
+- Pair two v0.9.0 devices and update just one. Queue a transfer and check
+  for the update notice. Update the other device and verify that the
+  [new pairing protocol](extension-audit.md#upgrade-and-verification)
+  delivers the transfer without pairing again.
 - Skip setup and test file transfer both ways. Test screen-off delivery on
   Wi-Fi and mobile data, reconnect after a restart, retry an interrupted file
   and check local-only delivery. Test FCM and a separate UnifiedPush provider.
