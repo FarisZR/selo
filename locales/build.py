@@ -91,7 +91,7 @@ def apple(out):
     for lang, strings in [("en", {}), *catalogs()]:
         folder = out / f"{lang}.lproj"
         folder.mkdir(parents=True, exist_ok=True)
-        write("Localizable", strings)
+        write("Localizable", strings or {"Selo": "Selo"})
         write("InfoPlist", {key: strings.get(value, value) for key, value in USAGE.items()})
         shortcut = "Send my clipboard with {0}"
         write("AppShortcuts", {shortcut.replace("{0}", "${applicationName}"):
