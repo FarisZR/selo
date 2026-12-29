@@ -1,0 +1,6 @@
+icon.png | Two overlapping rounded squares in white and light blue on a blue background.
+featureGraphic.png | A document and a clipboard orbit the Selo name.
+01-files.png | Selo’s My devices screen shows a PDF, an image and a text file received from Studio PC.
+02-clipboard.png | Shared clipboard and Send clipboard on open are enabled. The sample text reads “Meet at the trailhead at 9 AM”.
+03-status.png | The paired device’s status is enlarged to show that it’s connected, charging and at 100% battery.
+04-notifications.png | Android sharing controls appear alongside a mirrored message on a computer with a reply box and a Dismiss button.

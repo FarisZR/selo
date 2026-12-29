@@ -27,6 +27,7 @@ class Selection(unittest.TestCase):
     def test_platform_boundaries(self):
         cases = {
             "android/app/Main.kt": {"android"},
+            "store-assets/google-play/en-US/title.txt": {"listing"},
             "ios/Shared/Session.swift": {"ios"},
             "crates/ffi/src/lib.rs": {"android", "fmt", "lint"},
             "linux/app/main.js": {"desktop"},

@@ -1,0 +1,1 @@
+This first Google Play release supports encrypted file transfers, clipboard sharing, optional notification mirroring and remote ringing. One-time transfers let you send files or text without pairing.

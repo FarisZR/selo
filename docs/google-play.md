@@ -1,0 +1,128 @@
+# Google Play release
+
+Selo uses `io.github.fariszr.selo` on both channels. The Play bundle supports
+Android 11 and later, targets API 36 and includes arm64-v8a, armeabi-v7a and
+x86_64. The direct APK also includes the optional Accessibility clipboard
+service and full-screen ringing. Neither build requests a battery exemption.
+
+## Before the first upload
+
+1. In Play Console, verify the developer account and package ownership.
+   Create a free app in **Tools**. Use the [English listing](../store-assets/README.md)
+   and confirm that `apps@remal.org` receives Selo support requests.
+2. Deploy the site and check the [privacy policy](https://getselo.app/privacy/)
+   and [support contact](https://getselo.app/privacy/#contact) in a signed-out
+   browser. Use the policy URL in Play Console. The Android download page
+   checks for the public Play listing automatically.
+3. In [Play App Signing](https://support.google.com/googleplay/android-developer/answer/9842756),
+   choose the option to provide the existing app signing key. Follow the
+   Console's PEPK instructions privately. **Verify the app signing certificate
+   before the first rollout.** Existing APK installs need the same signing
+   identity to update without losing pairing and transfer history.
+
+The public v0.9.0 APK signing certificate has this SHA-256 fingerprint.
+
+```text
+4d35077fcc9d57acba39a2c2d1dc19717fbc29f4f0566488b63d212d2748cf54
+```
+
+The upload key signs the AAB sent to Google. A separate upload key can be
+registered in the Console. To use one in Actions, set all four repository
+secrets together, `SELO_PLAY_KEYSTORE_BASE64`, `SELO_PLAY_KEYSTORE_PASSWORD`,
+`SELO_PLAY_KEY_ALIAS` and `SELO_PLAY_KEY_PASSWORD`. Leaving all four unset
+uses the existing APK signing credentials. Keep keystores and passwords out
+of source control and build artifacts.
+
+## Build and promote
+
+The [release workflow](../.github/workflows/release.yml) publishes the APK
+on GitHub. Stable `vX.Y.Z` tags also produce the **selo-playstore-aab**
+Actions artifact for seven days. Download and unzip it, then use
+`app-play.aab` in the internal track. There is no automatic Play upload.
+Prereleases skip Play. CI uses a disposable key and a single ABI for checks.
+
+For a local bundle, follow the [Android build prerequisites](../README.md#install-on-android).
+Provide `SELO_KEYSTORE_FILE`, `SELO_KEYSTORE_PASSWORD`, `SELO_KEY_ALIAS`
+and `SELO_KEY_PASSWORD` in the environment. The Gradle build also accepts
+`storeFile`, `storePassword`, `keyAlias` and `keyPassword` in the ignored
+`android/keystore.properties`. Use a private, absolute keystore path.
+
+```sh
+node store-assets/check.mjs
+cd android
+# Example only. Check the highest code on every track before choosing a version.
+export SELO_VERSION_NAME=0.9.1 SELO_VERSION_CODE=901
+./gradlew --no-configuration-cache verifyPlayBundle lintPlay
+jarsigner -verify -strict -keystore "$SELO_KEYSTORE_FILE" -storepass:env SELO_KEYSTORE_PASSWORD \
+  app/build/outputs/bundle/play/app-play.aab "$SELO_KEY_ALIAS"
+```
+
+The final command uses the environment variables. The version code is
+`major * 10000 + minor * 100 + patch`, with minor and patch in 0–99.
+Choose a code above 900 and above all earlier uploads. Promote the same
+tested bundle across tracks. Give changed binaries a new code.
+
+## App access and declarations
+
+All features are accessible without credentials, payments or a special
+region. Give reviewers these instructions.
+
+> Open Selo on two devices you control. On one, choose **Add device** and
+> show its code. On the other, choose **Add device** and scan it or paste
+> its pairing link. Skip any optional setup step with **Continue** or
+> **Done**. Tap the paired device to send a file. Use its menu for
+> **Send clipboard**, **Sharing** and **Ring**. Ring plays a loud sound
+> on the receiving Android device. Tap **Stop** to silence it.
+>
+> To test without a second install, open [Receive files](https://getselo.app/#receive)
+> on a computer. On Android choose **One-time transfer → Send**, select a
+> file and scan the browser code. Keep the receiver open. Use a fresh code
+> each time. Codes expire in ten minutes.
+
+Declare no ads and no account creation. Complete the content rating, target
+audience, countries, app access and other applicable policy questionnaires
+for this publisher. The app allows private exchanges with paired devices
+and one-time recipients. It has no public feed or searchable profiles.
+
+### Foreground services
+
+Use the [review recording](assets/play-review.mp4) for the
+[foreground service declarations](https://support.google.com/googleplay/android-developer/answer/13392821).
+Provide a link that opens without a login and check it in a signed-out
+browser. The video shows the Play build on Android with sample devices.
+
+| Type and video position | What starts it and why it must run | What stops it |
+| --- | --- | --- |
+| `connectedDevice` · 0:00 | Pairing enables Auto. It watches for Wi-Fi and maintains network connections to trusted devices. Interruption delays incoming transfers and status updates. A quiet notification shows connection status. | Select **Settings → Background connection → Battery saver** or remove the last device. |
+| `dataSync` · 0:17 | A user sends a file or a trusted device initiates delivery. The service and foreground worker finish transfers, including retries, and show progress. Interruption pauses the transfer until the next opportunity to resume. | Complete or cancel the transfer. If Android times out the service, unfinished work is parked for retry. |
+| `mediaPlayback` · 0:33 | The owner taps **Ring** on another paired device. The receiving phone plays a locating sound and vibrates. Interruption prevents the owner from finding it. | Tap **Stop** on the phone or requesting device, or wait five minutes. Disable **Find this device** to opt out. |
+
+### Permissions and Data safety
+
+Use the [policy](../web/static/privacy/index.html) and the [Data safety definitions](https://support.google.com/googleplay/android-developer/answer/10787469)
+to review the final build and providers before attesting.
+
+| Data or permission | Handling to review |
+| --- | --- |
+| Device or other IDs | Treat public discovery identifiers and push subscription identifiers as collected for app functionality. Review IP addresses, relay discovery, delivery metadata, provider retention and whether each provider qualifies as a service provider. Discovery can publish reachability information. Push registration occurs for paired devices. Do not mark the entire app as collecting nothing. |
+| Files, text, clipboard, battery, notifications and calls | Only the sending and receiving devices can read end-to-end encrypted payloads. Apply the encrypted-content exception only to those contents. Relays and push services can see metadata. Verify the bundled UnifiedPush connector and embedded FCM distributor independently. |
+| Optional phone and notification access | **Setup guide** explains background sharing before the system request. Phone state reports call status. Notification access can include messages, caller details, replies and dismissal actions. Users can filter apps under **Sharing**. No contacts, SMS or call-log permission is requested. |
+| Camera, local network and files | QR scanning happens locally. A link works without a camera. Nearby discovery connects devices over the local network. The Android picker grants access to selected files. The app has no broad storage permission. |
+| Deletion and retention | Remove a device to revoke trust, clear finished history, and delete downloads separately. Clearing app storage deletes local app data. Other devices keep their copies. There is no Selo account to delete. |
+
+## Release checks
+
+- Install from the internal track on a phone and tablet. Also update a signed
+  GitHub APK in place. Check Play's pre-launch report, native library
+  alignment and the signing certificate in App integrity.
+- Skip setup and test file transfer both ways. Test screen-off delivery on
+  Wi-Fi and mobile data, reconnect after a restart, retry an interrupted file
+  and check local-only delivery. Test FCM and a separate UnifiedPush provider.
+- Check that automatic outgoing clipboard, notification and phone-state
+  sharing wait for opt-in, including after an APK upgrade. Test manual sends,
+  sensitive clips, reply, dismissal, per-device exclusions and revocation.
+  Check Ring and Stop on a locked device.
+- If the [personal-account testing rule](https://support.google.com/googleplay/android-developer/answer/14151465)
+  applies, keep at least 12 testers continuously opted in to a closed test
+  for 14 days before applying for production access. Review feedback and
+  outstanding Console warnings before rollout.

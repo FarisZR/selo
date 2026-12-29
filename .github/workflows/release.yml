@@ -41,6 +41,12 @@ jobs:
             exit 1
           fi
           CODE=$(( 10#${BASH_REMATCH[1]} * 10000 + 10#${BASH_REMATCH[2]} * 100 + 10#${BASH_REMATCH[3]} ))
+          # Only stable tags go to Play. Reserve two digits for each of minor and patch.
+          if [[ -z "${BASH_REMATCH[4]}" ]] && (( ${#BASH_REMATCH[1]} > 6 || ${#BASH_REMATCH[2]} > 2 ||
+              ${#BASH_REMATCH[3]} > 2 || CODE <= 900 || CODE > 2100000000 )); then
+            echo "Play requires minor and patch in 0..99 and version code in 901..2100000000" >&2
+            exit 1
+          fi
           echo "windows_version=${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
@@ -116,6 +122,7 @@ jobs:
         env:
           KEYSTORE_B64: ${{ secrets.SELO_KEYSTORE_BASE64 }}
         run: |
+          umask 077
           if [ -z "$KEYSTORE_B64" ]; then
             echo "SELO_KEYSTORE_BASE64 secret is required for release builds" >&2
             exit 1
@@ -130,20 +137,58 @@ jobs:
           SELO_KEY_PASSWORD: ${{ secrets.SELO_KEY_PASSWORD }}
           SELO_VERSION_NAME: ${{ needs.meta.outputs.version }}
           SELO_VERSION_CODE: ${{ needs.meta.outputs.version_code }}
-        run: ./gradlew assembleRelease lintRelease
+        run: ./gradlew --no-configuration-cache assembleRelease lintRelease
       - name: Verify APK signature and stage artifact
         run: |
           mkdir -p dist
           APK="dist/selo-android-${{ needs.meta.outputs.tag }}.apk"
           cp android/app/build/outputs/apk/release/app-release.apk "$APK"
           APKSIGNER=$(ls -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools"/*/apksigner | sort -V | tail -1)
-          "$APKSIGNER" verify --print-certs "$APK" | tee /dev/stderr | grep -q "CN=Selo"
-          rm -f "$RUNNER_TEMP/selo-release.jks"
+          # A new certificate with the same name cannot update existing installs.
+          fingerprint=4d35077fcc9d57acba39a2c2d1dc19717fbc29f4f0566488b63d212d2748cf54
+          "$APKSIGNER" verify --print-certs "$APK" | tee /dev/stderr | grep -F "certificate SHA-256 digest: $fingerprint"
       - uses: actions/upload-artifact@v4
         with:
           name: android-apk
           path: dist/selo-android-${{ needs.meta.outputs.tag }}.apk
           if-no-files-found: error
+      - name: Build and verify the stable Play bundle
+        if: needs.meta.outputs.version == needs.meta.outputs.windows_version
+        working-directory: android
+        env:
+          SELO_KEYSTORE_FILE: ${{ runner.temp }}/selo-release.jks
+          SELO_KEYSTORE_PASSWORD: ${{ secrets.SELO_KEYSTORE_PASSWORD }}
+          SELO_KEY_ALIAS: ${{ secrets.SELO_KEY_ALIAS }}
+          SELO_KEY_PASSWORD: ${{ secrets.SELO_KEY_PASSWORD }}
+          SELO_VERSION_NAME: ${{ needs.meta.outputs.version }}
+          SELO_VERSION_CODE: ${{ needs.meta.outputs.version_code }}
+          PLAY_KEYSTORE_BASE64: ${{ secrets.SELO_PLAY_KEYSTORE_BASE64 }}
+          PLAY_KEYSTORE_PASSWORD: ${{ secrets.SELO_PLAY_KEYSTORE_PASSWORD }}
+          PLAY_KEY_ALIAS: ${{ secrets.SELO_PLAY_KEY_ALIAS }}
+          PLAY_KEY_PASSWORD: ${{ secrets.SELO_PLAY_KEY_PASSWORD }}
+        run: |
+          # An optional upload key replaces all four APK credentials together.
+          if [[ -n "$PLAY_KEYSTORE_BASE64$PLAY_KEYSTORE_PASSWORD$PLAY_KEY_ALIAS$PLAY_KEY_PASSWORD" ]]; then
+            : "${PLAY_KEYSTORE_BASE64:?Missing SELO_PLAY_KEYSTORE_BASE64}"
+            export SELO_KEYSTORE_PASSWORD="${PLAY_KEYSTORE_PASSWORD:?Missing SELO_PLAY_KEYSTORE_PASSWORD}"
+            export SELO_KEY_ALIAS="${PLAY_KEY_ALIAS:?Missing SELO_PLAY_KEY_ALIAS}"
+            export SELO_KEY_PASSWORD="${PLAY_KEY_PASSWORD:?Missing SELO_PLAY_KEY_PASSWORD}"
+            printf '%s' "$PLAY_KEYSTORE_BASE64" | base64 -d > "$SELO_KEYSTORE_FILE"
+            unset PLAY_KEYSTORE_BASE64 PLAY_KEYSTORE_PASSWORD PLAY_KEY_ALIAS PLAY_KEY_PASSWORD
+          fi
+          ./gradlew --no-configuration-cache verifyPlayBundle lintPlay
+          jarsigner -verify -strict -keystore "$SELO_KEYSTORE_FILE" -storepass:env SELO_KEYSTORE_PASSWORD \
+            app/build/outputs/bundle/play/app-play.aab "$SELO_KEY_ALIAS"
+      - name: Clean up signing keys
+        if: always()
+        run: rm -f "$RUNNER_TEMP/selo-release.jks"
+      - uses: actions/upload-artifact@v4
+        if: needs.meta.outputs.version == needs.meta.outputs.windows_version
+        with:
+          name: selo-playstore-aab
+          path: android/app/build/outputs/bundle/play/app-play.aab
+          if-no-files-found: error
+          retention-days: 7
 
   publish:
     needs: [meta, linux, windows, android]
