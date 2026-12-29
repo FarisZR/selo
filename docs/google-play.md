@@ -12,8 +12,9 @@ service and full-screen ringing. Neither build requests a battery exemption.
    and confirm that `apps@remal.org` receives Selo support requests.
 2. Deploy the site and check the [privacy policy](https://getselo.app/privacy/)
    and [support contact](https://getselo.app/privacy/#contact) in a signed-out
-   browser. Use the policy URL in Play Console. The Android download page
-   checks for the public Play listing automatically.
+   browser. Use the policy URL in Play Console. The [Android downloads](https://getselo.app/#android)
+   link directly to the [Google Play listing](https://play.google.com/store/apps/details?id=io.github.fariszr.selo)
+   using the app ID.
 3. In [Play App Signing](https://support.google.com/googleplay/android-developer/answer/9842756),
    choose the option to provide the existing app signing key. Follow the
    Console's PEPK instructions privately. **Verify the app signing certificate

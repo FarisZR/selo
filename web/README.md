@@ -3,8 +3,8 @@
 [getselo.app](https://getselo.app/) is Selo's landing page. It shows the
 apps and what paired devices do together, and suggests an installer for the
 current device. **Other devices** switches the download. The picker takes its
-order, icons and beta labels from the installation guides. macOS and iOS
-stay in beta even after their installers ship.
+order and icons from the installation guides. The iPhone and iPad app is
+marked as a beta.
 
 It can also receive files, for a computer without Selo.
 
@@ -50,11 +50,12 @@ The build copies [the Linux installer](../linux/setup.sh) to
 when the script changes. Branch builds link to the guides at their commit.
 
 Only `/downloads.json` runs a Pages Function. It checks the latest public
-GitHub release and the Google Play listing, then caches the result for
-15 minutes. The APK stays available when Play goes live. Static hosts and
-failed lookups link to GitHub Releases. The picker prefers a notarized Mac
-DMG when available and otherwise offers the universal ZIP. The iPhone guide
-uses the sideloadable IPA without the Share extension. If filenames change,
+GitHub release and caches the result for 15 minutes. The Android section
+always links to both Google Play and the GitHub APK. Static hosts and
+failed lookups link to GitHub Releases. The Mac picker offers the universal
+`Selo-macOS.dmg` when the latest release includes it. The [Mac guide](../macos/README.md#install)
+covers first launch on macOS and verified automatic updates from GitHub Releases.
+The iPhone guide uses the sideloadable IPA without the Share extension. If filenames change,
 update `static/_worker.js` and run `node --test tests/downloads.mjs` from
 the repository root.
 

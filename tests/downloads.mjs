@@ -12,11 +12,10 @@ test('the Linux command and the script link use the same public installer', () =
     assert.ok(page.includes('href="/install.sh"'));
 });
 
-async function downloads(t, files, listed) {
+async function downloads(t, files) {
     const tag = 'v1.2.3';
     const html = files.map(file => `<a href="/FarisZR/selo/releases/download/${tag}/${file}">`).join('');
-    t.mock.method(globalThis, 'fetch', async url => {
-        if (url === play) return new Response(null, { status: listed ? 200 : 404 });
+    const request = t.mock.method(globalThis, 'fetch', async url => {
         if (url === releases + '/latest') {
             if (!files.length) throw Error('GitHub unavailable');
             return Response.redirect(releases + '/tag/' + tag);
@@ -27,27 +26,31 @@ async function downloads(t, files, listed) {
     globalThis.caches = { default: { match() {}, put() {} } };
     t.after(() => { delete globalThis.caches; });
     const response = await worker.fetch(new Request('https://getselo.app/downloads.json'), {}, { waitUntil() {} });
+    assert.ok(request.mock.calls.every(call => call.arguments[0].startsWith(releases + '/')));
     return response.json();
 }
 
 test('recognizes the public installers for the latest tag only', async t => {
     const files = {
-        zip: 'Selo-macOS.zip', ipa: 'Selo-iOS.ipa',
+        dmg: 'Selo-macOS.dmg', ipa: 'Selo-iOS.ipa',
         exe: 'selo-windows-x86_64-setup.exe', apk: 'selo-android-v1.2.3.apk',
     };
     const other = ['selo-windows-x86_64.zip', 'selo-android-v1.0.0.apk', 'app-play.aab', 'Selo-test.ipa'];
-    assert.deepEqual(await downloads(t, [...Object.values(files), ...other], false),
-        { tag: 'v1.2.3', ...files, play: false });
+    assert.deepEqual(await downloads(t, [...Object.values(files), ...other]), { tag: 'v1.2.3', ...files });
     for (const id of Object.keys(files)) assert.ok(page.includes(`id="${id}"`));
-    assert.ok(page.includes(`href="${play}"`));
     assert.ok(page.includes(`href="${releases}/latest/download/${files.exe}"`));
 });
 
-test('keeps the optional signed Mac image and Google Play listing', async t => {
-    const dmg = 'Selo-macOS.dmg', zip = 'Selo-macOS.zip';
-    assert.deepEqual(await downloads(t, [dmg, zip], true), { tag: 'v1.2.3', dmg, zip, play: true });
+test('only the universal DMG is a Mac download', async t => {
+    assert.deepEqual(await downloads(t, ['Selo-macOS.zip', 'Selo-macOS-arm64.dmg']), { tag: 'v1.2.3' });
+    const guide = page.match(/<details id="mac">([\s\S]+?)<\/details>/)[1];
+    assert.doesNotMatch(guide, /beta|zip/i);
+    assert.match(guide, /Selo-macOS\.dmg/);
+    assert.match(guide, /macos\/README\.md#install/);
 });
 
-test('the Play listing is independent of GitHub availability', async t => {
-    assert.deepEqual(await downloads(t, [], true), { play: true });
+test('both Android links work without a release lookup', async t => {
+    assert.deepEqual(await downloads(t, []), {});
+    assert.ok(page.includes(`href="${play}">Google Play</a>`));
+    assert.ok(page.includes(`id="apk" href="${releases}/latest"`));
 });

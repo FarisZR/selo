@@ -39,13 +39,19 @@ function showSelection() {
             suggest('Install on Linux', '#linux');
             break;
         case 'android':
-            if (byId('play-ready').hidden) suggest('Get Android APK', byId('apk').href);
-            else suggest('Get it on Google Play', byId('play').href);
+            suggest('Get Selo for Android', '#android');
             break;
         case 'mac':
-            if (!byId('zip').hidden) suggest('Download Mac beta', byId('zip').href, 'ZIP · See the Mac guide below for first launch.');
-            else if (byId('dmg').hidden) suggest('Mac installation guide', '#mac');
-            else suggest('Download Mac beta', byId('dmg').href, 'Open the DMG and drag Selo into Applications.');
+            if (byId('dmg').hidden) {
+                suggest('Mac installation guide', '#mac');
+            } else {
+                suggest('Download for Mac', byId('dmg').href, 'Universal DMG · ');
+                const guide = document.createElement('a');
+                guide.className = 'link';
+                guide.href = '#mac';
+                guide.textContent = 'First launch guide';
+                byId('availability').append(guide);
+            }
             break;
         case 'iphone':
             suggest('iOS sideloading guide', '#iphone', 'iOS beta · Sideload only.');
@@ -101,29 +107,21 @@ document.addEventListener('focusin', dismiss);
 addEventListener('resize', () => { if (!list.hidden) setOpen(true); });
 
 function showDownloads(files) {
-    if (files.tag && !files.zip && !files.dmg)
-        byId('mac-fallback').textContent = 'The Mac beta is coming soon.';
+    if (files.tag && !files.dmg)
+        byId('mac-fallback').textContent = 'The latest release doesn’t include the Mac app yet.';
     if (files.tag && !files.ipa)
         byId('ipa-status').textContent = 'The iPhone and iPad beta is coming soon.';
-    // Prefer a notarized disk image if one has been published for this release.
-    const mac = files.dmg ? 'dmg' : 'zip';
-    for (const id of ['apk', mac, 'ipa', 'exe']) {
+    for (const id of ['apk', 'dmg', 'ipa', 'exe']) {
         if (!files[id] || !files.tag) continue;
         const base = 'https://github.com/FarisZR/selo/releases/download/';
         byId(id).href = base + encodeURIComponent(files.tag) + '/' + encodeURIComponent(files[id]);
         byId(id).hidden = false;
         if (id === 'apk') byId(id).querySelector('span').textContent = 'Download APK';
         if (id === 'ipa') byId('ipa-status').hidden = true;
-        if (id === mac) {
-            byId('mac-status').hidden = byId('mac-fallback').hidden = true;
-            byId(mac + '-ready').hidden = false;
-            byId('zip-guide').hidden = mac === 'dmg';
+        if (id === 'dmg') {
+            byId('mac-status').textContent = 'Download DMG';
+            byId('mac-fallback').hidden = true;
         }
-    }
-    if (files.play) {
-        byId('play').textContent = 'Get it on Google Play';
-        byId('play-ready').hidden = false;
-        byId('apk-label').hidden = true;
     }
     showSelection();
 }

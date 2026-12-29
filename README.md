@@ -17,14 +17,17 @@ Choose what to share with each device.
 
 | Device | Install |
 | --- | --- |
-| Android 11+ | [GitHub APK](https://github.com/FarisZR/selo/releases/latest) · [Google Play](https://play.google.com/store/apps/details?id=io.github.fariszr.selo) (coming soon) |
+| Android 11+ | [GitHub APK](https://github.com/FarisZR/selo/releases/latest) · [Google Play](https://play.google.com/store/apps/details?id=io.github.fariszr.selo) |
 | Windows 10 (2004+) or 11, x64 | [Download the installer](https://github.com/FarisZR/selo/releases/latest/download/selo-windows-x86_64-setup.exe) |
-| macOS 14+, Intel or Apple silicon | [Mac beta and install guide](macos/README.md#install) · Universal ZIP with the CLI |
+| macOS 14+, Intel or Apple silicon | [Universal DMG](https://getselo.app/#mac) · [First launch and CLI setup](macos/README.md#install) |
 | iPhone and iPad, iOS 26+ | [Sideload the beta with AltStore Classic](ios/README.md#sideload-with-altstore-classic) |
 | Linux, x86-64 or ARM64 | Run the command below for the app and CLI, or see [server and manual setup](linux/README.md) |
 
 The GitHub APK adds automatic clipboard sharing from other apps on Android 13+
 and full-screen ringing. [Compare Android downloads](android/README.md).
+
+macOS may block the first launch because Selo isn’t notarized. The Mac app
+verifies automatic updates from GitHub Releases.
 
 ### Linux in one command
 

@@ -9,10 +9,9 @@ QR code or link, then send files from Selo or the Android share menu.
   using Accessibility, and a full-screen alert when you ring the phone.
   For updates, track `https://github.com/FarisZR/selo` in
   [Obtainium](https://github.com/ImranR98/Obtainium).
-- **[Google Play](https://play.google.com/store/apps/details?id=io.github.fariszr.selo)**
-  is coming soon. This build uses a ringing notification with a **Stop**
-  action. It can send clipboard contents when you open Selo if you enable
-  **Send clipboard on open**.
+- The **[Google Play](https://play.google.com/store/apps/details?id=io.github.fariszr.selo)**
+  build uses a ringing notification with a **Stop** action. It can send
+  clipboard contents when you open Selo if you enable **Send clipboard on open**.
 
 Both builds can receive clipboard updates automatically and send with the
 **Send clipboard** Quick Settings tile. Choose what to share in each device’s
