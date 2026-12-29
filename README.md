@@ -517,6 +517,15 @@ cd android
 ./gradlew assembleRelease
 ```
 
+## Building your own client
+
+Every client lists what it can receive. An e-ink reader can exchange just
+reading progress. A laptop can add files and clipboard updates to the same
+list. The [client guide](docs/extending.md) shows how to define a capability
+and send your own bytes with Rust, Kotlin or Swift. Try the
+[reading progress example](crates/engine/examples/reading_progress.rs)
+or read the [capability audit](docs/extension-audit.md).
+
 ## Testing the clients
 
 The engine exposes one [event API](crates/engine/src/lib.rs). Linux handles

@@ -119,7 +119,7 @@ struct HomeView: View {
     private var actions: some View {
         GlassEffectContainer(spacing: 12) {
             HStack(spacing: 12) {
-                if !devices.isEmpty {
+                if devices.contains(where: { $0.receives.contains("clipboard") || $0.receives.contains("clipboard_image") }) {
                     Button { client.sendClipboard() } label: {
                         Label("Clipboard", systemImage: "doc.on.clipboard").fontWeight(.medium)
                     }
@@ -178,8 +178,11 @@ struct HomeView: View {
     private func destination(_ targets: [Device]) -> some View {
         let one = targets.count == 1 ? targets.first : nil
         let name = one?.name ?? localized("All devices")
+        let files = targets.filter { $0.receives.contains("file") }
+        let texts = targets.filter { $0.receives.contains("text") }
+        let clipboard = targets.contains { $0.receives.contains("clipboard") || $0.receives.contains("clipboard_image") }
         return HStack {
-            Button { client.pick(targets) } label: {
+            Button { client.pick(client.state.pendingShare ? targets : files) } label: {
                 HStack(spacing: 14) {
                     Image(systemName: one.map { Destination($0).symbol } ?? "laptopcomputer.and.iphone")
                         .font(.system(size: 23, weight: .medium))
@@ -208,16 +211,23 @@ struct HomeView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .disabled(files.isEmpty && !client.state.pendingShare)
             .accessibilityHint("Choose files to send")
             Menu {
-                Button("Send files", systemImage: "folder") { client.pick(targets) }
-                Button("Send photos or videos", systemImage: "photo.on.rectangle") { client.sheet = .photos(targets) }
-                Button("Send text", systemImage: "text.bubble") { client.sheet = .text(targets) }
-                Button("Send clipboard", systemImage: "doc.on.clipboard") { client.sendClipboard(to: one == nil ? nil : targets) }
-                    .disabled(client.sendingClipboard)
+                if !files.isEmpty {
+                    Button("Send files", systemImage: "folder") { client.pick(files) }
+                    Button("Send photos or videos", systemImage: "photo.on.rectangle") { client.sheet = .photos(files) }
+                }
+                if !texts.isEmpty {
+                    Button("Send text", systemImage: "text.bubble") { client.sheet = .text(texts) }
+                }
+                if clipboard {
+                    Button("Send clipboard", systemImage: "doc.on.clipboard") { client.sendClipboard(to: one == nil ? nil : targets) }
+                        .disabled(client.sendingClipboard)
+                }
                 if let one {
                     let ringing = one.ring?.on == true
-                    if ringing || one.receives.contains("ring") {
+                    if one.receives.contains("ring") {
                         Button(ringing ? localized("Stop ringing") : localized("Ring"), systemImage: ringing ? "bell.slash" : "bell") {
                             client.perform { try $0.ring(device: one.id, on: !ringing) }
                         }

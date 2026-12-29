@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Peer,
     mesh::{Revocation, Vouch},
-    proto::{DeviceInfo, DeviceKind, Features, WakeTarget, content},
+    proto::{DeviceInfo, DeviceKind, Features, WakeTarget},
     wake,
 };
 
@@ -69,8 +69,6 @@ pub struct PeerRecord {
     pub kind: DeviceKind,
     #[serde(default)]
     pub version: PeerVersion,
-    #[serde(default)]
-    pub private_clipboard: bool,
     pub addr: EndpointAddr,
     #[serde(default)]
     pub wake: Option<WakeTarget>,
@@ -86,10 +84,7 @@ pub struct PeerRecord {
     /// What we send to this peer automatically.
     #[serde(default)]
     pub share: Features,
-    /// What this peer told us it wants to receive.
-    #[serde(default)]
-    pub accepts: Features,
-    /// The same in full. Absent if it runs an older version.
+    /// Last advertised list. A missing list grants no capabilities.
     #[serde(default)]
     pub receives: Option<BTreeSet<String>>,
     #[serde(default)]
@@ -108,7 +103,6 @@ impl PeerRecord {
             kind: device.kind,
             // An introduction from a third device is not a direct greeting.
             version: PeerVersion::Unknown,
-            private_clipboard: false,
             addr: EndpointAddr {
                 id,
                 addrs: device.addr.addrs,
@@ -118,22 +112,20 @@ impl PeerRecord {
             generation,
             mesh_synced: false,
             share: Features::default(),
-            accepts: device.accepts.unwrap_or_default(),
             receives: device.receives,
             notification_apps: NotificationApps::default(),
         }
     }
 
     pub fn takes_all(&self) -> BTreeSet<String> {
-        self.receives.clone().unwrap_or_else(|| {
-            let basic = content::BASIC.iter().filter(|c| self.accepts.allow(c));
-            basic.map(|&c| c.to_owned()).collect()
-        })
+        self.receives.clone().unwrap_or_default()
     }
 
     /// Whether this peer takes `content` right now, as far as we know.
     pub fn takes(&self, content: &str) -> bool {
-        self.takes_all().contains(content)
+        self.receives
+            .as_ref()
+            .is_some_and(|names| names.contains(content))
     }
 
     pub fn device(&self) -> DeviceInfo {
@@ -141,10 +133,8 @@ impl PeerRecord {
             name: self.name.clone(),
             kind: self.kind,
             version: None,
-            private_clipboard: false,
             addr: self.addr.clone(),
             wake: self.wake.clone(),
-            accepts: Some(self.accepts),
             receives: self.receives.clone(),
         }
     }
@@ -181,6 +171,8 @@ pub struct Queued {
     pub files: Vec<QueuedFile>,
     #[serde(default)]
     pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<crate::proto::Data>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -203,6 +195,8 @@ pub struct State {
     #[serde(default)]
     pub queue: Vec<Queued>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inbox: Vec<crate::data::StoredData>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub failed_sends: Vec<FailedSend>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub claims: Vec<crate::once::Claim>,
@@ -224,9 +218,6 @@ pub struct State {
     pub revocations: Vec<Revocation>,
     #[serde(default)]
     pub features: Features,
-    /// What we last told the others that we take.
-    #[serde(default)]
-    pub receives: Option<BTreeSet<String>>,
 }
 
 impl Default for State {
@@ -293,9 +284,7 @@ impl Store {
     /// Adds a peer, or replaces what we knew about it.
     pub fn put_peer(&mut self, id: EndpointId, device: DeviceInfo) -> Peer {
         let version = PeerVersion::from_greeting(device.version.as_deref());
-        let private_clipboard = device.private_clipboard;
         let mut record = self.state.record(id, device);
-        record.private_clipboard = private_clipboard;
         record.version = version;
         if let Some(old) = self.peer(&id) {
             record.share = old.share;

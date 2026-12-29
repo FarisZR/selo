@@ -34,7 +34,8 @@ Item {
     function refreshDevices() {
         call("ListDevices", "()", [], rows => {
             const next = rows.map(row => ({
-                id: String(row[0]), name: String(row[1]), kind: String(row[2]), connected: row[3]
+                id: String(row[0]), name: String(row[1]), kind: String(row[2]), connected: row[3],
+                receives: Array.from(row[4], String)
             }));
             // A new list replaces the row under the pointer, and a battery is no reason to.
             if (JSON.stringify(next) !== JSON.stringify(devices))
@@ -48,13 +49,13 @@ Item {
         }, () => rings = {});
         // An older service does not know this one.
         call("DeviceBatteries", "()", [], found => batteries = found, () => batteries = {});
-        call("DeviceReceives", "()", [], names => receives = names, () => receives = {});
     }
 
-    property var receives: ({})
-    function takesImages(id) {
-        return Array.from(receives[id] ?? [], String).includes("clipboard_image");
+    function takes(id, name) {
+        return devices.some(d => d.id === id && d.receives.includes(name));
     }
+
+    readonly property var fileTargets: devices.filter(d => d.receives.includes("file")).map(d => d.id)
 
     function send(ids, urls) {
         const files = Array.from(urls, url => String(url));
@@ -140,7 +141,7 @@ Item {
     function copied(text) {
         const echo = text === lastRemote;
         lastRemote = "";
-        if (syncClipboard && text && !echo && text.length <= 256 * 1024
+        if (syncClipboard && text && !echo && devices.some(d => d.receives.includes("clipboard")) && text.length <= 256 * 1024
             && !/^selo:\/\/(pair|receive)\//.test(text.trim()))
             call("PushClipboard", "(sb)", [text, false]);
     }

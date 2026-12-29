@@ -39,7 +39,7 @@ pub enum Command {
         /// Name of a device, instead of all of them; can be repeated
         #[arg(short, long)]
         device: Vec<String>,
-        /// Copy to all paired devices, which is the default
+        /// Copy to all devices that accept clipboard text (the default)
         #[arg(long, conflicts_with = "device")]
         all: bool,
         text: Option<String>,
@@ -124,7 +124,7 @@ pub struct Targets {
     /// Name of a device; not needed when only one is paired, can be repeated
     #[arg(short, long)]
     pub device: Vec<String>,
-    /// Send to all paired devices
+    /// Send to all paired devices that accept this content
     #[arg(long, conflicts_with = "device")]
     pub all: bool,
 }

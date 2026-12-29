@@ -35,7 +35,7 @@ enum EngineSmoke {
             let data = root.appendingPathComponent(name)
             return try Selo.start(dataDir: data.path, downloadDir: data.appendingPathComponent("Downloads").path,
                                   defaultName: name, kind: .laptop,
-                                  receives: ["file", "text", "clipboard", "clipboard_image", "notification", "call", "notification_action"],
+                                  receives: ["file", "text", "clipboard", "clipboard_image", "notification", "notification_dismiss", "call", "ringing", "notification_action"],
                                   listener: events)
         }
         let notified = DispatchSemaphore(value: 0)
@@ -206,6 +206,20 @@ enum EngineSmoke {
         try wait("resumed files") { mac.transfers().contains { $0.id == queued && $0.phase == .done } }
         try mac.unpair(device: peer.id)
         precondition(mac.devices().isEmpty)
+        let progress = "org.example.reader.progress.v1"
+        let reader = try Selo.startWithInbox(
+            dataDir: root.appendingPathComponent("Reader").path,
+            downloadDir: root.appendingPathComponent("Reader/Downloads").path,
+            defaultName: "Reader", kind: .tablet, receives: [progress], inbox: [], listener: nil)
+        defer { reader.stop() }
+        let pairedReader = try mac.pair(link: reader.startPairing())
+        precondition(pairedReader.receives == [progress])
+        let bytes = Data([0, 255, 16])
+        try mac.sendLive(device: pairedReader.id, capability: progress, payload: bytes)
+        let item = reader.pendingData().first!
+        precondition(item.payload == bytes && item.capability == progress)
+        try reader.acknowledgeData(device: item.deviceId, capability: item.capability, id: item.id)
+        precondition(reader.pendingData().isEmpty)
         print("Swift engine smoke test passed")
     }
 }

@@ -308,6 +308,13 @@ public partial class MainWindow : Window
     {
         if (sending) return;
         if (link == "") { Report(Tr("Paste a one-time link first")); return; }
+        if (link == null)
+        {
+            var content = files.Length == 0 && Draft.Text.Length > 0 ? "text" : "file";
+            var targets = this.peers.Where(p => peers.Contains(p.Id) && p.Receives.Contains(content));
+            peers = targets.Select(p => p.Id).ToArray();
+            if (peers.Length == 0) { Report(Tr("Could not send")); return; }
+        }
         if (files.Length == 0 && Draft.Text.Length == 0) PickFiles();
         if (files.Length == 0 && Draft.Text.Length == 0) return;
         string? text = files.Length == 0 ? Draft.Text : null;
@@ -326,7 +333,7 @@ public partial class MainWindow : Window
 
     async Task SendAutomaticClipboard(ClipboardPayload payload)
     {
-        if (payload.Text != null)
+        if (payload.Text != null && peers.Any(p => p.Share.Clipboard && p.Receives.Contains("clipboard")))
         {
             try { await engine.Request(new { op = "clipboard", text = payload.Text, manual = false }); }
             catch (Exception error)
@@ -377,6 +384,7 @@ public partial class MainWindow : Window
     internal void ShareClipboard(string? peer = null) => Run(async () =>
     {
         var targetPeers = peer != null ? peers.Where(p => p.Id == peer).ToArray() : peers;
+        var takesText = targetPeers.Any(p => p.Receives.Contains("clipboard"));
         var takesImages = targetPeers.Any(p => p.Receives.Contains("clipboard_image"));
         var payload = ClipboardSync.Read(true, true);
         if (payload == null)
@@ -384,6 +392,8 @@ public partial class MainWindow : Window
                 ? Tr("Copy text up to 256 KB or an image first")
                 : Tr("Copy text up to 256 KB first"));
         var hasImage = payload.ImageBytes != null || payload.Bitmap != null;
+        if (!takesText && !(hasImage && takesImages))
+            throw new InvalidOperationException(Tr("Could not send clipboard"));
         if (payload.Text == null && hasImage && !takesImages)
         {
             var single = targetPeers.Length == 1 ? targetPeers[0] : null;
@@ -391,7 +401,7 @@ public partial class MainWindow : Window
                 ? Tr("{0} doesn’t accept copied images right now", single.Name)
                 : Tr("None of your devices can receive copied images right now"));
         }
-        if (payload.Text != null)
+        if (takesText && payload.Text != null)
             await engine.Request(new { op = "clipboard", text = payload.Text, peer, manual = true });
         if (hasImage && takesImages)
         {

@@ -9,9 +9,8 @@ use tracing::debug;
 
 use crate::{
     Engine, Event,
-    continuity::exchange,
     engine::{Inner, REPLY_TIMEOUT},
-    proto::{Battery, Msg, content},
+    proto::{self, Battery, Msg, content},
 };
 
 /// Batteries report every percent, which is more than the others care about.
@@ -65,12 +64,24 @@ impl Inner {
         let mut told = None;
         loop {
             let battery = *own.borrow_and_update();
-            if let Some(battery) = battery.filter(|b| is_news(b, told))
-                && self.targets_for(content::BATTERY, false).contains(&id)
+            if !self
+                .store
+                .lock()
+                .unwrap()
+                .peer(&id)
+                .is_some_and(|p| p.takes(content::BATTERY))
             {
-                let msg = Msg::Battery(battery);
-                match tokio::time::timeout(REPLY_TIMEOUT, exchange(conn, &msg)).await {
-                    Ok(Ok(())) => told = Some(battery),
+                told = None;
+            } else if let Some(battery) = battery.filter(|b| is_news(b, told)) {
+                let msg = Msg::data(content::BATTERY, &battery);
+                // A missing battery receipt is no reason to drop a working link.
+                let report = async {
+                    let (mut send, mut recv) = self.open_request(conn, &msg).await?;
+                    send.finish()?;
+                    proto::read_msg(&mut recv).await
+                };
+                match tokio::time::timeout(REPLY_TIMEOUT, report).await {
+                    Ok(Ok(Msg::Ack)) => told = Some(battery),
                     _ => debug!(peer = %id.fmt_short(), "battery level not delivered"),
                 }
             }

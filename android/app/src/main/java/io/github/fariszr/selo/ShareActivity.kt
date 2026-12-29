@@ -76,22 +76,35 @@ class ShareActivity : ComponentActivity() {
         }
 
         // Read the persisted device list immediately without starting the engine.
-        val devices = seloCore.cachedDevices()
+        val paired = seloCore.cachedDevices()
+        val content = if (payload.uris.isEmpty()) "text" else "file"
+        val devices = paired.filter { content in it.receives }
         val shortcutId = intent.getStringExtra(Intent.EXTRA_SHORTCUT_ID)
         if (!shortcutId.isNullOrBlank()) {
-            val targetName = devices.firstOrNull { it.id == shortcutId }?.name
-                ?: seloCore.cachedDeviceName(shortcutId)
-            send(listOf(shortcutId), targetName, payload)
+            val target = devices.firstOrNull { it.id == shortcutId }
+            if (target == null) {
+                val message = getString(R.string.device_unavailable, seloCore.cachedDeviceName(shortcutId))
+                Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+                finish()
+            } else {
+                send(listOf(target.id), target.name, payload)
+            }
             return
         }
 
         when {
-            devices.size == 1 -> {
+            paired.size == 1 && devices.size == 1 -> {
                 val only = devices.first()
                 send(listOf(only.id), only.name, payload)
             }
-            devices.isEmpty() -> {
+            paired.isEmpty() -> {
                 launchPairingWithPayload(payload)
+                finish()
+            }
+            devices.isEmpty() -> {
+                val message = paired.singleOrNull()?.let { getString(R.string.device_unavailable, it.name) }
+                    ?: getString(R.string.send_failed)
+                Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
                 finish()
             }
             else -> {

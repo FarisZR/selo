@@ -232,15 +232,18 @@ fun MainScreen(
                 }
                 item(key = "devices-header") {
                     DevicesHeader(
-                        clipboardLabel = if (devices.size > 1) stringResource(R.string.send_clipboard_all) else stringResource(R.string.tile_clipboard),
-                        onSendClipboard = onSendClipboardToAll,
+                        clipboardLabel = stringResource(
+                            if (devices.count { it.takesClipboard } > 1) R.string.send_clipboard_all else R.string.tile_clipboard,
+                        ),
+                        onSendClipboard = onSendClipboardToAll.takeIf { devices.any { it.takesClipboard } },
                     )
                     Spacer(Modifier.height(8.dp))
                 }
                 items(devices, key = { it.id }) { device ->
                     DeviceTile(
                         device = device,
-                        onClick = { onDeviceClick(device) },
+                        onClick = if ("file" in device.receives) ({ onDeviceClick(device) }) else null,
+                        onClickLabel = stringResource(R.string.send_files_to, device.name),
                         onSendTextClick = { sendTextTarget = device },
                         onSendClipboardClick = { onSendClipboard(device) },
                         onRingClick = { on -> onRing(device, on) },
@@ -366,7 +369,7 @@ fun MainScreen(
                     ) {
                         SharingSwitchRow(
                             title = stringResource(R.string.shared_clipboard),
-                            note = note("clipboard"),
+                            note = if (target.takesClipboard) null else note("clipboard"),
                             checked = share.clipboard,
                             onCheckedChange = {
                                 onDeviceFeaturesChange(target, share.copy(clipboard = it))
@@ -559,10 +562,14 @@ private fun RecentHeader(
     }
 }
 
+private val Device.takesClipboard: Boolean
+    get() = "clipboard" in receives || "clipboard_image" in receives
+
 @Composable
 internal fun DeviceTile(
     device: Device,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
+    onClickLabel: String = stringResource(R.string.send),
     onSendTextClick: (() -> Unit)? = null,
     onSendClipboardClick: (() -> Unit)? = null,
     onRingClick: ((Boolean) -> Unit)? = null,
@@ -579,9 +586,10 @@ internal fun DeviceTile(
             .fillMaxWidth()
             .clip(shape)
             .clickable(
+                enabled = onClick != null,
                 role = Role.Button,
-                onClickLabel = stringResource(R.string.send_files_to, device.name),
-                onClick = onClick,
+                onClickLabel = onClickLabel,
+                onClick = { onClick?.invoke() },
             ),
     ) {
         Row(
@@ -669,6 +677,7 @@ internal fun DeviceTile(
                     ) {
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.send_text)) },
+                            enabled = "text" in device.receives,
                             onClick = {
                                 menuOpen = false
                                 onSendTextClick()
@@ -676,13 +685,14 @@ internal fun DeviceTile(
                         )
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.tile_clipboard)) },
+                            enabled = device.takesClipboard,
                             onClick = {
                                 menuOpen = false
                                 onSendClipboardClick()
                             },
                         )
                         val ringing = device.ring?.on == true
-                        if (onRingClick != null && (ringing || "ring" in device.receives)) {
+                        if (onRingClick != null && "ring" in device.receives) {
                             DropdownMenuItem(
                                 text = { Text(if (ringing) stringResource(R.string.stop_ringing) else stringResource(R.string.ring)) },
                                 onClick = {

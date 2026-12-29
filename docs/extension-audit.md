@@ -1,0 +1,141 @@
+# Capability audit
+
+An e-ink reader should be able to pair, declare just
+`org.example.reader.progress.v1`, and exchange reading progress without
+a change to Selo. The [runnable example](../crates/engine/examples/reading_progress.rs)
+uses two clients with that one capability. The [client guide](extending.md)
+covers the API and wire format.
+
+## Findings and changes
+
+| What blocked independent clients | Resolution |
+| --- | --- |
+| The old engine could advertise a new name but had no way to deliver its bytes. The message enum determined what could arrive. | Every paired delivery uses a [data frame](../crates/engine/src/proto.rs) with a name, ID and payload. The [inbox](../crates/engine/src/data.rs) accepts declared application schemas the engine has never seen. |
+| A missing list implied support for files, text, clipboard, notifications and calls. The parser favored certain names when space ran out. | Only explicit entries count. Invalid entries are skipped. A missing or unreadable list is empty. All names share one limit and grammar. Invalid local updates fail as a unit. |
+| Some content traveled as part of the greeting or as an implied reply. A targeted copy required a second compatibility flag. | A [greeting](../crates/engine/src/engine.rs) establishes the current declaration before a link is used. Clipboard replay travels separately. Notification dismissals and ring status have their own names. Targeted copies stay with their intended recipients. |
+| A phone or desktop could present a reader as a destination for an unsupported action. | Clients list their own handlers and use the advertised names to filter destinations. The engine rechecks before writing and on receipt, including after reconnects. |
+| An application using the native bindings would have to modify the engine to receive a new event type. | [Rust](../crates/engine/src/data.rs) and [UniFFI](../crates/ffi/src/lib.rs) expose queued sends, live sends and a persistent inbox. A byte-only client can start without implementing a typed listener. |
+
+## Where the boundary belongs
+
+Pairing, device identity, address exchange, mesh membership, waking,
+framing and delivery receipts are shared protocol operations. A device
+with an empty receive list can use them and can send to others.
+
+A capability names a contract between clients. A JSON battery reading,
+a UTF-8 note and an arbitrary binary reading position all use the same
+declaration. No prefix, publisher, platform or version string grants a
+capability. Clients can implement an inline contract with a local typed
+handler or take responsibility for its bytes. Large file and image
+contracts have streaming handlers that agree on sizes and offsets before
+moving the bytes. A new streaming contract still needs compatible stream
+handlers at both ends.
+
+The earlier extension proposal would have added a separate marker and message
+for third-party content. That would have left two ways to introduce a
+feature. The pre-launch protocol uses one rule for any publisher. A new
+incompatible schema gets a fresh name. The two sides can offer both
+names while they transition. An older client can keep using the names
+it understands.
+
+## What negotiation costs
+
+The initial list travels inside the pairing and greeting messages that
+already establish a link. No per-capability request, probe, keepalive,
+timer or worker is needed. A nonempty compact list costs the bytes of its
+names plus six JSON punctuation bytes per entry and one more byte for
+the object, excluding the field name. For example, the value
+`{"file":{},"text":{},"clipboard":{}}` occupies 36 bytes.
+
+For an Android example, enable clipboard, notifications and calls and
+leave ring requests and notification actions off. Serializing only the
+capability fields as a compact JSON object took 199 bytes before this
+change and takes 150 now. The old object repeated settings in `accepts`
+and included `private_clipboard`. The new object has nine explicit names,
+including `notification_dismiss` and `ringing`. If a wake target is
+present, `"inline":true` adds 14 bytes including the comma, for a net
+saving of 35 bytes in that greeting with all other fields held equal.
+
+On a running connection, a change to the effective list sends one updated
+greeting and gets one reply. That exchange omits the mesh and does not
+replay a clipboard. Reapplying the same settings sends nothing. A peer
+that is offline learns about changes on the next normal connection.
+The cost of avoiding wake-ups is that offline device pickers can briefly
+show a stale choice or miss a new one. A stale choice cannot bypass the
+receiver's check.
+
+Active links still carry the names and parse them. Delivery has its own
+cost. Inline bytes use four Base64 characters per three bytes, rounded
+up to a full group. File and image contents stream raw. Opening a link
+to deliver a clipboard copy suppresses replay of that copy to the same
+peer while delivery is in progress.
+
+No hardware power measurement is implied. Android's
+[network access guidance](https://developer.android.com/develop/connectivity/network-ops/network-access-optimization)
+explains why creating an extra radio session for a small update is
+particularly expensive.
+
+## Design guidance
+
+- [RFC 6709, section 3](https://www.rfc-editor.org/rfc/rfc6709.html#section-3)
+  recommends keeping extension mechanisms proportionate to known needs.
+  Selo has one way to add application data. Clients need no registry,
+  schema download or range of protocol versions for each name.
+- [RFC 9170](https://www.rfc-editor.org/rfc/rfc9170.html#section-3)
+  explains why extension mechanisms need regular use. Everyday files and
+  clipboard traffic exercise the same declaration and delivery path a
+  reader uses.
+- [RFC 9413](https://www.rfc-editor.org/rfc/rfc9413.html#section-4)
+  calls for predictable handling of unknown input. The client guide
+  specifies what to ignore, what to refuse and when a retry makes sense.
+- The [CloudEvents identity rule](https://github.com/cloudevents/spec/blob/v1.0.2/cloudevents/spec.md#id)
+  and [AWS guidance on safe retries](https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/)
+  informed the inbox design. Selo scopes IDs to the authenticated peer and
+  capability. A retry reuses the same bytes. The inbox rejects conflicting
+  bytes for a remembered ID.
+
+## Trust and delivery
+
+- Declaring a name means accepting it from paired peers. Pairing is the
+  trust boundary, including membership acquired through the mesh. The
+  sender chooses the recipient. The native clients' sharing preferences
+  further restrict automatic sends. Applications that need narrower
+  access must check the authenticated peer and validate their payloads
+  before taking action. Incoming names cannot install code.
+- Durable sends keep the same ID across retries. The inbox commits the
+  message before sending a receipt. A local acknowledgement removes it
+  after the application has processed it. A full inbox delays a queued
+  send. A live send has one attempt and can have an uncertain outcome
+  if its reply disappears.
+- Treat retries as possible. Pending inbox items are deduplicated and
+  the store remembers the last 256 completions across the device. A
+  receipt cannot promise that an independent application has applied a
+  change. Applications own conflict resolution, ordering and side effects.
+- A push can wake a sleeping peer to establish a link. Platforms that
+  handle small events while the engine is stopped may use the same
+  capability envelope in a push. The generic inbox receives its bytes
+  over the paired link. Guest codes remain limited to one file or text
+  transfer and cannot write to the inbox.
+
+## Upgrade and verification
+
+This is a pre-launch wire break. Upgrade both ends of a pairing to the
+new paired protocols. Existing identities, pair records, partial files
+and file or text queues remain readable. A saved declaration can guide
+offline queuing. The current greeting controls what is sent on reconnect.
+No future protocol bump is needed just to publish a capability.
+
+Upgrade the Linux daemon and its desktop components together. Each
+`ListDevices` row now includes the receive list as its fifth field.
+This replaces the separate `DeviceReceives` call and keeps the picker
+and its filter on the same snapshot. The CLI exposes the names through
+`selo devices --json`.
+
+- [Independent client and mesh tests](../crates/engine/tests/mesh.rs)
+  exercise a reader speaking framed JSON, exact names, a client with no
+  file support, typed and byte handlers for the same name, withdrawal,
+  retries, both endpoints restarting and a refusal on a working link.
+- [Transfer tests](../crates/engine/tests/transfers.rs) cover full inboxes,
+  permanent refusals, previous queue records and interrupted transfers.
+- [Engine tests](../crates/engine/src/engine.rs) cover missing and malformed
+  lists, oversubscribed lists, version mismatch and private clipboard replay.

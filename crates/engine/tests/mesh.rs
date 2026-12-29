@@ -99,12 +99,22 @@ impl Device {
     }
 }
 
-fn basic() -> Vec<String> {
-    content::BASIC.map(Into::into).into()
+fn laptop_content() -> Vec<String> {
+    [
+        "file",
+        "text",
+        "clipboard",
+        "notification",
+        "notification_dismiss",
+        "call",
+        "ringing",
+    ]
+    .map(Into::into)
+    .into()
 }
 
 async fn start(name: &str, home: &Path) -> Engine {
-    start_with(name, home, DeviceKind::Laptop, basic()).await
+    start_with(name, home, DeviceKind::Laptop, laptop_content()).await
 }
 
 async fn start_with(name: &str, home: &Path, kind: DeviceKind, receives: Vec<String>) -> Engine {
@@ -202,7 +212,7 @@ impl Impostor {
     /// Returns the reply, or `None` if refused without one.
     async fn introduce(&self, to: &Device, mesh: Value) -> Option<Value> {
         let addr = address(to).await;
-        let conn = self.0.connect(addr, b"selo-intro/1").await.unwrap();
+        let conn = self.0.connect(addr, b"selo-intro/2").await.unwrap();
         let device = json!({ "name": "Mallory", "kind": "phone", "addr": self.0.addr() });
         let msg = json!({ "type": "introduce", "device": device, "mesh": mesh });
         let reply = exchange(&conn, &msg).await;
@@ -213,7 +223,7 @@ impl Impostor {
     }
 
     async fn can_link(&self, to: &Device) -> bool {
-        let conn = self.0.connect(address(to).await, b"selo-link/1").await;
+        let conn = self.0.connect(address(to).await, b"selo-link/2").await;
         let device = json!({ "name": "Mallory", "kind": "phone", "addr": self.0.addr() });
         exchange(
             &conn.unwrap(),
@@ -228,13 +238,19 @@ impl Impostor {
 async fn address(device: &Device) -> EndpointAddr {
     let link = device.engine.start_pairing().await.unwrap();
     device.engine.stop_pairing();
+    pairing_details(&link).0
+}
+
+fn pairing_details(link: &str) -> (EndpointAddr, [u8; 16]) {
     let data = link.strip_prefix("selo://pair/").unwrap();
     let bytes = data_encoding::BASE64URL_NOPAD
         .decode(data.as_bytes())
         .unwrap();
-    let (_, addr, _): (u8, EndpointAddr, [u8; 16]) = postcard::from_bytes(&bytes).unwrap();
+    let (version, addr, secret): (u8, EndpointAddr, [u8; 16]) =
+        postcard::from_bytes(&bytes).unwrap();
+    assert_eq!(version, 1);
     assert!(addr.addrs.iter().any(|a| matches!(a, TransportAddr::Ip(_))));
-    addr
+    (addr, secret)
 }
 
 async fn exchange(conn: &Connection, msg: &Value) -> Option<Value> {
@@ -244,6 +260,10 @@ async fn exchange(conn: &Connection, msg: &Value) -> Option<Value> {
         .await
         .ok()?;
     send.write_all(&body).await.ok()?;
+    // Pairing keeps the stream open for mesh sync after the first reply.
+    if conn.alpn() == b"selo-link/2" {
+        send.finish().ok()?;
+    }
     let mut len = [0; 4];
     recv.read_exact(&mut len).await.ok()?;
     let mut body = vec![0; u32::from_be_bytes(len) as usize];
@@ -673,15 +693,19 @@ async fn inline_wake_payload_round_trip_and_topic_isolation() {
         };
         assert!(dispatch_inline(
             &body(&stranger, payload),
-            &basic(),
+            &laptop_content(),
             Features::default(),
             paired,
             |_| panic!("unpaired sender")
         ));
         let mut delivered = false;
-        assert!(dispatch_inline(&bytes, &basic(), disabled, paired, |_| {
-            delivered = true
-        }));
+        assert!(dispatch_inline(
+            &bytes,
+            &laptop_content(),
+            disabled,
+            paired,
+            |_| { delivered = true }
+        ));
         // Dismissals still clear old alerts after sync is disabled.
         assert_eq!(
             delivered,
@@ -691,7 +715,7 @@ async fn inline_wake_payload_round_trip_and_topic_isolation() {
         let mut inline = None;
         assert!(dispatch_inline(
             &bytes,
-            &basic(),
+            &laptop_content(),
             Features::default(),
             paired,
             |event| inline = Some(event)
@@ -718,7 +742,7 @@ async fn inline_wake_payload_round_trip_and_topic_isolation() {
     assert!(wake_is_ready_notice(plain.as_bytes()));
     assert!(!dispatch_inline(
         plain.as_bytes(),
-        &basic(),
+        &laptop_content(),
         Features::default(),
         |_| true,
         |_| panic!("no payload")
@@ -926,7 +950,7 @@ async fn receiver_feature_advertisement_stops_sender() {
 async fn a_server_only_gets_what_it_has_a_use_for() {
     let phone = Device::new("Phone").await;
     let home = tempfile::tempdir().unwrap();
-    let mut list = basic();
+    let mut list = laptop_content();
     list.retain(|name| name != content::NOTIFICATION && name != content::CALL);
     let engine = start_with("Server", home.path(), DeviceKind::Laptop, list).await;
     let server = Device { engine, home };
@@ -941,8 +965,14 @@ async fn a_server_only_gets_what_it_has_a_use_for() {
     stays_quiet(&mut events, |e| matches!(e, Event::Notification(_))).await;
 
     // Someone started a desktop on it, and named a thing of their own.
-    let more = [content::NOTIFICATION, "org.example.todo", "Not a name"];
-    server.engine.set_receivable(&more, true);
+    assert!(
+        server
+            .engine
+            .set_receivable(&[content::NOTIFICATION, "Not a name"], true)
+            .is_err()
+    );
+    let more = [content::NOTIFICATION, "org.example.todo"];
+    server.engine.set_receivable(&more, true).unwrap();
     eventually("the phone hears about it", || {
         takes(content::NOTIFICATION) && takes("org.example.todo")
     })
@@ -955,12 +985,299 @@ async fn a_server_only_gets_what_it_has_a_use_for() {
     .await;
 }
 
+/// Answer one request without relying on the engine's frame definitions.
+async fn answer(conn: &Connection, response: &Value) -> Value {
+    let (mut send, mut recv) = tokio::time::timeout(PATIENCE, conn.accept_bi())
+        .await
+        .unwrap()
+        .unwrap();
+    let frame = recv.read_to_end(8192).await.unwrap();
+    assert_eq!(
+        u32::from_be_bytes(frame[..4].try_into().unwrap()) as usize,
+        frame.len() - 4
+    );
+    let request: Value = serde_json::from_slice(&frame[4..]).unwrap();
+    let body = serde_json::to_vec(response).unwrap();
+    send.write_all(&(body.len() as u32).to_be_bytes())
+        .await
+        .unwrap();
+    send.write_all(&body).await.unwrap();
+    send.finish().unwrap();
+    request
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn opening_a_link_to_deliver_a_copy_sends_it_only_once() {
+    let laptop = Device::new("Laptop").await;
+    let Impostor(reader) = Impostor::new(SecretKey::generate()).await;
+    reader.set_alpns(vec![b"selo-link/2".to_vec()]);
+    let device = json!({
+        "name": "Reader", "kind": "tablet", "addr": reader.addr(),
+        "receives": { "clipboard": {} }
+    });
+    let (addr, secret) = pairing_details(&laptop.engine.start_pairing().await.unwrap());
+    let pair = reader.connect(addr, b"selo-pair/2").await.unwrap();
+    let request = json!({
+        "type": "pair", "secret": data_encoding::HEXLOWER.encode(&secret), "device": device
+    });
+    assert_eq!(exchange(&pair, &request).await.unwrap()["type"], "paired");
+    pair.close(0u32.into(), b"paired");
+    laptop
+        .engine
+        .set_clipboard("first copy".into(), Some(vec![reader.id()]), true)
+        .unwrap();
+
+    let incoming = tokio::time::timeout(PATIENCE, reader.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    let conn = incoming.await.unwrap();
+    let hello = json!({ "type": "hello", "device": device });
+    assert_eq!(answer(&conn, &hello).await["type"], "hello");
+    let copy = answer(&conn, &json!({"type": "ack"})).await;
+    assert_eq!(copy["capability"], "clipboard");
+    assert!(copy.get("replay").is_none());
+    assert!(tokio::time::timeout(QUIET, conn.accept_bi()).await.is_err());
+    laptop.engine.shutdown().await;
+    reader.close().await;
+}
+
+/// This reader has no Selo handlers or knowledge of the other schemas.
+#[tokio::test]
+async fn a_reader_exchanges_opaque_bytes_on_the_same_link_as_text() {
+    const PROGRESS: &str = "org.example.reader.progress.v1";
+    let laptop = Device::new("Laptop").await;
+    laptop.engine.set_receivable(&[PROGRESS], true).unwrap();
+
+    // Speak the wire protocol independently of the engine's message types.
+    let Impostor(reader) = Impostor::new(SecretKey::generate()).await;
+    let device = json!({
+        "name": "Reader", "kind": "reader", "addr": reader.addr(),
+        "receives": { (PROGRESS): {} }
+    });
+    let (addr, secret) = pairing_details(&laptop.engine.start_pairing().await.unwrap());
+    let pair = reader.connect(addr.clone(), b"selo-pair/2").await.unwrap();
+    let request = json!({
+        "type": "pair", "secret": data_encoding::HEXLOWER.encode(&secret), "device": device
+    });
+    let paired = exchange(&pair, &request).await.unwrap();
+    assert_eq!(paired["type"], "paired");
+    pair.close(0u32.into(), b"paired");
+    assert_eq!(laptop.engine.peers()[0].receives, [PROGRESS.into()].into());
+    assert!(laptop.engine.send_text(reader.id(), "hi".into()).is_err());
+
+    let conn = reader.connect(addr, b"selo-link/2").await.unwrap();
+    let hello = json!({ "type": "hello", "device": device });
+    let reply = exchange(&conn, &hello).await.unwrap();
+    assert_eq!(reply["device"]["receives"][PROGRESS], json!({}));
+
+    // A name already advertised needs no refresh, probe or extra stream.
+    laptop.engine.set_receivable(&[PROGRESS], true).unwrap();
+    laptop.engine.set_features(laptop.engine.features());
+    let unused: Vec<_> = (0..64).map(|i| format!("test.{i}")).collect();
+    let extra: Vec<_> = unused.iter().map(String::as_str).collect();
+    assert!(laptop.engine.set_receivable(&extra, true).is_err());
+    assert!(tokio::time::timeout(QUIET, conn.accept_bi()).await.is_err());
+
+    let message = json!({"type":"data","capability":PROGRESS,"id":"page-3","payload":"AP8Q"});
+    for bad in [
+        json!({"capability":"org.example.reader.progress.v2"}),
+        json!({"capability":"file"}),
+        json!({"stream":true}),
+        json!({"id":"../page"}),
+        json!({"payload":"not base64"}),
+        json!({"type":"extension"}),
+    ] {
+        let mut request = message.clone();
+        request
+            .as_object_mut()
+            .unwrap()
+            .extend(bad.as_object().unwrap().clone());
+        let reply = exchange(&conn, &request).await.unwrap();
+        assert_eq!(reply["type"], "reject");
+        assert_eq!(reply["code"], "not_taken");
+    }
+    assert!(laptop.engine.pending_data().is_empty());
+    for _ in 0..2 {
+        assert_eq!(exchange(&conn, &message).await.unwrap()["type"], "ack");
+    }
+    let mut conflicting = message.clone();
+    conflicting["payload"] = "AQ==".into();
+    assert_eq!(
+        exchange(&conn, &conflicting).await.unwrap()["code"],
+        "not_taken"
+    );
+    let items = laptop.engine.pending_data();
+    assert_eq!(items.len(), 1);
+    let item = &items[0];
+    assert_eq!(item.peer, reader.id());
+    assert_eq!(item.capability, PROGRESS);
+    assert_eq!(item.id, "page-3");
+    assert_eq!(item.payload, [0, 255, 16]);
+    laptop
+        .engine
+        .acknowledge_data(reader.id(), PROGRESS, &item.id)
+        .unwrap();
+    assert_eq!(exchange(&conn, &message).await.unwrap()["type"], "ack");
+    assert_eq!(
+        exchange(&conn, &conflicting).await.unwrap()["code"],
+        "not_taken"
+    );
+    assert!(laptop.engine.pending_data().is_empty());
+    assert!(laptop.engine.transfers().is_empty());
+
+    // A refusal only affects that stream. The same envelope carries text.
+    let text = json!({
+        "type":"data", "capability":"text", "id":"note",
+        "payload":data_encoding::BASE64.encode(b"Chapter three")
+    });
+    assert_eq!(exchange(&conn, &text).await.unwrap()["type"], "done");
+    assert_eq!(
+        laptop.engine.transfers()[0].text.as_deref(),
+        Some("Chapter three")
+    );
+    // A real list change needs just one greeting on the existing connection.
+    // It should not also exchange mesh records or replay unrelated content.
+    laptop
+        .engine
+        .set_receivable(&["progress.v2", "bookmarks"], true)
+        .unwrap();
+    let update = answer(&conn, &hello).await;
+    assert_eq!(update["type"], "hello");
+    assert!(update.get("mesh").is_none());
+    for name in ["progress.v2", "bookmarks"] {
+        assert_eq!(update["device"]["receives"][name], json!({}));
+    }
+    assert!(tokio::time::timeout(QUIET, conn.accept_bi()).await.is_err());
+    laptop.engine.shutdown().await;
+    reader.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reader_can_be_the_only_handler_and_survive_restarts() {
+    const NAME: &str = "progress";
+    let mut sender = Device::new("Laptop").await;
+    let home = tempfile::tempdir().unwrap();
+    let reader = || start_with("Reader", home.path(), DeviceKind::Tablet, vec![NAME.into()]);
+    let first = reader().await;
+    let id = first.id();
+    let send = sender.id();
+    let link = first.start_pairing().await.unwrap();
+    let peer = sender.engine.pair(&link).await.unwrap();
+    assert_eq!(peer.receives, [NAME.to_owned()].into());
+    assert!(sender.engine.send_text(id, "no".into()).is_err());
+    assert!(sender.engine.send_data(id, "progress.v2", b"").is_err());
+    assert!(
+        sender
+            .engine
+            .send_data(id, NAME, &vec![0; selo_engine::MAX_DATA + 1])
+            .is_err()
+    );
+    assert!(sender.engine.transfers().is_empty());
+    first.shutdown().await;
+    let body = b"\x00\xffreader";
+    let job = sender.engine.send_data(id, NAME, body).unwrap();
+    sender.engine.shutdown().await;
+    sender.engine = start("Laptop", sender.home.path()).await;
+    assert_eq!(sender.engine.transfers()[0].id, job);
+    let second = reader().await;
+    // Refresh local addresses after restarting both endpoints on new ports.
+    sender
+        .engine
+        .pair(&second.start_pairing().await.unwrap())
+        .await
+        .unwrap();
+    let item = tokio::time::timeout(PATIENCE, second.next_data())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(item.peer, send);
+    assert_eq!(item.capability, NAME);
+    assert_eq!(item.id, job);
+    assert_eq!(item.payload, body);
+    sender
+        .until_transfer(|t| t.id == job && t.phase == Phase::Done)
+        .await;
+    second.shutdown().await;
+    let third = reader().await;
+    assert!(third.pending_data() == [item]);
+    third.acknowledge_data(send, NAME, &job).unwrap();
+    third.shutdown().await;
+    let last = reader().await;
+    assert!(last.pending_data().is_empty());
+    last.shutdown().await;
+    assert!(last.next_data().await.is_none());
+    sender.engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_client_can_choose_the_same_inbox_for_text_battery_and_its_own_name() {
+    let a = Device::new("Laptop").await;
+    let home = tempfile::tempdir().unwrap();
+    let names = ["text", "battery", "org.example.reader.v1"].map(String::from);
+    let b = Engine::start_with_inbox(
+        Config {
+            data_dir: home.path().join("data"),
+            download_dir: home.path().join("in"),
+            default_name: "Reader".into(),
+            kind: DeviceKind::Tablet,
+            receives: names.to_vec(),
+            network: Network::Local,
+            resident: false,
+        },
+        &names,
+    )
+    .await
+    .unwrap();
+    a.engine
+        .pair(&b.start_pairing().await.unwrap())
+        .await
+        .unwrap();
+    let job = a.engine.send_text(b.id(), "hello".into()).unwrap();
+    a.until_transfer(|t| t.id == job && t.phase == Phase::Done)
+        .await;
+    a.engine.set_battery(battery(55, false));
+    eventually("battery", || b.pending_data().len() == 2).await;
+    a.engine
+        .send_live(b.id(), &names[2], &[0, 255])
+        .await
+        .unwrap();
+    let items = b.pending_data();
+    assert_eq!(items.len(), 3);
+    assert_eq!(items[0].payload, b"hello");
+    assert_eq!(items[1].capability, "battery");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&items[1].payload).unwrap()["percent"],
+        55
+    );
+    assert_eq!(items[2].payload, [0, 255]);
+    assert!(b.peers()[0].battery.is_none());
+    assert!(b.transfers().is_empty());
+    b.set_receivable(&[&names[2]], false).unwrap();
+    eventually("withdrawn", || {
+        !a.engine.peers()[0].receives.contains(&names[2])
+    })
+    .await;
+    assert!(a.engine.send_live(b.id(), &names[2], b"new").await.is_err());
+    assert_eq!(b.pending_data().len(), 3);
+    // Send raw bytes to a typed client as well.
+    b.send_live(a.id(), "text", b"hi").await.unwrap();
+    assert!(
+        a.engine
+            .transfers()
+            .iter()
+            .any(|t| t.text.as_deref() == Some("hi"))
+    );
+    a.engine.shutdown().await;
+    b.shutdown().await;
+}
+
 fn battery(percent: u8, charging: bool) -> Option<Battery> {
     Some(Battery { percent, charging })
 }
 
 async fn start_with_battery(name: &str, home: &Path) -> Engine {
-    let list = [basic(), vec![content::BATTERY.into()]].concat();
+    let list = [laptop_content(), vec![content::BATTERY.into()]].concat();
     start_with(name, home, DeviceKind::Laptop, list).await
 }
 
@@ -1018,11 +1335,17 @@ async fn a_battery_goes_only_to_devices_that_show_it() {
 
     // It got a desktop.
     let mut events = server.engine.events();
-    server.engine.set_receivable(&[content::BATTERY], true);
+    server
+        .engine
+        .set_receivable(&[content::BATTERY], true)
+        .unwrap();
     eventually("shown", || shown(&server) == battery(80, false)).await;
     assert!(phone.engine.battery_wanted());
 
-    server.engine.set_receivable(&[content::BATTERY], false);
+    server
+        .engine
+        .set_receivable(&[content::BATTERY], false)
+        .unwrap();
     assert_eq!(
         shown(&server),
         None,
@@ -1033,7 +1356,10 @@ async fn a_battery_goes_only_to_devices_that_show_it() {
     phone.engine.set_battery(battery(50, false));
     stays_quiet(&mut events, |_| true).await;
 
-    server.engine.set_receivable(&[content::BATTERY], true);
+    server
+        .engine
+        .set_receivable(&[content::BATTERY], true)
+        .unwrap();
     eventually("caught up", || shown(&server) == battery(50, false)).await;
 }
 
@@ -1046,7 +1372,7 @@ async fn older_devices_get_no_battery() {
     laptop.engine.set_battery(battery(85, true));
 
     let old = Impostor::new(old.key()).await;
-    let conn = old.0.connect(address(&laptop).await, b"selo-link/1").await;
+    let conn = old.0.connect(address(&laptop).await, b"selo-link/2").await;
     let conn = conn.unwrap();
     let hello = |extra: Value| {
         let mut device = json!({ "name": "Old phone", "kind": "phone", "addr": old.0.addr() });
@@ -1066,14 +1392,19 @@ async fn older_devices_get_no_battery() {
     let (_send, mut recv) = conn.accept_bi().await.unwrap();
     let sent = recv.read_to_end(1000).await.unwrap();
     let sent: Value = serde_json::from_slice(&sent[4..]).unwrap();
+    assert_eq!(sent["type"], "data");
+    assert_eq!(sent["capability"], "battery");
+    let bytes = data_encoding::BASE64
+        .decode(sent["payload"].as_str().unwrap().as_bytes())
+        .unwrap();
     assert_eq!(
-        sent,
-        json!({ "type": "battery", "percent": 85, "charging": true })
+        serde_json::from_slice::<Value>(&bytes).unwrap(),
+        json!({"percent":85,"charging":true})
     );
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_device_that_was_away_hears_what_changed() {
+async fn a_receive_list_change_never_dials_an_offline_peer() {
     let [phone, mut laptop] = devices(["Phone", "Laptop"]).await;
     pair(&phone, &laptop).await;
     phone.reaches(&laptop, "warm").await;
@@ -1092,10 +1423,21 @@ async fn a_device_that_was_away_hears_what_changed() {
     // An update that takes something new, and nobody sends a thing.
     laptop.engine.shutdown().await;
     eventually("it is away", || away(&laptop)).await;
-    let mut list = basic();
+    let mut list = laptop_content();
     list.push("org.example.todo".into());
     laptop.engine = start_with("Laptop", laptop.home.path(), DeviceKind::Laptop, list).await;
-    eventually("it takes more", || takes("org.example.todo")).await;
+    // Neither startup nor an offline change should create a dial, push or sync job.
+    laptop.engine.set_receivable(&["progress"], true).unwrap();
+    assert!(!laptop.engine.is_pending());
+    assert!(!needs_sync(&laptop.data()));
+    tokio::time::sleep(QUIET).await;
+    assert!(away(&laptop));
+    assert!(!takes("org.example.todo"));
+    laptop.engine.send_text(phone.id(), "back".into()).unwrap();
+    eventually("the next delivery updates both names", || {
+        takes("org.example.todo") && takes("progress")
+    })
+    .await;
     laptop.engine.set_features(Features::default());
     eventually("it is on again", || takes(content::NOTIFICATION)).await;
     // Nor does a peer that never comes back keep a phone busy.
@@ -1385,7 +1727,7 @@ fn answerable(id: &str) -> RemoteNotification {
 
 /// A phone that lets others press the buttons of its notifications.
 async fn start_answering(home: &Path) -> Engine {
-    let mut list = basic();
+    let mut list = laptop_content();
     list.push(content::NOTIFICATION_ACTION.into());
     start_with("Phone", home, DeviceKind::Phone, list).await
 }
@@ -1539,7 +1881,8 @@ async fn buttons_only_come_from_devices_that_can_press_them() {
 
     phone
         .engine
-        .set_receivable(&[content::NOTIFICATION_ACTION], true);
+        .set_receivable(&[content::NOTIFICATION_ACTION], true)
+        .unwrap();
     eventually("the laptop hears about it", takes).await;
     phone.engine.push_notification(answerable("m2"));
     assert_eq!(until(&mut shown, buttons).await, 2);
@@ -1604,8 +1947,8 @@ const IMAGE: &[&str] = &[content::CLIPBOARD_IMAGE];
 #[tokio::test(flavor = "multi_thread")]
 async fn a_copied_image_reaches_the_devices_that_take_it() {
     let [a, b, c] = mesh().await;
-    a.engine.set_receivable(IMAGE, true);
-    b.engine.set_receivable(IMAGE, true);
+    a.engine.set_receivable(IMAGE, true).unwrap();
+    b.engine.set_receivable(IMAGE, true).unwrap();
     let ben_takes = |on| {
         let ben = a.engine.peers().into_iter().find(|p| p.id == b.id());
         ben.unwrap().receives.contains(content::CLIPBOARD_IMAGE) == on
@@ -1679,7 +2022,7 @@ async fn a_copied_image_reaches_the_devices_that_take_it() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_greeting_does_not_replace_an_image_with_older_text() {
     let [a, mut b, c] = mesh().await;
-    b.engine.set_receivable(IMAGE, true);
+    b.engine.set_receivable(IMAGE, true).unwrap();
     eventually("Ana knows that Ben takes images", || {
         let peers = a.engine.peers();
         let ben = peers.iter().find(|p| p.id == b.id());
@@ -1691,7 +2034,11 @@ async fn a_greeting_does_not_replace_an_image_with_older_text() {
     let sent = a.engine.send_clipboard_image_now(png(1000), None, true);
     assert_eq!(sent.await.unwrap(), 1);
     b.engine.shutdown().await;
-    let takes = [&content::BASIC[..], IMAGE].concat();
+    let takes = [
+        &["file", "text", "clipboard", "notification", "call"][..],
+        IMAGE,
+    ]
+    .concat();
     let takes = takes.into_iter().map(Into::into).collect();
     b.engine = start_with("Ben", b.home.path(), DeviceKind::Laptop, takes).await;
     let mut at_b = b.engine.events();
@@ -1715,7 +2062,7 @@ async fn a_greeting_does_not_replace_an_image_with_older_text() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_restarted_phone_keeps_its_image_against_older_text() {
     let [a, mut b, c] = mesh().await;
-    b.engine.set_receivable(IMAGE, true);
+    b.engine.set_receivable(IMAGE, true).unwrap();
     eventually("Ana knows that Ben takes images", || {
         let peers = a.engine.peers();
         let ben = peers.iter().find(|p| p.id == b.id());
@@ -1730,7 +2077,11 @@ async fn a_restarted_phone_keeps_its_image_against_older_text() {
     let sent = a.engine.send_clipboard_image_now(png(1000), None, true);
     assert_eq!(sent.await.unwrap(), 1);
     b.engine.shutdown().await;
-    let takes = [&content::BASIC[..], IMAGE].concat();
+    let takes = [
+        &["file", "text", "clipboard", "notification", "call"][..],
+        IMAGE,
+    ]
+    .concat();
     let takes = takes.into_iter().map(Into::into).collect();
     b.engine = start_with("Ben", b.home.path(), DeviceKind::Phone, takes).await;
     let mut at_b = b.engine.events();

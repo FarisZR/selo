@@ -34,7 +34,7 @@ object Shortcuts {
     fun update(context: Context, devices: List<Device>) {
         val app = context.applicationContext
         val max = ShortcutManagerCompat.getMaxShortcutCountPerActivity(app).coerceAtLeast(4)
-        val keep = devices.take(max)
+        val keep = devices.filter { "file" in it.receives }.take(max)
         val nextKeys = keep.map { DeviceKey(it.id, it.name.ifBlank { context.getString(R.string.device_fallback) }, it.kind) }
 
         synchronized(lock) {
@@ -45,7 +45,7 @@ object Shortcuts {
             if (lastSynced == null) {
                 val existingPairs = existing.map { it.id to it.shortLabel.toString() }
                 val nextPairs = nextKeys.map { it.id to it.name }
-                val cachedKeys = Core.readDeviceCache(app).take(max)
+                val cachedKeys = Core.readDeviceCache(app).filter { "file" in it.receives }.take(max)
                     .map { DeviceKey(it.id, it.name.ifBlank { context.getString(R.string.device_fallback) }, it.kind) }
                 if (existingPairs == nextPairs && cachedKeys == nextKeys) {
                     lastSynced = nextKeys
@@ -108,7 +108,7 @@ object Shortcuts {
                 connected = false,
                 versionNote = "",
                 share = Features(clipboard = true, notifications = true, calls = true),
-                receives = Core.BASIC_CONTENT, // Until the engine knows better.
+                receives = emptyList(),
             )
         }
     }

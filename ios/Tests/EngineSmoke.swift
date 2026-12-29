@@ -34,7 +34,7 @@ struct EngineSmoke {
         let b = try Selo.start(dataDir: root.appendingPathComponent("b").path,
                                downloadDir: root.appendingPathComponent("b/downloads").path,
                                defaultName: "Desktop", kind: .desktop,
-                               receives: ["file", "text", "clipboard", "clipboard_image", "notification", "call"],
+                               receives: ["file", "text", "clipboard", "clipboard_image", "notification", "notification_dismiss", "call", "ringing"],
                                listener: Events { update in
             switch update {
             case .transfer(let item) where item.incoming && item.phase == .done: received.signal()

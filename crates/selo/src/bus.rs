@@ -77,8 +77,8 @@ pub async fn session_connection() -> Result<Connection> {
 }
 
 pub type Dict = HashMap<String, OwnedVariant>;
-/// Id, name, kind, connected.
-pub type DeviceRow = (String, String, String, bool);
+/// Id, name, kind, connected, receive list. One snapshot for destination pickers.
+pub type DeviceRow = (String, String, String, bool, Vec<String>);
 /// App id, display name, allowed on this computer.
 pub type NotificationAppRow = (String, String, bool);
 
@@ -197,25 +197,24 @@ impl Service {
         self.engine
             .peers()
             .into_iter()
-            .map(|p| (p.id.to_string(), p.name, kind(p.kind).into(), p.connected))
+            .map(|p| {
+                (
+                    p.id.to_string(),
+                    p.name,
+                    kind(p.kind).into(),
+                    p.connected,
+                    p.receives.into_iter().collect(),
+                )
+            })
             .collect()
     }
 
-    // Keep ListDevices compatible with older window and Shell releases.
     fn device_version_notes(&self) -> HashMap<String, String> {
         self.engine
             .peers()
             .into_iter()
             .filter(|p| !p.version_note.is_empty())
             .map(|p| (p.id.to_string(), p.version_note))
-            .collect()
-    }
-
-    /// What each device takes right now, such as "clipboard" or "call".
-    fn device_receives(&self) -> HashMap<String, Vec<String>> {
-        let peers = self.engine.peers().into_iter();
-        peers
-            .map(|p| (p.id.to_string(), p.receives.into_iter().collect()))
             .collect()
     }
 
@@ -242,7 +241,7 @@ impl Service {
             .filter_map(|p| {
                 let takes = p.receives.contains(content::RING);
                 let ring = match p.ring {
-                    Some(ring) if ring.on || takes => (ring.on, ring.failed, ring.note),
+                    Some(ring) if takes => (ring.on, ring.failed, ring.note),
                     None if takes => Default::default(),
                     _ => return None,
                 };
@@ -334,8 +333,8 @@ impl Service {
         system::set_marker(&system::takes_images(), true)
             .map_err(|e| fdo::Error::Failed(e.to_string()))?;
         self.engine
-            .set_receivable(&[content::CLIPBOARD_IMAGE], true);
-        Ok(())
+            .set_receivable(&[content::CLIPBOARD_IMAGE], true)
+            .map_err(failed)
     }
 
     /// For a shell that cannot handle images: this service then shares and

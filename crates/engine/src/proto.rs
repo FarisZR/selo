@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 
 use anyhow::{Result, bail};
-use bytes::Bytes;
+use data_encoding::BASE64;
 use iroh::{
     EndpointAddr, EndpointId,
     endpoint::{
@@ -22,11 +22,11 @@ use crate::mesh::MeshSync;
 /// One transfer authorised by a temporary receive code.
 pub const ALPN_ONCE: &[u8] = b"selo-once/1";
 /// Transfers between devices that are already paired.
-pub const ALPN_LINK: &[u8] = b"selo-link/1";
+pub const ALPN_LINK: &[u8] = b"selo-link/2";
 /// First contact, authorised by the secret in the pairing link.
-pub const ALPN_PAIR: &[u8] = b"selo-pair/1";
+pub const ALPN_PAIR: &[u8] = b"selo-pair/2";
 /// First contact between two devices that a third one paired with.
-pub const ALPN_INTRO: &[u8] = b"selo-intro/1";
+pub const ALPN_INTRO: &[u8] = b"selo-intro/2";
 
 pub const UPDATE_BOTH: &str =
     "These versions of Selo can’t connect. Update both devices and try again.";
@@ -68,15 +68,16 @@ const MAX_MESSAGE: usize = 8 * 1024 * 1024;
 pub const NOT_TAKEN: &str = "The other device doesn’t accept this. It may need a newer Selo.";
 
 /// The `code` of a refusal, for programs. The `reason` is for people.
+pub const CODE_BUSY: &str = "busy";
 pub const CODE_NOT_TAKEN: &str = "not_taken";
 
 /// Names for what one device can send another. See docs/extending.md before
 /// adding one.
 pub mod content {
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeSet;
 
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
-    use serde_json::{Map, Value};
+    use serde_json::Value;
 
     pub const FILE: &str = "file";
     pub const TEXT: &str = "text";
@@ -92,19 +93,18 @@ pub mod content {
     pub const NOTIFICATION_ACTION: &str = "notification_action";
     /// Rings loudly when asked, so that someone can find the device.
     pub const RING: &str = "ring";
-    /// What a device takes that sends no list. Those versions are out there,
-    /// so this never changes.
-    pub const BASIC: [&str; 5] = [FILE, TEXT, CLIPBOARD, NOTIFICATION, CALL];
+    pub const NOTIFICATION_DISMISS: &str = "notification_dismiss";
+    pub const RINGING: &str = "ringing";
     /// Something newer than this version. Nobody takes it.
     pub(crate) const UNKNOWN: &str = "";
 
-    const MAX_NAMES: usize = 64;
+    pub(crate) const MAX_NAMES: usize = 64;
 
-    /// Ours are plain words. Another client puts a domain in front of its own,
-    /// like `org.example.todo`, so that no two mean different things.
-    pub(crate) fn is_name(name: &str) -> bool {
+    pub fn is_name(name: &str) -> bool {
         let allowed = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b);
-        (1..=64).contains(&name.len()) && name.bytes().all(allowed)
+        (1..=64).contains(&name.len())
+            && name.bytes().all(allowed)
+            && name.split('.').all(|label| !label.is_empty())
     }
 
     /// Each name comes with an object, still empty, so that a later version
@@ -113,9 +113,9 @@ pub mod content {
         names: &Option<BTreeSet<String>>,
         to: S,
     ) -> Result<S::Ok, S::Error> {
-        let details = |name| (name, Map::new());
-        let names = names.iter().flatten().map(details);
-        names.collect::<BTreeMap<_, _>>().serialize(to)
+        #[derive(Serialize)]
+        struct Details {}
+        to.collect_map(names.iter().flatten().map(|name| (name, Details {})))
     }
 
     /// Skips what it cannot read. Failing here would refuse the whole device.
@@ -127,11 +127,7 @@ pub mod content {
         };
         let names = names.into_iter().filter(|(_, v)| v.is_object());
         let names = names.map(|(name, _)| name).filter(|name| is_name(name));
-        let mut names: Vec<_> = names.collect();
-        // Ours first, so that a long list of others cannot push them out.
-        names.sort_by_key(|name| name.contains('.'));
-        names.truncate(MAX_NAMES);
-        Ok(Some(names.into_iter().collect()))
+        Ok(Some(names.take(MAX_NAMES).collect()))
     }
 }
 
@@ -157,6 +153,9 @@ impl DeviceKind {
 /// what allows a device to wake its owner. Only paired devices receive it.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WakeTarget {
+    /// Can the platform handle small messages without starting the engine?
+    #[serde(default)]
+    pub inline: bool,
     pub url: String,
     pub p256dh: String,
     pub auth: String,
@@ -177,18 +176,10 @@ pub struct DeviceInfo {
     /// Informational only. The negotiated protocol decides compatibility.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
-    /// This device never forwards a received clipboard in a greeting.
-    #[serde(default)]
-    pub private_clipboard: bool,
     pub addr: EndpointAddr,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wake: Option<WakeTarget>,
-    /// What continuity events this device wants to receive.
-    /// Absent from older devices, which means everything is accepted.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub accepts: Option<Features>,
-    /// Everything this device takes, by the names in [`content`] and any that
-    /// only its client knows. Devices without it go by `accepts`.
+    /// An absent or unreadable list advertises nothing.
     #[serde(default, skip_serializing_if = "Option::is_none", with = "content")]
     pub receives: Option<BTreeSet<String>>,
 }
@@ -242,33 +233,23 @@ fn default_true() -> bool {
 
 impl Default for Features {
     fn default() -> Self {
-        Self::of(|_| true)
+        Self {
+            clipboard: true,
+            notifications: true,
+            calls: true,
+        }
     }
 }
 
 impl Features {
-    pub(crate) fn of(allowed: impl Fn(&str) -> bool) -> Self {
-        Self {
-            clipboard: allowed(content::CLIPBOARD),
-            notifications: allowed(content::NOTIFICATION),
-            calls: allowed(content::CALL),
-        }
-    }
-
     /// Whether the user's switches let `content` through.
     pub(crate) fn allow(self, content: &str) -> bool {
         match content {
-            content::FILE | content::TEXT => true,
             content::CLIPBOARD | content::CLIPBOARD_IMAGE => self.clipboard,
             content::NOTIFICATION | content::NOTIFICATION_ACTION => self.notifications,
             content::CALL => self.calls,
-            // Without a switch. It says little, and only to one's own devices.
-            content::BATTERY => true,
-            // Only phones can, and those have a switch of their own.
-            content::RING => true,
-            // Another client's own. A name of ours needs a line above: without
-            // one it is not sent, rather than sent despite a switch.
-            other => other.contains('.'),
+            // Ungrouped capabilities follow the client's explicit list.
+            _ => true,
         }
     }
 }
@@ -289,8 +270,6 @@ pub struct ClipboardImage {
     pub mime: String,
     pub size: u64,
     pub timestamp_ms: u64,
-    #[serde(skip)]
-    pub bytes: Bytes,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -415,6 +394,77 @@ pub fn clamp(text: &mut String, max_chars: usize) {
     }
 }
 
+/// The same envelope for every capability. Payload schemas belong to clients.
+/// A stream requires an explicit Accept before the sender writes raw bytes.
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct Data {
+    pub capability: String,
+    pub id: String,
+    pub payload: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stream: bool,
+    /// An earlier state replayed after reconnecting. The ID and bytes stay the same.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub replay: bool,
+}
+
+impl std::fmt::Debug for Data {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Data")
+            .field("capability", &self.capability)
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Data {
+    pub fn new(capability: &str, id: String, bytes: &[u8]) -> Self {
+        Self {
+            capability: capability.into(),
+            id,
+            payload: BASE64.encode(bytes),
+            stream: false,
+            replay: false,
+        }
+    }
+
+    pub fn json(capability: &str, value: &impl Serialize) -> Self {
+        Self::json_with_id(capability, crate::engine::new_id(), value)
+    }
+
+    pub fn json_with_id(capability: &str, id: String, value: &impl Serialize) -> Self {
+        let bytes = serde_json::to_vec(value).expect("serializable capability payload");
+        Self::new(capability, id, &bytes)
+    }
+
+    pub fn valid(&self) -> bool {
+        content::is_name(&self.capability)
+            && (1..=64).contains(&self.id.len())
+            && self
+                .id
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+    }
+
+    pub fn decode(&self) -> Option<Vec<u8>> {
+        BASE64.decode(self.payload.as_bytes()).ok()
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct RingRequest {
+    pub id: String,
+    pub on: bool,
+    pub timestamp_ms: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct RingReport {
+    pub id: String,
+    pub on: bool,
+    pub problem: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Msg {
@@ -422,11 +472,10 @@ pub enum Msg {
         device: DeviceInfo,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         mesh: Option<MeshSync>,
-        /// For a device that was away when it was copied.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clipboard: Option<Clipboard>,
     },
+    /// Only the one-time transfer protocol uses the old offer.
     Offer(Offer),
+    Data(Data),
     /// How many bytes of each file the receiver already has.
     Accept {
         offsets: Vec<u64>,
@@ -458,52 +507,32 @@ pub enum Msg {
         mesh: MeshSync,
     },
     Ack,
-    Clipboard(Clipboard),
-    ClipboardImage(ClipboardImage),
-    Notification(RemoteNotification),
-    NotificationDismiss {
-        id: String,
-    },
-    NotificationAction(NotificationAction),
-    Call(CallAlert),
-    Battery(Battery),
-    /// Asks a device to ring, or to stop ringing.
-    Ring {
-        id: String,
-        on: bool,
-        timestamp_ms: u64,
-    },
-    /// The answer, sent when that starts and ends. Any device can ask, so
-    /// this is not content that it has to list.
-    Ringing {
-        id: String,
-        on: bool,
-        /// Why it cannot ring, for the user.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        problem: Option<String>,
-    },
     /// From a newer version, which should hear that we do not take it.
     #[serde(other)]
     Unknown,
 }
 
 impl Msg {
+    pub fn not_taken() -> Self {
+        Self::Reject {
+            reason: NOT_TAKEN.into(),
+            code: Some(CODE_NOT_TAKEN.into()),
+        }
+    }
+
     pub fn reject(reason: impl Into<String>) -> Self {
         let (reason, code) = (reason.into(), None);
         Self::Reject { reason, code }
     }
 
-    /// What this delivers to the user, unless it only concerns the engines.
-    pub fn content(&self) -> Option<&'static str> {
+    pub fn data(capability: &str, value: &impl Serialize) -> Self {
+        Self::Data(Data::json(capability, value))
+    }
+
+    pub fn content(&self) -> Option<&str> {
         match self {
             Self::Offer(offer) => Some(offer.content()),
-            Self::Clipboard(_) => Some(content::CLIPBOARD),
-            Self::ClipboardImage(_) => Some(content::CLIPBOARD_IMAGE),
-            Self::Notification(_) => Some(content::NOTIFICATION),
-            Self::NotificationAction(_) => Some(content::NOTIFICATION_ACTION),
-            Self::Call(_) => Some(content::CALL),
-            Self::Battery(_) => Some(content::BATTERY),
-            Self::Ring { .. } => Some(content::RING),
+            Self::Data(data) => Some(&data.capability),
             Self::Unknown => Some(content::UNKNOWN),
             _ => None,
         }
@@ -524,7 +553,7 @@ pub struct Wake {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(from = "InlineData", into = "InlineData")]
 pub enum WakePayload {
     Clipboard {
         from_name: String,
@@ -548,8 +577,101 @@ pub enum WakePayload {
         timestamp_ms: u64,
     },
     /// From a newer version. A push has no reply, so it is only ignored.
-    #[serde(other)]
     Unknown,
+}
+
+/// A push can carry the same data envelope and a name for display when
+/// the platform handles it without opening the engine's database.
+#[derive(Serialize, Deserialize)]
+struct InlineData {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    from_name: String,
+    #[serde(flatten)]
+    data: Data,
+}
+
+impl From<WakePayload> for InlineData {
+    fn from(payload: WakePayload) -> Self {
+        use WakePayload::*;
+        let (from_name, data) = match payload {
+            Clipboard { from_name, item } => (
+                from_name,
+                Data::json_with_id(content::CLIPBOARD, item.id.clone(), &item),
+            ),
+            Notification {
+                from_name,
+                notification,
+            } => (from_name, Data::json(content::NOTIFICATION, &notification)),
+            NotificationDismiss { id } => (
+                String::new(),
+                Data::json(content::NOTIFICATION_DISMISS, &id),
+            ),
+            Call { from_name, call } => (from_name, Data::json(content::CALL, &call)),
+            Ring {
+                from_name,
+                id,
+                on,
+                timestamp_ms,
+            } => (
+                from_name,
+                Data::json(
+                    content::RING,
+                    &RingRequest {
+                        id,
+                        on,
+                        timestamp_ms,
+                    },
+                ),
+            ),
+            Unknown => (
+                String::new(),
+                Data::new(content::UNKNOWN, String::new(), &[]),
+            ),
+        };
+        Self { from_name, data }
+    }
+}
+
+impl From<InlineData> for WakePayload {
+    fn from(InlineData { from_name, data }: InlineData) -> Self {
+        if data.stream || !data.valid() {
+            return Self::Unknown;
+        }
+        let Some(body) = data.decode() else {
+            return Self::Unknown;
+        };
+        match data.capability.as_str() {
+            content::CLIPBOARD => {
+                serde_json::from_slice(&body).map(|item| Self::Clipboard { from_name, item })
+            }
+            content::NOTIFICATION => {
+                serde_json::from_slice(&body).map(|notification| Self::Notification {
+                    from_name,
+                    notification,
+                })
+            }
+            content::NOTIFICATION_DISMISS => {
+                serde_json::from_slice(&body).map(|id| Self::NotificationDismiss { id })
+            }
+            content::CALL => {
+                serde_json::from_slice(&body).map(|call| Self::Call { from_name, call })
+            }
+            content::RING => serde_json::from_slice(&body).map(
+                |RingRequest {
+                     id,
+                     on,
+                     timestamp_ms,
+                 }| Self::Ring {
+                    from_name,
+                    id,
+                    on,
+                    timestamp_ms,
+                },
+            ),
+            _ => return Self::Unknown,
+        }
+        .unwrap_or(Self::Unknown)
+    }
 }
 
 impl WakePayload {
@@ -557,7 +679,7 @@ impl WakePayload {
         match self {
             Self::Clipboard { .. } => Some(content::CLIPBOARD),
             Self::Notification { .. } => Some(content::NOTIFICATION),
-            Self::NotificationDismiss { .. } => None,
+            Self::NotificationDismiss { .. } => Some(content::NOTIFICATION_DISMISS),
             Self::Call { .. } => Some(content::CALL),
             Self::Ring { .. } => Some(content::RING),
             Self::Unknown => Some(content::UNKNOWN),

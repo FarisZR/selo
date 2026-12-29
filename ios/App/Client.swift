@@ -238,7 +238,7 @@ final class Client: ObservableObject {
         followBattery(snapshot.batteryWanted)
         let paired = Set(snapshot.devices.map(\.id))
         for id in incomingApps.keys where !paired.contains(id) { incomingApps.removeValue(forKey: id) }
-        UIApplication.shared.shortcutItems = snapshot.devices.prefix(4).map {
+        UIApplication.shared.shortcutItems = snapshot.devices.filter { $0.receives.contains("file") }.prefix(4).map {
             UIApplicationShortcutItem(type: $0.id, localizedTitle: localized("Send to {0}", $0.name),
                                       localizedSubtitle: nil, icon: .init(systemImageName: Destination($0).symbol))
         }
@@ -255,7 +255,7 @@ final class Client: ObservableObject {
         guard foreground, ready else { return }
         pendingShortcut = nil
         if id == "clipboard" { sendClipboard() }
-        else if let target = state.devices.first(where: { $0.id == id }) { picker = [target] }
+        else if let target = state.devices.first(where: { $0.id == id && $0.receives.contains("file") }) { picker = [target] }
     }
 
     private func receive(_ event: Update) {
@@ -603,8 +603,16 @@ final class Client: ObservableObject {
     }
 
     private func pushClipboardText(_ text: String, to targets: [Device]?) {
-        let expected = targets?.count ?? state.devices.count
-        let ids = targets?.map(\.id)
+        let devices = targets ?? state.devices
+        let recipients = devices.filter { $0.receives.contains("clipboard") }
+        guard !recipients.isEmpty else {
+            error = devices.count == 1
+                ? localized("{0} doesn’t accept this right now", devices[0].name)
+                : localized("Couldn’t deliver the clipboard.")
+            return
+        }
+        let expected = recipients.count
+        let ids = targets == nil ? nil : recipients.map(\.id)
         noteCopy()
         sendingClipboard = true
         message(localized("Sending clipboard…"))
@@ -665,17 +673,19 @@ final class Client: ObservableObject {
             error = localized("Copy some text or an image first.")
             return
         }
-        let expected = targets?.count ?? imageTargets.count
-        let ids = targets?.map(\.id)
+        let expected = imageTargets.count
+        let ids = targets == nil ? nil : imageTargets.map(\.id)
+        let textTargets = targetDevices.filter { $0.receives.contains("clipboard") }
+        let textIds = targets == nil ? nil : textTargets.map(\.id)
         noteCopy()
         sendingClipboard = true
         message(localized("Sending clipboard…"))
         Task {
             defer { sendingClipboard = false }
             do {
-                if let textToSend {
+                if let textToSend, !textTargets.isEmpty {
                     _ = try? await session.run {
-                        try $0.pushClipboardNow(text: textToSend, devices: ids, explicit: true)
+                        try $0.pushClipboardNow(text: textToSend, devices: textIds, explicit: true)
                     }
                 }
                 let url = try await Task.detached(priority: .userInitiated) {

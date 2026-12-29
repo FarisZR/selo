@@ -210,7 +210,7 @@ export class SeloClient {
             IFACE_NAME,
             'ListDevices',
             null,
-            new GLib.VariantType('(a(sssb))')
+            new GLib.VariantType('(a(sssbas))')
         );
         const [rows] = reply.deepUnpack();
         const optional = async (method, type) => {
@@ -225,16 +225,15 @@ export class SeloClient {
             }
         };
         const notes = await optional('DeviceVersionNotes', '(a{ss})');
-        const receives = await optional('DeviceReceives', '(a{sas})');
         const batteries = await optional('DeviceBatteries', '(a{s(yb)})');
         const rings = await optional('DeviceRings', '(a{s(bbs)})');
-        return rows.map(([id, name, kind, connected]) => ({
+        return rows.map(([id, name, kind, connected, receives]) => ({
             id,
             name,
             kind,
             connected,
             versionNote: notes[id] ?? '',
-            receives: receives[id],
+            receives,
             battery: batteries[id],
             // Undefined if it cannot ring.
             ring: rings[id],

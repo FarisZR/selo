@@ -40,6 +40,7 @@ object ClipboardSync {
         Sensitive(R.string.private_clipboard_not_sent),
         TooLarge(R.string.clipboard_text_is_too_long),
         ImageNotTaken(R.string.cant_send_a_copied_image_there),
+        NotTaken(R.string.could_not_send_clipboard),
     }
 
     private class Last(val hash: String?, val timestampMs: Long)
@@ -132,13 +133,12 @@ object ClipboardSync {
         onDelivered: ((Boolean) -> Unit)? = null,
         recentOnly: Boolean = false,
     ): ReadStatus {
-        val takesImages = core.cachedDevices().any {
-            IMAGE in it.receives && (explicit || it.share.clipboard) && (deviceIds == null || it.id in deviceIds)
+        val targets = core.cachedDevices().filter {
+            (explicit || it.share.clipboard) && (deviceIds == null || it.id in deviceIds)
         }
-        val takesText = explicit || core.cachedDevices().any {
-            "clipboard" in it.receives && it.share.clipboard && (deviceIds == null || it.id in deviceIds)
-        }
-        if (!explicit && !takesText && !takesImages) return ReadStatus.Empty
+        val takesImages = targets.any { IMAGE in it.receives }
+        val takesText = targets.any { "clipboard" in it.receives }
+        if (!takesText && !takesImages) return ReadStatus.NotTaken
         val result = readShareable(context, explicit, recentOnly, takesImages, takesText)
         val hash = when (result) {
             is ReadResult.Text -> {
@@ -192,6 +192,7 @@ object ClipboardSync {
         onDelivered: (Boolean) -> Unit,
     ): ReadStatus {
         if (text.isBlank()) return ReadStatus.Empty
+        if (core.cachedDevices().none { "clipboard" in it.receives }) return ReadStatus.NotTaken
         if (text.toByteArray().size > MAX_BYTES) return ReadStatus.TooLarge
         prefs(context).edit { putLong(KEY_SELECTION, System.currentTimeMillis()) }
         core.pushClipboard(explicit = true, keepAliveService = true, onDelivered) {

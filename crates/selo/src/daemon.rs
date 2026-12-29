@@ -38,21 +38,25 @@ pub async fn run() -> Result<()> {
         _ => Vec::new(),
     };
     let bus = bus::session_builder().build().await?;
-    let receives = content::BASIC.into_iter().chain([content::BATTERY]);
-    let mut receives: Vec<String> = receives.map(Into::into).collect();
+    let mut receives = vec![
+        content::FILE,
+        content::TEXT,
+        content::CLIPBOARD,
+        content::RINGING,
+    ];
     let desktop = system::has_desktop() || shows_notifications(&bus).await.unwrap_or(true);
-    if !desktop {
-        receives.retain(|name| !ON_SCREEN.contains(&name.as_str()));
+    if desktop {
+        receives.extend(ON_SCREEN);
     }
     if system::takes_images().exists() {
-        receives.push(content::CLIPBOARD_IMAGE.into());
+        receives.push(content::CLIPBOARD_IMAGE);
     }
     let engine = Engine::start(Config {
         data_dir: system::data_dir(),
         download_dir: system::download_dir(),
         default_name: system::device_name(),
         kind: system::device_kind(),
-        receives,
+        receives: receives.into_iter().map(Into::into).collect(),
         network: Network::Internet { relays },
         resident: true,
     })
@@ -62,9 +66,11 @@ pub async fn run() -> Result<()> {
         let (engine, bus) = (engine.clone(), bus.clone());
         async move {
             if !desktop {
-                match until_desktop(&bus).await {
-                    Ok(()) => engine.set_receivable(&ON_SCREEN, true),
-                    Err(e) => return warn!("a desktop will not be noticed: {e}"),
+                if let Err(e) = until_desktop(&bus).await {
+                    return warn!("a desktop will not be noticed: {e}");
+                }
+                if let Err(e) = engine.set_receivable(&ON_SCREEN, true) {
+                    return warn!("could not enable desktop features: {e}");
                 }
             }
             // Only now, because a server has no reason to run UPower.
@@ -269,7 +275,12 @@ async fn show_image(
 
 /// Nobody sees these on a server, so phones need not send them. A desktop keeps
 /// them through logins and logouts, so that nobody hears about each of those.
-const ON_SCREEN: [&str; 3] = [content::NOTIFICATION, content::CALL, content::BATTERY];
+const ON_SCREEN: [&str; 4] = [
+    content::NOTIFICATION,
+    content::NOTIFICATION_DISMISS,
+    content::CALL,
+    content::BATTERY,
+];
 const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
 
 async fn shows_notifications(bus: &Connection) -> Result<bool> {

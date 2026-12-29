@@ -9,10 +9,12 @@ struct Destination: Codable, Identifiable {
     let id: String
     let name: String
     let symbol: String
+    let receives: [String]?
 
     init(_ device: Device) {
         id = device.id
         name = device.name
+        receives = device.receives
         switch device.kind {
         case .phone: symbol = "iphone"
         case .tablet: symbol = "ipad"

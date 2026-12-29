@@ -109,6 +109,13 @@ class MainActivity : ComponentActivity() {
                 fun sendPendingShareIfAny(device: Device) {
                     val share = pendingShare ?: return
                     pendingShare = null
+                    val content = if (share.uris.isNotEmpty()) "file" else "text"
+                    if (content !in device.receives) {
+                        val msg = getString(R.string.device_unavailable, device.name)
+                        Notifications.showSendFailed(this@MainActivity, device.name, msg)
+                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                        return
+                    }
                     scope.launch {
                         val result = withContext(Dispatchers.IO) {
                             runCatching {
@@ -181,6 +188,7 @@ class MainActivity : ComponentActivity() {
                     val id = pendingShortcutDeviceId ?: return@LaunchedEffect
                     val device = devices.firstOrNull { it.id == id } ?: return@LaunchedEffect
                     pendingShortcutDeviceId = null
+                    if ("file" !in device.receives) return@LaunchedEffect
                     pickTargetDevice = device
                     filePicker.launch("*/*")
                 }

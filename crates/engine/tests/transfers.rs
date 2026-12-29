@@ -66,7 +66,7 @@ async fn start(name: &str, home: &Path) -> Engine {
         download_dir: home.join("in"),
         default_name: name.into(),
         kind: DeviceKind::Laptop,
-        receives: selo_engine::content::BASIC.map(Into::into).into(),
+        receives: ["file", "text"].map(Into::into).into(),
         network: Network::Local,
         resident: true,
     })
@@ -247,6 +247,129 @@ fn walk_size(dir: &Path) -> u64 {
             }
         })
         .sum()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_inbox_holds_the_send_until_there_is_room() {
+    let (a, b) = tokio::join!(Device::new("Laptop"), Device::new("Reader"));
+    b.engine.set_receivable(&["progress"], true).unwrap();
+    let peer = a
+        .engine
+        .pair(&b.engine.start_pairing().await.unwrap())
+        .await
+        .unwrap()
+        .id;
+    for _ in 0..256 {
+        a.engine
+            .send_live(peer, "progress", b"earlier")
+            .await
+            .unwrap();
+    }
+
+    let error = a
+        .engine
+        .send_live(peer, "progress", b"full")
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error
+            .downcast_ref::<selo_engine::Refused>()
+            .unwrap()
+            .code
+            .as_deref(),
+        Some("busy")
+    );
+    let started = Instant::now();
+    let id = a.engine.send_data(peer, "progress", b"latest").unwrap();
+    a.until("full inbox", |t| t.id == id && t.phase == Phase::Waiting)
+        .await;
+    assert!(a.engine.peers()[0].connected);
+    assert!(selo_engine::queued_for_anyone(&a.home.path().join("data")));
+    let oldest = b.engine.next_data().await.unwrap();
+    b.engine
+        .acknowledge_data(oldest.peer, &oldest.capability, &oldest.id)
+        .unwrap();
+    a.until("room for one", |t| t.id == id && t.phase == Phase::Done)
+        .await;
+    assert!(
+        started.elapsed() >= Duration::from_secs(1),
+        "skipped backoff"
+    );
+    let items = b.engine.pending_data();
+    assert_eq!(items.len(), 256);
+    assert_eq!(items.last().unwrap().id, id);
+    assert_eq!(items.last().unwrap().payload, b"latest");
+    a.engine.shutdown().await;
+    b.engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_permanent_refusal_stops_only_that_delivery() {
+    let (a, b) = paired().await;
+    let peer = b.engine.id();
+    let id = a.engine.send_data(peer, "text", &[0xff]).unwrap();
+    a.until("invalid UTF-8 refused", |t| {
+        t.id == id && t.phase == Phase::Failed
+    })
+    .await;
+    assert!(a.engine.peers()[0].connected);
+    assert!(b.engine.transfers().is_empty());
+    a.engine.park();
+    assert!(!selo_engine::queued_for_anyone(&a.home.path().join("data")));
+    a.engine.send_data(peer, "text", b"next").unwrap();
+    b.until("next message", |t| {
+        t.text.as_deref() == Some("next") && t.phase == Phase::Done
+    })
+    .await;
+    a.engine.shutdown().await;
+    b.engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_offer_too_large_to_encode_is_not_retried() {
+    let (a, b) = tokio::join!(Device::new("Laptop"), Device::new("Guest"));
+    let (code, _) = b.engine.start_receiving().await.unwrap();
+    // Guest text is JSON. Escaping brings an otherwise valid size over the frame limit.
+    let text = "\0".repeat(1_500_000);
+    let id = a.engine.send_once(&code, vec![], Some(text)).unwrap();
+    let sent = a
+        .until("large offer rejected", |t| t.id == id && t.phase.is_final())
+        .await;
+    assert_eq!(sent.phase, Phase::Failed);
+    assert!(b.engine.transfers().is_empty());
+    a.engine.shutdown().await;
+    b.engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_old_queue_still_delivers_files_and_text() {
+    let (mut a, b) = paired().await;
+    a.engine.shutdown().await;
+    let peer = b.engine.id();
+    let path = a.home.path().join("data/state.json");
+    let mut state: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    // Queue entries from before the generic envelope had no data field.
+    state["queue"] = serde_json::json!([
+        {"id":"old-text", "peer":peer, "text":"a note"},
+        {"id":"old-file", "peer":peer, "files":[{"path":a.file("one", b"first"), "name":"one"}]}
+    ]);
+    std::fs::write(path, serde_json::to_vec(&state).unwrap()).unwrap();
+    a.engine = start("Ana", a.home.path()).await;
+    for id in ["old-text", "old-file"] {
+        a.until("delivered", |t| t.id == id && t.phase == Phase::Done)
+            .await;
+    }
+    assert_eq!(std::fs::read(b.received("one")).unwrap(), b"first");
+    assert!(
+        b.engine
+            .transfers()
+            .iter()
+            .any(|t| t.text.as_deref() == Some("a note"))
+    );
+    assert!(b.engine.pending_data().is_empty());
+    a.engine.shutdown().await;
+    b.engine.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -500,7 +623,7 @@ async fn direct_transfer_works_with_the_saved_relay_offline() {
             download_dir: home.path().join("in"),
             default_name: "Phone".into(),
             kind: DeviceKind::Phone,
-            receives: selo_engine::content::BASIC.map(Into::into).into(),
+            receives: ["file", "text"].map(Into::into).into(),
             network: Network::Internet { relays: Vec::new() },
             resident: false,
         })
