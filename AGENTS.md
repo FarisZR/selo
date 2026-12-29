@@ -20,12 +20,17 @@ Send files between your own paired devices. The rules that shape everything:
 ## Layout
 
 - `crates/engine`: everything about devices and transfers. No UI, no platform.
-- `crates/ffi`: the engine for Kotlin through UniFFI. `android/native.sh`
-  builds it and generates `io.github.fariszr.selo.engine`.
+- `crates/ffi` exposes the engine to Kotlin and Swift through UniFFI.
+- `crates/commands` provides the shared Linux and macOS CLI.
 - `crates/selo`: Linux daemon and command line. `src/bus.rs` is the D-Bus
   contract that the desktop pieces use.
 - `android`: Kotlin and Jetpack Compose app.
-- `linux`: GNOME Shell extension, file manager menu, app window, packaging.
+- `linux` holds the GTK app, GNOME and Plasma integrations and installers.
+- `macos` holds the Mac app, CLI and per-user agent.
+- `ios` holds the iPhone and iPad app and optional Share extension.
+- `windows` holds the Windows app, Rust bridge, installer and updates.
+- `web` holds the site and one-time browser receiver.
+- `skills/selo` explains how an agent can use an installed CLI.
 
 ## Style
 

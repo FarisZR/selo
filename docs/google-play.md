@@ -41,7 +41,7 @@ Actions artifact for seven days. Download and unzip it, then use
 `app-play.aab` in the internal track. There is no automatic Play upload.
 Prereleases skip Play. CI uses a disposable key and a single ABI for checks.
 
-For a local bundle, follow the [Android build prerequisites](../README.md#install-on-android).
+For a local bundle, follow the [Android build prerequisites](../android/README.md#build-from-source).
 Provide `SELO_KEYSTORE_FILE`, `SELO_KEYSTORE_PASSWORD`, `SELO_KEY_ALIAS`
 and `SELO_KEY_PASSWORD` in the environment. The Gradle build also accepts
 `storeFile`, `storePassword`, `keyAlias` and `keyPassword` in the ignored
@@ -51,7 +51,7 @@ and `SELO_KEY_PASSWORD` in the environment. The Gradle build also accepts
 node store-assets/check.mjs
 cd android
 # Example only. Check the highest code on every track before choosing a version.
-export SELO_VERSION_NAME=0.9.1 SELO_VERSION_CODE=901
+export SELO_VERSION_NAME=0.10.0 SELO_VERSION_CODE=1000
 ./gradlew --no-configuration-cache verifyPlayBundle lintPlay
 jarsigner -verify -strict -keystore "$SELO_KEYSTORE_FILE" -storepass:env SELO_KEYSTORE_PASSWORD \
   app/build/outputs/bundle/play/app-play.aab "$SELO_KEY_ALIAS"
