@@ -73,6 +73,12 @@ struct SeloApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let client = Client()
 
+    #if !SCREENSHOTS
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        client.alerts.install()
+    }
+    #endif
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         UserDefaults.standard.register(defaults: ["mute": true])
         NSApp.servicesProvider = self
