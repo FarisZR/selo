@@ -17,6 +17,40 @@ In Arabic, use إقران جهاز جديد to pair a new device and إلغاء 
 unpair it. A paired device (جهاز مقترن) can be offline. Use متصل for a
 device that is currently connected.
 
+## Wording
+
+Write what an app in that language would say. Do not follow the English word
+for word. If a sentence sounds odd when read aloud, start again from what it
+tells the user. Some English phrases never survive a literal translation:
+
+- “Join your network” means the device becomes one of your devices.
+- “Send to all” needs its noun: to all devices.
+- “Mirror notifications” means showing them on your other devices.
+- “Ring” means making a lost device play a sound.
+- “Marked sensitive” is Android’s label for confidential clipboard content.
+
+Use the names the operating system uses for its own settings, such as Quick
+Settings, Accessibility and Login Items. Keep these terms the same throughout:
+
+| Language | Address | Pair | Transfer | One-time code | Relay |
+| --- | --- | --- | --- | --- | --- |
+| Arabic | imperative | إقران | نقل | رمز لمرة واحدة | خادم ترحيل |
+| Chinese | 你 | 配对 | 传输 | 一次性二维码 | 中继服务器 |
+| Dutch | je | koppelen | overdracht | eenmalige code | relayserver |
+| French | vous | associer | transfert | code à usage unique | relais |
+| German | Sie or du | koppeln | Übertragung | Einmalcode | Relay |
+| Hindi | आप | पेयर करना | ट्रांसफ़र | एक बार वाला कोड | रिले सर्वर |
+| Italian | tu | abbinare | trasferimento | codice monouso | server relay |
+| Japanese | です・ます | ペアリング | 転送 | 1 回限りのコード | 中継サーバー |
+| Korean | -하세요 | 페어링 | 전송 | 일회용 코드 | 중계 서버 |
+| Portuguese (Brazil) | você | parear | transferência | código de uso único | servidor de retransmissão |
+| Russian | вы | сопряжение | передача | одноразовый код | ретранслятор |
+| Spanish | tú | vincular | transferencia | código de un solo uso | servidor de retransmisión |
+
+Some strings are inserted into others. “all devices” goes into
+`Sending to {0}`, and “transfer” into `Cancel {0}`. Read the finished sentence
+as well as its parts.
+
 - Keep the numbered placeholders. You can move them to suit the sentence.
   In `Send to {0}`, the app supplies the device name.
 - Leave Selo, URLs, paths and command names intact.
