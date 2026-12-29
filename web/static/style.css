@@ -139,6 +139,8 @@ header .button svg { width: 17px; }
     --mac: 27.5cqw;
     --pt: min(.038cqw, .064cqh);
     --dp: min(.0415cqw, .067cqh);
+    /* Where the line ends on either side, always underneath both devices. */
+    --reach: min(23cqw, 1370 * var(--pt));
     position: absolute;
     inset: 0;
     overflow: hidden;
@@ -147,7 +149,7 @@ header .button svg { width: 17px; }
 }
 .orbit {
     position: absolute;
-    inset: 16% 23% 12%;
+    inset: 16% var(--reach) 12%;
     animation: enter .6s ease-out;
 }
 .track {
@@ -293,7 +295,7 @@ header .button svg { width: 17px; }
 }
 .demo-phone {
     --from: 190% 0;
-    left: 83.5%;
+    left: calc(100% - var(--reach) + 157 * var(--dp));
     top: 54%;
     margin: calc(-469 * var(--dp)) 0 0 calc(-213.5 * var(--dp));
     width: calc(427 * var(--dp));
