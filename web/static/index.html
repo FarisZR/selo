@@ -20,7 +20,7 @@
     <meta name="twitter:description" content="Send files between your devices over Wi-Fi or mobile data. Share your clipboard and reply to Android notifications. Free, end-to-end encrypted and open source.">
     <meta name="twitter:image" content="https://getselo.app/selo-banner.png">
     <meta name="referrer" content="no-referrer">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://ry.fariszr.com; connect-src 'self' https://ry.fariszr.com; base-uri 'none'; object-src 'none'; form-action 'none'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://ry.fariszr.com; connect-src 'self' https://ry.fariszr.com https://o4511192693014528.ingest.de.sentry.io; base-uri 'none'; object-src 'none'; form-action 'none'">
     <title>Selo · Send files between your devices</title>
     <link rel="canonical" href="https://getselo.app/">
     <link rel="icon" href="./selo.svg">
@@ -271,6 +271,10 @@
                             <button id="clear">Cancel transfer</button>
                         </div>
                         <a class="secure" href="#privacy"><svg aria-hidden="true"><use href="#lock"/></svg>End-to-end encrypted</a>
+                    </div>
+                    <div class="report-choice">
+                        <label><input id="share-errors" type="checkbox"> Share error reports</label>
+                        <a class="link" href="/privacy/#diagnostics" target="_blank" rel="noopener">What’s sent?</a>
                     </div>
                 </div>
             </div>

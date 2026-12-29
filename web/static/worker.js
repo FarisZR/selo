@@ -102,6 +102,8 @@ self.onmessage = ({ data: action }) => {
         const message = error instanceof DOMException
             ? 'Allow site storage in this browser and try again.'
             : error.message;
-        postMessage({ kind: 'error', message, partial: stored });
+        // Expiration, cancelled sends, storage and network errors are expected.
+        const crashed = error instanceof WebAssembly.RuntimeError;
+        postMessage({ kind: 'error', message, partial: stored, crashed });
     });
 };

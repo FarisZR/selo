@@ -20,7 +20,7 @@ doesn't receive the transfer.
 
 ## Build
 
-Use Rust, Clang with WebAssembly support, and the wasm-bindgen CLI matching
+Use Rust, Clang with WebAssembly support, curl, OpenSSL and the wasm-bindgen CLI matching
 `web/Cargo.lock`. Run from the repository root.
 
 ```sh
@@ -114,6 +114,11 @@ in the same browser profile within 24 hours to continue. Completion removes
 the credentials. Selo clears any remaining files when the receiver next opens after
 the 24-hour window. Browser storage limits apply. Each transfer can contain
 up to 1,000 files.
+
+The receiver on getselo.app reports unexpected failures by default.
+Clear **Share error reports** to opt out. The browser only loads the
+self-hosted Sentry bundle after a failure. The build checks its pinned
+checksum. Update the version, checksum and license together.
 
 ## Check
 
