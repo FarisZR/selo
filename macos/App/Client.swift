@@ -73,9 +73,15 @@ final class Client: ObservableObject {
                 if agent.status == .enabled, defaults.string(forKey: "agentVersion") != version {
                     try await agent.unregister()
                 }
-                if agent.status == .notRegistered { try agent.register() }
-                guard agent.status == .enabled else {
+                // On first launch macOS can report .notFound until a registration record exists.
+                let status = agent.status
+                if status == .notRegistered || status == .notFound { try agent.register() }
+                switch agent.status {
+                case .enabled: break
+                case .requiresApproval:
                     throw Problem(localized("Allow Selo in System Settings → Login Items, then try again."))
+                default:
+                    throw Problem(localized("Could not reach the Selo background service."))
                 }
                 defaults.set(version, forKey: "agentVersion")
                 connect()
