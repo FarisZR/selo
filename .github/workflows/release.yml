@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to publish (e.g. v0.1.0)"
+        description: "Release tag to publish (e.g. v0.10.0)"
         required: true
         type: string
 
@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -22,6 +22,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
+      sha: ${{ steps.source.outputs.commit }}
       version: ${{ steps.tag.outputs.version }}
       version_code: ${{ steps.tag.outputs.version_code }}
       windows_version: ${{ steps.tag.outputs.windows_version }}
@@ -52,6 +53,26 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "version_code=$CODE" >> "$GITHUB_OUTPUT"
 
+      - uses: actions/checkout@v4
+        id: source
+        with:
+          ref: refs/tags/${{ steps.tag.outputs.tag }}
+      - name: Check that the tag matches the app version
+        env:
+          VERSION: ${{ steps.tag.outputs.windows_version }}
+        run: |
+          cargo_version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
+          if [[ "${cargo_version%%[-+]*}" != "$VERSION" ]]; then
+            echo "Tagged version $VERSION does not match Cargo.toml ($cargo_version)." >&2
+            exit 1
+          fi
+
+  apple:
+    needs: meta
+    uses: ./.github/workflows/apple.yml
+    with:
+      ref: ${{ needs.meta.outputs.sha }}
+
   linux:
     needs: meta
     strategy:
@@ -65,9 +86,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.sha }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release -p selo
+      - run: cargo build --locked --release -p selo
       - uses: ./.github/actions/linux
         with:
           arch: ${{ matrix.arch }}
@@ -77,6 +100,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.sha }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-dotnet@v4
@@ -109,6 +134,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.sha }}
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -191,12 +218,14 @@ jobs:
           retention-days: 7
 
   publish:
-    needs: [meta, linux, windows, android]
+    needs: [meta, linux, windows, android, apple]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.sha }}
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
@@ -212,7 +241,7 @@ jobs:
           tar -cf selo-repository-inputs.tar selo-x86_64.flatpak selo-aarch64.flatpak
           files=(selo-cli-linux-x86_64.tar.gz selo-cli-linux-arm64.tar.gz
                  selo.flatpakref selo-repository-inputs.tar selo-windows-x86_64.zip
-                 "selo-android-${TAG}.apk")
+                 Selo-macOS.zip Selo-iOS.ipa "selo-android-${TAG}.apk")
           flags=()
           if [[ "$TAG" == "$STABLE_TAG" ]]; then
             files+=(selo-windows-x86_64-setup.exe selo-windows.xml selo-windows.xml.signature selo-windows.xml.mldsa)
@@ -224,7 +253,12 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" --clobber "${files[@]}" SHA256SUMS
           else
-            gh release create "$TAG" --title "Selo ${TAG}" --generate-notes "${flags[@]}" "${files[@]}" SHA256SUMS
+            docs="https://github.com/FarisZR/selo/blob/$TAG"
+            notes="[Install Selo]($docs/README.md#get-selo) · [Mac setup]($docs/macos/README.md#install) · [iPhone and iPad sideloading]($docs/ios/README.md#sideload-with-altstore-classic)"
+            if [[ "$STABLE_TAG" == v0.10.0 ]]; then
+              notes+=$'\n\n**Update both devices together.** Selo 0.10 changes how paired devices communicate. Your pairings and queued transfers carry over. On Linux, update both the app and CLI.'
+            fi
+            gh release create "$TAG" --verify-tag --title "Selo ${TAG}" --notes "$notes" --generate-notes "${flags[@]}" "${files[@]}" SHA256SUMS
           fi
 
   update-homebrew:
