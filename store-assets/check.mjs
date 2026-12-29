@@ -32,7 +32,8 @@ function checkImage(file, width, height, alpha = false) {
 
 checkImage('icon.png', 512, 512, true);
 checkImage('featureGraphic.png', 1024, 500);
-const shots = ['01-files.png', '02-clipboard.png', '03-status.png', '04-notifications.png'];
+const shots = ['01-files.png', '02-clipboard.png', '03-status.png', '04-notifications.png', '05-clients.png'];
+let screenshotCount = 0;
 for (const [folder, width, height] of [
     ['phoneScreenshots', 1080, 1920],
     ['sevenInchScreenshots', 1920, 1080],
@@ -41,5 +42,6 @@ for (const [folder, width, height] of [
     const images = readdirSync(`images/${folder}`).filter(file => !file.startsWith('.')).sort();
     assert.deepEqual(images, shots, folder);
     for (const file of images) checkImage(`${folder}/${file}`, width, height);
+    screenshotCount += images.length;
 }
-console.log('Checked Play listing text, icon, feature graphic and 12 phone and tablet screenshots.');
+console.log(`Checked Play listing text, icon, feature graphic and ${screenshotCount} phone and tablet screenshots.`);

@@ -2,8 +2,9 @@
 
 [English (United States)](google-play/en-US) contains the title and descriptions for
 the main store listing. Upload the icon and feature graphic from
-[images](google-play/en-US/images). Each device size has four numbered screenshots
-for file transfers, clipboard sharing, battery status and notification replies.
+[images](google-play/en-US/images). Each device size has five numbered screenshots
+covering file transfers, clipboard sharing, battery status, notification replies
+and Selo on other platforms.
 The [alt text](google-play/en-US/alt-text.txt) is keyed by filename across sizes.
 The [release notes](google-play/en-US/changelogs/default.txt) are for the first release.
 
@@ -44,6 +45,8 @@ The clipboard graphic quotes the sample text sent between devices. The battery
 detail enlarges a row from the same capture. The notification slide pairs the
 Android sharing dialog with a reply on Windows from the
 [website’s desktop capture](../web/static/call.webp).
+The fifth screenshot uses the [website’s artwork](../web/static) to show Selo
+on Mac, Linux, Windows and iOS. Only the iOS app carries the Beta label.
 
 When refreshing screenshots, use demo devices and keep pairing codes and
 personal information out of view. On both devices, turn on dark theme and

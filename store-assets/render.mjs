@@ -74,6 +74,37 @@ const style = `<style>
     .parcel { position: absolute; width: 138px; letter-spacing: normal; filter: drop-shadow(0 10px 14px #0e2f854d); }
     .document { left: 140px; top: 228px; transform: rotate(-13deg); }
     .parcel.clipboard { right: 140px; top: 108px; transform: rotate(13deg); }
+    .clients figure {
+        position: absolute; margin: 0; font-size: 64px; font-weight: 750; letter-spacing: -.03em;
+    }
+    .clients figure img {
+        display: block; width: 100%; border-radius: 20px;
+        box-shadow: 0 24px 60px -14px #04184280;
+    }
+    .clients figcaption { position: absolute; width: 100%; bottom: calc(100% + 28px); }
+    .clients .mac, .clients .windows { width: 462px; top: 455px; }
+    .clients .mac, .clients .linux { left: 60px; }
+    .clients .windows, .clients .iphone { right: 60px; }
+    .clients .linux, .clients .iphone { bottom: 226px; }
+    .clients .linux figcaption, .clients .iphone figcaption { top: calc(100% + 28px); bottom: auto; }
+    .clients .linux { width: 414px; }
+    .clients .iphone { width: 340px; }
+    .clients .iphone img {
+        border: 10px solid #121620; box-sizing: border-box; border-radius: 52px; outline: 2px solid #6f7b91;
+    }
+    .clients small {
+        display: inline-block; vertical-align: middle; margin: 0 0 .16em .28em; padding: 7px 17px;
+        font-size: .66em; letter-spacing: -.02em; background: var(--accent); color: #123ba7; border-radius: 20px;
+    }
+    .clients .android { top: 694px; width: 404px; height: 844px; border-width: 10px; border-radius: 48px; }
+    .clients .document { left: 90px; top: 954px; width: 112px; }
+    .clients.tablet figure { font-size: 52px; }
+    .clients.tablet .mac, .clients.tablet .windows { width: 520px; top: 242px; }
+    .clients.tablet .linux { width: 364px; left: 82px; bottom: 128px; }
+    .clients.tablet .iphone { width: 254px; right: 192px; bottom: 128px; }
+    .clients.tablet .iphone img { border-radius: 40px; }
+    .clients.tablet .android { top: 324px; width: 924px; height: 526px; }
+    .clients.tablet .document { left: 920px; top: 187px; width: 90px; }
 </style>`;
 
 function orbits(width, height, rx, ry) {
@@ -88,12 +119,31 @@ function orbits(width, height, rx, ry) {
     </svg>`;
 }
 
-async function screenshots(browser, type, clipboard, scale = 1) {
+function clients(tablet, pdf) {
+    const client = (name, label) => `<figure class="${name}">
+        <img src="${data('image/webp', `${web}/${name}-devices.webp`)}">
+        <figcaption>${label}</figcaption></figure>`;
+    const android = data('image/png', `sources/${tablet ? 'tablet' : 'phone'}-files.png`);
+    return `<!doctype html>${style}<body class="clients ${tablet ? 'tablet' : ''}">
+        ${tablet ? orbits(1920, 1410, 852, 430) : orbits(1080, 2220, 409, 419)}
+        <header>Share beyond <strong>Android</strong></header>
+        ${client('mac', 'Mac')}${client('windows', 'Windows')}${pdf}
+        ${client('linux', 'Linux')}<img class="android" src="${android}">
+        ${client('iphone', 'iOS<small>Beta</small>')}`;
+}
+
+async function screenshots(browser, type, pdf, clipboard, scale = 1) {
     const tablet = type !== 'phone';
     const viewport = tablet ? { width: 1920, height: 1080 } : { width: 1080, height: 1920 };
     const page = await browser.newPage({ viewport, deviceScaleFactor: scale });
     const folder = `${out}/${type}Screenshots`;
     mkdirSync(folder, { recursive: true });
+    async function save(filename, html) {
+        await page.setContent(html);
+        await page.evaluate(() => Promise.all(Array.from(document.images, img => img.decode())));
+        await page.screenshot({ path: `${folder}/${filename}.png` });
+    }
+
     const background = tablet ? orbits(1920, 1450, 935, 326) : orbits(1080, 2220, 554, 474);
     for (const [i, [name, first, second]] of shots.entries()) {
         const image = data('image/png', `sources/${tablet ? 'tablet' : 'phone'}-${name}.png`);
@@ -103,12 +153,12 @@ async function screenshots(browser, type, clipboard, scale = 1) {
             notifications: `<aside class="reply"><img src="${data('image/webp', web + '/call.webp')}"></aside>`,
         };
         // Keep the entire app area in view and leave Android's system bars outside the frame.
-        await page.setContent(`<!doctype html>${style}<body class="${name} ${i % 2 ? 'light' : ''} ${tablet ? 'tablet' : ''}">
-            ${background}<header>${first} <strong>${second}</strong></header>
-            <img class="android" src="${image}">${detail[name] ?? ''}`);
-        await page.evaluate(() => Promise.all(Array.from(document.images, img => img.decode())));
-        await page.screenshot({ path: `${folder}/0${i + 1}-${name}.png` });
+        await save(`0${i + 1}-${name}`, `<!doctype html>${style}
+            <body class="${name} ${i % 2 ? 'light' : ''} ${tablet ? 'tablet' : ''}">
+                ${background}<header>${first} <strong>${second}</strong></header>
+                <img class="android" src="${image}">${detail[name] ?? ''}`);
     }
+    await save('05-clients', clients(tablet, pdf));
     await page.close();
 }
 
@@ -141,9 +191,9 @@ try {
     await page.setContent(`<!doctype html>${style}<body>${orbits(1024, 500, 324, 127)}<b>Selo</b>${pdf}${clipboard}`);
     await page.screenshot({ path: `${out}/featureGraphic.png` });
 
-    await screenshots(browser, 'phone', clipboard);
-    await screenshots(browser, 'sevenInch', clipboard);
-    await screenshots(browser, 'tenInch', clipboard, 4 / 3);
+    await screenshots(browser, 'phone', pdf, clipboard);
+    await screenshots(browser, 'sevenInch', pdf, clipboard);
+    await screenshots(browser, 'tenInch', pdf, clipboard, 4 / 3);
 } finally {
     await browser.close();
 }
