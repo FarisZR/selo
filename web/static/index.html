@@ -278,7 +278,7 @@
         <section id="integration">
             <div class="wrap">
                 <h2>Part of your desktop</h2>
-                <p class="lead">Send files and check on transfers without opening the app.</p>
+                <p class="lead">Send files from your file manager and check on transfers from your desktop.</p>
                 <fieldset class="switch">
                     <legend class="sr">Choose a desktop</legend>
                     <label><input type="radio" name="desktop" value="mac" checked><img src="./apple.svg" loading="lazy" width="20" height="20" alt="">Mac</label>
@@ -298,17 +298,26 @@
                         <h3>File Explorer</h3>
                         <p>Add Selo to the <strong>Send to</strong> menu in its settings, then send any file with a right-click.</p>
                     </div>
-                    <div class="on-linux">
-                        <h3>Top bar and system tray</h3>
-                        <p>Pick a device, send your clipboard or follow a transfer from the panel.</p>
-                        <h3>File manager</h3>
-                        <p>Right-click a file and choose the device to send it to.</p>
-                    </div>
                 </div>
                 <div class="desktops">
                     <a class="on-mac" href="./mac-desktop.webp" target="_blank" rel="noopener" aria-label="Enlarge the Mac desktop"><img src="./mac-desktop.webp" width="1200" height="720" loading="lazy" alt="The Selo window on a Mac, with a movie arriving from a Pixel 9"></a>
                     <a class="on-windows" href="./windows-desktop.webp" target="_blank" rel="noopener" aria-label="Enlarge the Windows desktop"><img src="./windows-desktop.webp" width="1280" height="768" loading="lazy" alt="Selo and its tray menu on a Windows desktop"></a>
-                    <a class="on-linux" href="./linux-desktop.webp" target="_blank" rel="noopener" aria-label="Enlarge the Linux desktop"><img src="./linux-desktop.webp" width="1200" height="720" loading="lazy" alt="Selo in the quick settings of a Linux desktop, beside a message and an incoming call from a Pixel 9"></a>
+                    <div class="on-linux">
+                        <figure>
+                            <a href="./linux-gnome.webp" target="_blank" rel="noopener" aria-label="Enlarge the GNOME desktop"><img src="./linux-gnome.webp" width="2080" height="1300" loading="lazy" alt="GNOME with Selo in the quick settings, and Send to device open on a file in Files"></a>
+                            <figcaption>
+                                <h3>GNOME</h3>
+                                <p>Pick a device in the quick settings, or right-click a file in Files.</p>
+                            </figcaption>
+                        </figure>
+                        <figure>
+                            <a href="./linux-kde.webp" target="_blank" rel="noopener" aria-label="Enlarge the KDE Plasma desktop"><img src="./linux-kde.webp" width="2080" height="1300" loading="lazy" alt="KDE Plasma with Selo in the system tray, and Send with Selo in the menu of a file in Dolphin"></a>
+                            <figcaption>
+                                <h3>KDE Plasma</h3>
+                                <p>Pick a device in the system tray, or right-click a file in Dolphin.</p>
+                            </figcaption>
+                        </figure>
+                    </div>
                 </div>
             </div>
         </section>

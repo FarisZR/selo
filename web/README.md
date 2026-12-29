@@ -70,8 +70,10 @@ Every screenshot shows the real app with demo data:
   wallpaper. The hero uses an older `mac-transfers.png`.
 - `windows-*.webp`, `call.webp` and `battery.webp`: v0.9.0 on a Windows
   runner with sample devices
-- `linux-*.webp`: cropped from `docs/assets/linux-app.png` and
-  `docs/assets/gnome-extension.png`, with the captions removed
+- `linux-devices.webp`: cropped from `docs/assets/linux-app.png`
+- `linux-gnome.webp` and `linux-kde.webp`: the v0.9.0 extension, widget and
+  file manager menus in Fedora containers, with sample devices. GNOME allows
+  one open menu at a time, so its picture joins two captures of one screen.
 
 Browsers keep images for four hours, so give a changed image a new name.
 `clients.png` is the 1200 × 630 link preview. The desktop switch works

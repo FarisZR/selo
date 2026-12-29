@@ -705,6 +705,11 @@ figure { margin: 0; }
 #integration:not(:has([value="windows"]:checked)) .on-windows,
 #integration:not(:has([value="linux"]:checked)) .on-linux { display: none; }
 .desktops { min-width: 0; }
+/* Linux shows both of its desktops across the full width. */
+#integration:has([value="linux"]:checked) .features { display: none; }
+#integration:has([value="linux"]:checked) .desktops { grid-column: 1 / -1; }
+.desktops .on-linux { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
+.desktops figcaption { margin-top: 20px; text-align: center; }
 .desktops a {
     cursor: zoom-in;
     border-radius: 14px;
@@ -920,6 +925,8 @@ footer .brand { margin-right: auto; font-size: 1.5rem; }
     #integration .switch { width: 100%; }
     #integration .switch label { flex: auto; justify-content: center; }
     .desktops { grid-row: 4; }
+    .desktops .on-linux { grid-template-columns: 100%; gap: 32px; }
+    .desktops figcaption { margin-top: 14px; text-align: left; }
     #browser { display: block; }
     .instructions { margin: 32px 0 20px; }
     .switch label { font-size: .93rem; padding: 0 clamp(9px, 3.2vw, 18px); gap: 6px; }
