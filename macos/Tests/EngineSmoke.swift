@@ -35,7 +35,7 @@ enum EngineSmoke {
             let data = root.appendingPathComponent(name)
             return try Selo.start(dataDir: data.path, downloadDir: data.appendingPathComponent("Downloads").path,
                                   defaultName: name, kind: .laptop,
-                                  receives: ["file", "text", "clipboard", "clipboard_image", "notification", "call", "notification_action"],
+                                  receives: ["file", "text", "clipboard", "clipboard_image", "notification", "notification_dismiss", "call", "ringing", "notification_action"],
                                   listener: events)
         }
         let notified = DispatchSemaphore(value: 0)
@@ -206,6 +206,46 @@ enum EngineSmoke {
         try wait("resumed files") { mac.transfers().contains { $0.id == queued && $0.phase == .done } }
         try mac.unpair(device: peer.id)
         precondition(mac.devices().isEmpty)
+        let progress = "org.example.reader.progress.v1"
+        let reader = try Selo.startWithInbox(
+            dataDir: root.appendingPathComponent("Reader").path,
+            downloadDir: root.appendingPathComponent("Reader/Downloads").path,
+            defaultName: "Reader", kind: .tablet, receives: [progress], inbox: [], listener: nil)
+        defer { reader.stop() }
+        let pairedReader = try mac.pair(link: reader.startPairing())
+        precondition(pairedReader.receives == [progress])
+        let bytes = Data([0, 255, 16])
+        let metadata = #"{"book":"chapter-3"}"#
+        do {
+            try mac.sendLive(device: pairedReader.id, capability: progress, payload: bytes, metadataJson: "{")
+            throw Failure("Invalid metadata was accepted")
+        } catch SeloError.Message(let reason) { precondition(reason.contains("metadata")) }
+        try mac.sendLive(device: pairedReader.id, capability: progress, payload: bytes, metadataJson: metadata)
+        let item = reader.pendingData().first!
+        guard case .bytes(let received) = item.payload else { throw Failure("Expected inline bytes") }
+        precondition(received == bytes && item.capability == progress && item.metadataJson == metadata)
+        try reader.acknowledgeData(device: item.deviceId, capability: item.capability, id: item.id)
+        precondition(reader.pendingData().isEmpty)
+
+        let plain = try mac.sendData(device: pairedReader.id, capability: progress, payload: bytes)
+        try wait("queued progress") { mac.transfers().contains { $0.id == plain && $0.phase == .done } }
+        let queuedItem = reader.pendingData().first!
+        precondition(queuedItem.id == plain && queuedItem.metadataJson == nil)
+        try reader.acknowledgeData(device: queuedItem.deviceId, capability: progress, id: plain)
+
+        let source = root.appendingPathComponent("progress.bin")
+        try bytes.write(to: source)
+        let stream = try mac.sendDataPath(device: pairedReader.id, capability: progress, path: source.path,
+                                          metadataJson: metadata)
+        try wait("streamed progress") { mac.transfers().contains { $0.id == stream && $0.phase == .done } }
+        guard let delivery = reader.pendingData().first, case .file(let path) = delivery.payload else {
+            throw Failure("Expected an inbox file")
+        }
+        let stored = try Data(contentsOf: URL(fileURLWithPath: path))
+        precondition(stored == bytes && delivery.capability == progress && delivery.metadataJson == metadata)
+        try reader.acknowledgeData(device: delivery.deviceId, capability: delivery.capability, id: delivery.id)
+        precondition(reader.pendingData().isEmpty && !files.fileExists(atPath: path))
+        precondition(files.fileExists(atPath: source.path))
         print("Swift engine smoke test passed")
     }
 }

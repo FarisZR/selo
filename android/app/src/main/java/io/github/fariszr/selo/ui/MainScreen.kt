@@ -73,6 +73,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.fariszr.selo.R
+import io.github.fariszr.selo.Shortcuts
 import io.github.fariszr.selo.engine.Device
 import io.github.fariszr.selo.engine.Features
 import io.github.fariszr.selo.engine.Phase
@@ -86,6 +87,8 @@ import kotlinx.coroutines.delay
 fun MainScreen(
     receiveLink: String?,
     onLinkHandled: () -> Unit,
+    shortcutDeviceId: String?,
+    onShortcutHandled: () -> Unit,
     devices: List<Device>,
     transfers: List<Transfer>,
     missingPermissionsSummary: String? = null,
@@ -123,6 +126,17 @@ fun MainScreen(
         }
     }
     var sendTextTarget by remember { mutableStateOf<Device?>(null) }
+    // A Direct Share target is also a launcher shortcut.
+    LaunchedEffect(shortcutDeviceId, devices) {
+        val id = shortcutDeviceId ?: return@LaunchedEffect
+        val device = devices.firstOrNull { it.id == id } ?: return@LaunchedEffect
+        onShortcutHandled()
+        when (Shortcuts.target(device.receives)) {
+            Shortcuts.Target.File -> onDeviceClick(device)
+            Shortcuts.Target.Text -> sendTextTarget = device
+            null -> Unit
+        }
+    }
     var appTargetId by rememberSaveable { mutableStateOf<String?>(null) }
     var sharingTargetId by remember { mutableStateOf<String?>(null) }
     var removeTarget by remember { mutableStateOf<Device?>(null) }
@@ -231,16 +245,20 @@ fun MainScreen(
                     }
                 }
                 item(key = "devices-header") {
+                    val clipboardDevices = devices.count { it.takesClipboard }
                     DevicesHeader(
-                        clipboardLabel = if (devices.size > 1) stringResource(R.string.send_clipboard_all) else stringResource(R.string.tile_clipboard),
-                        onSendClipboard = onSendClipboardToAll,
+                        clipboardLabel = stringResource(
+                            if (clipboardDevices > 1) R.string.send_clipboard_all else R.string.tile_clipboard,
+                        ),
+                        onSendClipboard = onSendClipboardToAll.takeIf { clipboardDevices > 0 },
                     )
                     Spacer(Modifier.height(8.dp))
                 }
                 items(devices, key = { it.id }) { device ->
                     DeviceTile(
                         device = device,
-                        onClick = { onDeviceClick(device) },
+                        onClick = if ("file" in device.receives) ({ onDeviceClick(device) }) else null,
+                        onClickLabel = stringResource(R.string.send_files_to, device.name),
                         onSendTextClick = { sendTextTarget = device },
                         onSendClipboardClick = { onSendClipboard(device) },
                         onRingClick = { on -> onRing(device, on) },
@@ -353,9 +371,7 @@ fun MainScreen(
             sharingTargetId = null
         } else {
             val share = target.share
-            val note = { content: String ->
-                resources.getString(R.string.device_unavailable, target.name).takeIf { content !in target.receives }
-            }
+            val unavailable = resources.getString(R.string.device_unavailable, target.name)
             AlertDialog(
                 onDismissRequest = { sharingTargetId = null },
                 title = { Text(stringResource(R.string.share_with, target.name)) },
@@ -366,7 +382,7 @@ fun MainScreen(
                     ) {
                         SharingSwitchRow(
                             title = stringResource(R.string.shared_clipboard),
-                            note = note("clipboard"),
+                            note = unavailable.takeUnless { target.takesClipboard },
                             checked = share.clipboard,
                             onCheckedChange = {
                                 onDeviceFeaturesChange(target, share.copy(clipboard = it))
@@ -374,7 +390,7 @@ fun MainScreen(
                         )
                         SharingSwitchRow(
                             title = stringResource(R.string.send_notifications),
-                            note = note("notification"),
+                            note = unavailable.takeUnless { "notification" in target.receives },
                             checked = share.notifications,
                             onCheckedChange = {
                                 onDeviceFeaturesChange(target, share.copy(notifications = it))
@@ -386,7 +402,7 @@ fun MainScreen(
                         }) { Text(stringResource(R.string.choose_notification_apps)) }
                         SharingSwitchRow(
                             title = stringResource(R.string.call_alerts),
-                            note = note("call"),
+                            note = unavailable.takeUnless { "call" in target.receives },
                             checked = share.calls,
                             onCheckedChange = {
                                 onDeviceFeaturesChange(target, share.copy(calls = it))
@@ -559,10 +575,14 @@ private fun RecentHeader(
     }
 }
 
+private val Device.takesClipboard: Boolean
+    get() = "clipboard" in receives || "clipboard_image" in receives
+
 @Composable
 internal fun DeviceTile(
     device: Device,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
+    onClickLabel: String = stringResource(R.string.send),
     onSendTextClick: (() -> Unit)? = null,
     onSendClipboardClick: (() -> Unit)? = null,
     onRingClick: ((Boolean) -> Unit)? = null,
@@ -579,9 +599,10 @@ internal fun DeviceTile(
             .fillMaxWidth()
             .clip(shape)
             .clickable(
+                enabled = onClick != null,
                 role = Role.Button,
-                onClickLabel = stringResource(R.string.send_files_to, device.name),
-                onClick = onClick,
+                onClickLabel = onClickLabel,
+                onClick = { onClick?.invoke() },
             ),
     ) {
         Row(
@@ -669,6 +690,7 @@ internal fun DeviceTile(
                     ) {
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.send_text)) },
+                            enabled = "text" in device.receives,
                             onClick = {
                                 menuOpen = false
                                 onSendTextClick()
@@ -676,13 +698,14 @@ internal fun DeviceTile(
                         )
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.tile_clipboard)) },
+                            enabled = device.takesClipboard,
                             onClick = {
                                 menuOpen = false
                                 onSendClipboardClick()
                             },
                         )
                         val ringing = device.ring?.on == true
-                        if (onRingClick != null && (ringing || "ring" in device.receives)) {
+                        if (onRingClick != null && "ring" in device.receives) {
                             DropdownMenuItem(
                                 text = { Text(if (ringing) stringResource(R.string.stop_ringing) else stringResource(R.string.ring)) },
                                 onClick = {

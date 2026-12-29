@@ -97,6 +97,8 @@ private struct SendSheet: View {
                     let count = paths.count + (value.isEmpty ? 0 : 1)
                     summary = count == 1 ? URL(fileURLWithPath: paths[0]).lastPathComponent : localized("{0} files", count)
                 }
+                let content = paths.isEmpty ? "text" : "file"
+                devices = devices.filter { $0.receives?.contains(content) == true }
                 try Task.checkCancellation()
                 box = staging
             } catch { staging.discard(); throw error }

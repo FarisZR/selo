@@ -75,7 +75,7 @@ function isActivePhase(phase) {
 }
 
 function devicesKey(devices) {
-    return JSON.stringify(devices.map(d => [d.id, d.name, d.kind, d.connected, d.ring]));
+    return JSON.stringify(devices.map(d => [d.id, d.name, d.kind, d.connected, d.takesFiles, d.canRing, d.ring]));
 }
 
 function unpackTransfer(variant) {
@@ -286,9 +286,9 @@ class SeloQuickToggle extends QuickSettings.QuickMenuToggle {
         }
     }
 
-    updateDevices(devices) {
+    updateDevices(devices, canSendClipboard) {
         this._devices = devices;
-        this._clipboardItem.visible = devices.length > 0;
+        this._clipboardItem.visible = canSendClipboard;
         const key = devicesKey(devices);
         if (key !== this._devicesKey) {
             this._devicesKey = key;
@@ -379,7 +379,7 @@ class SeloQuickToggle extends QuickSettings.QuickMenuToggle {
                 item.label_actor = null;
                 this._connectedRows.push({device, item, icon, level});
             }
-            if (device.ring) {
+            if (device.ring && device.canRing) {
                 const ringBtn = new St.Button({
                     style_class: 'selo-row-button icon-button',
                     can_focus: true,
@@ -393,10 +393,15 @@ class SeloQuickToggle extends QuickSettings.QuickMenuToggle {
                 ringBtn.connect('clicked', () => this._callbacks.onRing(device.id, !ringing));
                 item.add_child(ringBtn);
             }
-            item.connect('activate', () => {
-                Main.panel.statusArea.quickSettings?.menu.close();
-                this._callbacks.onDeviceClicked(device);
-            });
+            if (device.takesFiles) {
+                item.connect('activate', () => {
+                    Main.panel.statusArea.quickSettings?.menu.close();
+                    this._callbacks.onDeviceClicked(device);
+                });
+            } else {
+                item.reactive = false;
+                item.can_focus = false;
+            }
             this._deviceSection.addMenuItem(item);
         }
     }
@@ -481,6 +486,7 @@ export default class SeloExtension extends Extension {
         this._portalSeq = 0;
         this._clipboardSync = true;
         this._lastRemoteClip = null;
+        this._takesText = false;
         this._takesImages = false;
         this._imageAddress = null;
         this._isKept = false;
@@ -612,6 +618,8 @@ export default class SeloExtension extends Extension {
     _onDaemonVanished() {
         this._disconnectDaemon();
         this._devices = [];
+        this._takesText = false;
+        this._takesImages = false;
         this._rings = {};
         this._transfers?.clear();
         this._indicator?.setTransferActive(false);
@@ -731,6 +739,8 @@ export default class SeloExtension extends Extension {
     }
 
     _readClipboardForSync() {
+        if (!this._takesText && !this._takesImages)
+            return;
         const mimetypes = this._getClipboardMimeTypes();
         if (mimetypes !== null) {
             if (mimetypes.length === 0 ||
@@ -742,7 +752,7 @@ export default class SeloExtension extends Extension {
             const mimetype = TEXT_MIMETYPES.find(type => mimetypes.includes(type));
             const image = this._takesImages &&
                 IMAGE_MIMETYPES.find(type => mimetypes.includes(type));
-            if (!mimetype) {
+            if (!mimetype || !this._takesText) {
                 this._lastRemoteClip = null;
                 if (image)
                     this._sendImage(image, false);
@@ -760,7 +770,8 @@ export default class SeloExtension extends Extension {
             }, mimetype);
             return;
         }
-        this._readClipboard(text => this._shareCopiedText(text), null);
+        if (this._takesText)
+            this._readClipboard(text => this._shareCopiedText(text), null);
     }
 
     _getClipboardMimeTypes() {
@@ -792,8 +803,9 @@ export default class SeloExtension extends Extension {
             ? TEXT_MIMETYPES.find(type => mimetypes.includes(type)) ?? null
             : null;
         const image = IMAGE_MIMETYPES.find(type => mimetypes?.includes(type));
-        if (image && !mimetype) {
-            this._sendImage(image, true);
+        if (!this._takesText || (image && !mimetype)) {
+            if (image)
+                this._sendImage(image, true);
             return;
         }
         this._readClipboard(text => {
@@ -804,6 +816,8 @@ export default class SeloExtension extends Extension {
     }
 
     _sendImage(mimetype, explicit) {
+        if (!this._takesImages)
+            return;
         const cancellable = this._daemonCancellable;
         const stream = Gio.MemoryOutputStream.new_resizable();
         global.display.get_selection().transfer_async(
@@ -875,6 +889,8 @@ export default class SeloExtension extends Extension {
     }
 
     _pushClipboard(text, explicit) {
+        if (!this._takesText)
+            return;
         this._callDaemon(
             'PushClipboard',
             new GLib.Variant('(sb)', [text, explicit]),
@@ -916,26 +932,20 @@ export default class SeloExtension extends Extension {
 
     _refreshDevices() {
         this._callDaemon(
-            'DeviceReceives',
-            null,
-            new GLib.VariantType('(a{sas})'),
-            reply => {
-                const [receives] = reply.deepUnpack();
-                this._takesImages = Object.values(receives).some(
-                    names => names.includes('clipboard_image'));
-            }
-        );
-        this._callDaemon(
             'ListDevices',
             null,
-            new GLib.VariantType('(a(sssb))'),
+            new GLib.VariantType('(a(sssbas))'),
             reply => {
                 const [rows] = reply.deepUnpack();
-                this._devices = rows.map(([id, name, kind, connected]) => ({
+                this._takesText = rows.some(row => row[4].includes('clipboard'));
+                this._takesImages = rows.some(row => row[4].includes('clipboard_image'));
+                this._devices = rows.map(([id, name, kind, connected, receives]) => ({
                     id,
                     name,
                     kind,
                     connected,
+                    takesFiles: receives.includes('file'),
+                    canRing: receives.includes('ring'),
                 }));
                 this._syncDevices();
             }
@@ -992,7 +1002,8 @@ export default class SeloExtension extends Extension {
 
     _syncDevices() {
         this._indicator?.toggle?.updateDevices(
-            this._devices.map(d => ({...d, ring: this._rings[d.id]}))
+            this._devices.map(d => ({...d, ring: this._rings[d.id]})),
+            this._takesText || this._takesImages
         );
     }
 

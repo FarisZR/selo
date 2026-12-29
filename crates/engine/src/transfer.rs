@@ -24,7 +24,7 @@ use crate::{
     Direction, Event, Phase, Source, Transfer,
     engine::{Inner, NotPaired, is_not_paired, spool_dir},
     files,
-    proto::{self, Msg, Offer, OfferFile, RESET_CANCELLED},
+    proto::{self, Data, Msg, Offer, OfferFile, RESET_CANCELLED, content},
     store::{FailedSend, Queued, QueuedFile},
 };
 
@@ -33,11 +33,17 @@ const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
 /// The receiver answers an offer without asking anyone, so silence means the
 /// link is dead even if QUIC has not noticed yet.
 const ACCEPT_TIMEOUT: Duration = Duration::from_secs(8);
-/// Room left on the receiver's disk.
 /// How long a link from earlier gets to answer before we make a new one.
 const OLD_LINK_TIMEOUT: Duration = Duration::from_secs(2);
+/// Room left on the receiver's disk.
 const SPACE_MARGIN: u64 = 64 * 1024 * 1024;
 const BACKOFF_SECS: [u64; 8] = [1, 2, 5, 15, 30, 60, 120, 300];
+
+enum Delivery {
+    Complete,
+    /// The link is healthy. Give the receiver time to drain its inbox.
+    Busy,
+}
 
 pub(crate) struct Job {
     pub id: String,
@@ -53,6 +59,7 @@ pub(crate) struct Job {
     outgoing: bool,
     once: Option<crate::once::Destination>,
     sources: Mutex<Arc<Vec<Source>>>,
+    data: Mutex<Option<Data>>,
 }
 
 /// Why an attempt ended.
@@ -77,6 +84,7 @@ impl Job {
         info: Transfer,
         sources: Vec<Source>,
         once: Option<crate::once::Destination>,
+        data: Option<Data>,
     ) -> Arc<Self> {
         Arc::new(Self {
             id,
@@ -85,6 +93,7 @@ impl Job {
             attempt: Default::default(),
             running: Default::default(),
             once,
+            data: Mutex::new(data),
             outgoing: info.direction == Direction::Send,
             info: Mutex::new(info),
             moved: AtomicU64::new(0),
@@ -101,6 +110,7 @@ impl Job {
         sources: Vec<Source>,
         text: Option<String>,
         once: Option<crate::once::Destination>,
+        data: Option<Data>,
     ) -> Arc<Self> {
         let info = Transfer {
             id: id.clone(),
@@ -108,7 +118,10 @@ impl Job {
             peer_name,
             direction: Direction::Send,
             phase: Phase::Connecting,
-            names: top_level(sources.iter().map(|s| s.name.as_str())),
+            names: match &data {
+                Some(item) => vec![item.capability.clone()],
+                None => top_level(sources.iter().map(|s| s.name.as_str())),
+            },
             file_count: sources.len(),
             text,
             bytes_done: 0,
@@ -117,17 +130,55 @@ impl Job {
             saved: Vec::new(),
             error: None,
         };
-        Self::new(id, peer, info, sources, once)
+        Self::new(id, peer, info, sources, once, data)
     }
 
-    fn incoming(peer: EndpointId, peer_name: String, offer: &Offer) -> Arc<Self> {
+    // Build the header once for this attempt. Only the guest protocol
+    // needs an Offer. A custom body already has its header in the queue.
+    fn request(&self, sources: &[Source], total: u64) -> Result<Msg, Stop> {
+        let mut data = if let Some(data) = self.data.lock().unwrap().clone() {
+            data
+        } else {
+            let files: Vec<_> = sources.iter().map(Source::offer).collect();
+            let id = wire_id(&self.id, &files);
+            let text = self.info.lock().unwrap().text.clone();
+            if self.once.is_some() {
+                return Ok(Msg::Offer(Offer {
+                    id,
+                    files,
+                    text,
+                    eager: false,
+                }));
+            }
+            if let Some(text) = text {
+                Data::new(content::TEXT, id, text.into_bytes())
+            } else {
+                let mut data = Data::stream(content::FILE, id, total);
+                data.metadata =
+                    serde_json::to_value(files).map_err(|e| Stop::Fatal(e.to_string()))?;
+                data
+            }
+        };
+        data.queued = true;
+        Ok(Msg::Data(data))
+    }
+
+    fn incoming(
+        peer: EndpointId,
+        peer_name: String,
+        offer: &Offer,
+        data: Option<Data>,
+    ) -> Arc<Self> {
         let info = Transfer {
             id: offer.id.clone(),
             peer,
             peer_name,
             direction: Direction::Receive,
             phase: Phase::Active,
-            names: top_level(offer.files.iter().map(|f| f.path.as_str())),
+            names: match &data {
+                Some(item) => vec![item.capability.clone()],
+                None => top_level(offer.files.iter().map(|f| f.path.as_str())),
+            },
             file_count: offer.files.len(),
             text: offer.text.clone(),
             bytes_done: 0,
@@ -140,7 +191,24 @@ impl Job {
             saved: Vec::new(),
             error: None,
         };
-        Self::new(offer.id.clone(), peer, info, Vec::new(), None)
+        Self::new(offer.id.clone(), peer, info, Vec::new(), None, data)
+    }
+
+    fn partial_dir(&self, inner: &Inner) -> PathBuf {
+        if self.data.lock().unwrap().is_some() {
+            files::partial_dir(&inner.inbox_dir(), &self.id)
+        } else {
+            let key = format!("{}-{}", self.peer.fmt_short(), self.id);
+            files::partial_dir(&inner.config.download_dir, &key)
+        }
+    }
+
+    pub fn discard_partial(&self, inner: &Inner) {
+        let dir = self.partial_dir(inner);
+        let _ = std::fs::remove_dir_all(&dir);
+        if let Some(parent) = dir.parent() {
+            let _ = std::fs::remove_dir(parent);
+        }
     }
 
     pub fn snapshot(&self) -> Arc<Transfer> {
@@ -256,6 +324,7 @@ impl Job {
             peer: self.peer,
             files,
             text: info.text.clone(),
+            data: self.data.lock().unwrap().clone(),
         })
     }
 
@@ -265,6 +334,7 @@ impl Job {
             failure.peer,
             failure.peer_name,
             vec![],
+            None,
             None,
             None,
         );
@@ -376,24 +446,27 @@ impl Inner {
             }
             job.set_phase(&self, Phase::Connecting);
             let before = job.moved.load(Ordering::Relaxed);
-            let stop = tokio::select! {
+            let result = tokio::select! {
                 biased;
-                _ = job.cancel.cancelled() => Some(Stop::Cancelled),
+                _ = job.cancel.cancelled() => Err(Stop::Cancelled),
                 _ = self.shutdown.cancelled() => return,
-                r = self.attempt(&job) => r.err(),
+                r = self.attempt(&job) => r,
             };
-            match stop {
-                None => {
+            match result {
+                Ok(Delivery::Complete) => {
                     job.update(&self, |t| t.phase = Phase::Done);
                     info!(id = job.id, "sent");
                 }
-                Some(Stop::Cancelled) => job.update(&self, |t| t.phase = Phase::Cancelled),
-                Some(Stop::Fatal(error)) => job.fail(&self, error),
-                Some(Stop::Link(_)) if job.cancel.is_cancelled() => {
+                Err(Stop::Cancelled) => job.update(&self, |t| t.phase = Phase::Cancelled),
+                Err(Stop::Fatal(error)) => job.fail(&self, error),
+                Err(Stop::Link(_)) | Ok(Delivery::Busy) if job.cancel.is_cancelled() => {
                     job.update(&self, |t| t.phase = Phase::Cancelled);
                 }
-                Some(Stop::Link(e)) => {
-                    debug!(id = job.id, "attempt failed: {e:#}");
+                Err(Stop::Link(_)) | Ok(Delivery::Busy) => {
+                    let busy = matches!(result, Ok(Delivery::Busy));
+                    if let Err(Stop::Link(e)) = result {
+                        debug!(id = job.id, "attempt failed: {e:#}");
+                    }
                     failures = if job.moved.load(Ordering::Relaxed) > before {
                         0
                     } else {
@@ -406,7 +479,7 @@ impl Inner {
                         _ = job.cancel.cancelled() => {}
                         _ = self.shutdown.cancelled() => return,
                         _ = tokio::time::sleep(Duration::from_secs(pause)) => {}
-                        _ = self.until_linked(job.peer) => {
+                        _ = self.until_linked(job.peer), if !busy => {
                             // A live link that just failed us needs a moment.
                             tokio::time::sleep(Duration::from_millis(300)).await;
                         }
@@ -416,14 +489,15 @@ impl Inner {
             }
             break;
         }
-        // Frees the file handles.
+        // History only needs the snapshot, never the bytes or open files.
         *job.sources.lock().unwrap() = Default::default();
+        job.data.lock().unwrap().take();
         let spool = spool_dir(&self.config.data_dir).join(&job.id);
         let _ = std::fs::remove_dir_all(spool);
         self.save_queue();
     }
 
-    async fn attempt(self: &Arc<Self>, job: &Arc<Job>) -> Result<(), Stop> {
+    async fn attempt(self: &Arc<Self>, job: &Arc<Job>) -> Result<Delivery, Stop> {
         if let Some(dest) = &job.once {
             if dest.expired() {
                 return Err(Stop::Fatal(
@@ -472,7 +546,7 @@ impl Inner {
         conn: &Connection,
         job: &Arc<Job>,
         patience: Duration,
-    ) -> Result<(), Stop> {
+    ) -> Result<Delivery, Stop> {
         let result = self.send_over(conn, job, patience).await;
         if matches!(result, Err(Stop::Link(_))) {
             if is_not_paired(conn) {
@@ -488,23 +562,15 @@ impl Inner {
         conn: &Connection,
         job: &Arc<Job>,
         patience: Duration,
-    ) -> Result<(), Stop> {
+    ) -> Result<Delivery, Stop> {
         let sources = job.sources.lock().unwrap().clone();
-        let mut offered = Vec::with_capacity(sources.len());
         for source in sources.iter() {
             source
                 .check_version()
                 .map_err(|e| Stop::Fatal(format!("{e:#}")))?;
-            offered.push(source.offer());
         }
-        let total: u64 = offered.iter().map(|f| f.size).sum();
-        let text = job.info.lock().unwrap().text.clone();
-        let offer = Offer {
-            id: wire_id(&job.id, &offered),
-            files: offered.clone(),
-            text,
-        };
-
+        let total = sources.iter().map(|s| s.size).sum();
+        let request = job.request(&sources, total)?;
         let (send, mut recv) = conn.open_bi().await.map_err(anyhow::Error::from)?;
         let mut send = ResetOnDrop(send, job.clone());
         if let Some(dest) = &job.once {
@@ -512,34 +578,61 @@ impl Inner {
                 .write_all(&dest.secret)
                 .await
                 .map_err(anyhow::Error::from)?;
-            match read_reply(&mut recv).await? {
+            match read_reply(&mut recv, Duration::from_secs(3)).await? {
                 Msg::Ack => {}
                 Msg::Reject { reason, .. } => return Err(Stop::Fatal(reason)),
                 _ => return Err(Stop::Fatal("Invalid transfer code".into())),
             }
         }
-        proto::write_msg(&mut send.0, &Msg::Offer(offer)).await?;
-        let reply = tokio::time::timeout(patience, proto::read_msg(&mut recv))
-            .await
-            .map_err(|_| anyhow!("no answer to the offer"))?
-            .map_err(cancelled_or_link)?;
-        let offsets = match reply {
-            Msg::Done => {
-                job.moved.store(total, Ordering::Relaxed);
-                return Ok(());
+        if let Msg::Data(data) = &request {
+            self.check_takes(&[job.peer], &data.capability)
+                .map_err(|e| Stop::Fatal(e.to_string()))?;
+        }
+        proto::write_msg(&mut send.0, &request).await.map_err(|e| {
+            // A new connection cannot fix a frame that is too large to encode.
+            if e.is::<WriteError>() {
+                Stop::Link(e)
+            } else {
+                Stop::Fatal(e.to_string())
             }
-            Msg::Reject { reason, .. } => return Err(Stop::Fatal(reason)),
-            Msg::Accept { offsets } if offsets.len() == offered.len() => offsets,
-            _ => return Err(Stop::Fatal("The other device answered unexpectedly".into())),
+        })?;
+        let inline = matches!(&request, Msg::Data(data) if !data.waits_for_accept());
+        let offsets = if inline {
+            if sources.is_empty() {
+                send.0.finish().map_err(|e| Stop::Link(e.into()))?;
+                return delivery(read_reply(&mut recv, patience).await?, true);
+            }
+            vec![0]
+        } else {
+            let response = read_reply(&mut recv, patience).await?;
+            let Msg::Accept { offsets } = response else {
+                // Only Done confirms a previous attempt before we send any bytes.
+                if matches!(response, Msg::Done) {
+                    job.moved.store(total, Ordering::Relaxed);
+                }
+                return delivery(response, false);
+            };
+            match &request {
+                Msg::Data(data) if sources.is_empty() => {
+                    let bytes =
+                        remaining(&data.body, &offsets).map_err(|e| Stop::Fatal(e.to_string()))?;
+                    send.0.write_all(bytes).await.map_err(anyhow::Error::from)?;
+                    return finish_delivery(&mut send.0, &mut recv).await;
+                }
+                Msg::Data(_) => split_offset(&sources, &offsets)?,
+                _ if !sources.is_empty()
+                    && offsets.len() == sources.len()
+                    && offsets
+                        .iter()
+                        .zip(sources.iter())
+                        .all(|(o, f)| *o <= f.size) =>
+                {
+                    offsets
+                }
+                _ => return Err(Stop::Fatal("Invalid resume offset".into())),
+            }
         };
-        job.moved.store(
-            offsets
-                .iter()
-                .zip(&offered)
-                .map(|(o, f)| (*o).min(f.size))
-                .sum(),
-            Ordering::Relaxed,
-        );
+        job.moved.store(offsets.iter().sum(), Ordering::Relaxed);
         job.update(self, |t| {
             t.phase = Phase::Active;
             t.bytes_total = total;
@@ -548,8 +641,8 @@ impl Inner {
 
         let (tx, mut rx) = mpsc::channel::<Result<Bytes, String>>(8);
         tokio::task::spawn_blocking(move || {
-            for ((source, file), offset) in sources.iter().zip(&offered).zip(offsets) {
-                if let Err(e) = read_file(source, file.size, offset, &tx) {
+            for (source, offset) in sources.iter().zip(offsets) {
+                if let Err(e) = read_file(source, offset, &tx) {
                     let _ = tx.blocking_send(Err(e));
                     return;
                 }
@@ -569,25 +662,19 @@ impl Inner {
                 return Err(match e {
                     WriteError::Stopped(code) if code == RESET_CANCELLED => Stop::Cancelled,
                     // The receiver explains itself before it stops reading.
-                    WriteError::Stopped(_) => match read_reply(&mut recv).await {
-                        Ok(Msg::Reject { reason, .. }) => Stop::Fatal(reason),
-                        _ => Stop::Link(anyhow!("the other device stopped reading")),
-                    },
+                    WriteError::Stopped(_) => {
+                        match read_reply(&mut recv, Duration::from_secs(3)).await {
+                            Ok(Msg::Reject { reason, .. }) => Stop::Fatal(reason),
+                            _ => Stop::Link(anyhow!("the other device stopped reading")),
+                        }
+                    }
                     e => Stop::Link(e.into()),
                 });
             }
             job.progress(self, len);
             self.refresh_direct(conn, job);
         }
-        send.0.finish().map_err(|e| Stop::Link(e.into()))?;
-        match proto::read_msg(&mut recv)
-            .await
-            .map_err(cancelled_or_link)?
-        {
-            Msg::Done => Ok(()),
-            Msg::Reject { reason, .. } => Err(Stop::Fatal(reason)),
-            _ => Err(Stop::Fatal("The other device answered unexpectedly".into())),
-        }
+        finish_delivery(&mut send.0, &mut recv).await
     }
 
     fn refresh_direct(&self, conn: &Connection, job: &Job) {
@@ -600,18 +687,67 @@ impl Inner {
     }
 }
 
-async fn read_reply(recv: &mut RecvStream) -> Result<Msg> {
-    tokio::time::timeout(Duration::from_secs(3), proto::read_msg(recv)).await?
+// One offset counts through the concatenation of all source files.
+fn split_offset(sources: &[Source], offsets: &[u64]) -> Result<Vec<u64>, Stop> {
+    let [mut left] = *offsets else {
+        return Err(Stop::Fatal("Invalid resume offset".into()));
+    };
+    let skips = sources
+        .iter()
+        .map(|f| {
+            let skip = left.min(f.size);
+            left -= skip;
+            skip
+        })
+        .collect();
+    if left != 0 {
+        return Err(Stop::Fatal("Invalid resume offset".into()));
+    }
+    Ok(skips)
+}
+
+pub(crate) fn remaining<'a>(body: &'a [u8], offsets: &[u64]) -> Result<&'a [u8]> {
+    let [offset] = *offsets else {
+        bail!("Invalid resume offset")
+    };
+    body.get(usize::try_from(offset)?..)
+        .context("Invalid resume offset")
+}
+
+async fn read_reply(recv: &mut RecvStream, patience: Duration) -> Result<Msg, Stop> {
+    tokio::time::timeout(patience, proto::read_msg(recv))
+        .await
+        .map_err(|_| anyhow!("no answer to the offer"))?
+        .map_err(cancelled_or_link)
+}
+
+async fn finish_delivery(send: &mut SendStream, recv: &mut RecvStream) -> Result<Delivery, Stop> {
+    send.finish().map_err(|e| Stop::Link(e.into()))?;
+    delivery(
+        proto::read_msg(recv).await.map_err(cancelled_or_link)?,
+        true,
+    )
+}
+
+fn delivery(response: Msg, sent: bool) -> Result<Delivery, Stop> {
+    match response {
+        Msg::Done => Ok(Delivery::Complete),
+        Msg::Ack if sent => Ok(Delivery::Complete),
+        Msg::Reject {
+            code: Some(code), ..
+        } if code == proto::CODE_BUSY => Ok(Delivery::Busy),
+        Msg::Reject { reason, .. } => Err(Stop::Fatal(reason)),
+        _ => Err(Stop::Fatal("The other device answered unexpectedly".into())),
+    }
 }
 
 fn read_file(
     source: &Source,
-    size: u64,
     mut offset: u64,
     tx: &mpsc::Sender<Result<Bytes, String>>,
 ) -> Result<(), String> {
-    while offset < size {
-        let want = CHUNK.min(usize::try_from(size - offset).unwrap_or(CHUNK));
+    while offset < source.size {
+        let want = CHUNK.min(usize::try_from(source.size - offset).unwrap_or(CHUNK));
         let mut buf = vec![0u8; want];
         let n = files::read_at(&source.file, &mut buf, offset)
             .map_err(|e| format!("Could not read {}: {e}", source.name))?;
@@ -682,6 +818,7 @@ impl Inner {
         mut send: SendStream,
         mut recv: RecvStream,
         offer: Offer,
+        data: Option<Data>,
     ) -> Result<()> {
         let peer = conn.remote_id();
         if offer.id.is_empty()
@@ -693,72 +830,101 @@ impl Inner {
         {
             bail!("invalid transfer id");
         }
-        // Different peers cannot touch each other's transfers.
+        // Keep the existing path so a file already on disk can resume. New
+        // receipts distinguish capabilities even if their senders reuse IDs.
         let key = format!("{}-{}", peer.fmt_short(), offer.id);
+        let guest = conn.alpn() == proto::ALPN_ONCE;
+        let receipt = if guest {
+            format!("once:{peer}:{}", offer.id)
+        } else {
+            crate::data::receipt(peer, offer.content(), &offer.id)
+        };
+        let completed = |store: &crate::store::Store| {
+            if let Some(data) = &data {
+                return self.check_inbox(store, peer, data);
+            }
+            store
+                .completed(offer.content())
+                .any(|id| id == &receipt || id == &key)
+                .then_some(Msg::Done)
+        };
         let (known, peer_name) = {
             let store = self.store.lock().unwrap();
-            let name = store
-                .peer(&peer)
-                .map(|p| p.name.clone())
-                .unwrap_or_default();
-            let name = if conn.alpn() == proto::ALPN_ONCE {
+            let name = if guest {
                 "Guest".into()
             } else {
-                name
+                let Some(record) = store.peer(&peer) else {
+                    bail!("no longer paired");
+                };
+                record.name.clone()
             };
-            (store.state.completed.contains(&key), name)
+            (completed(&store), name)
         };
-        if known {
-            return reply(&mut send, &Msg::Done).await;
+        if let Some(response) = known {
+            return reply(&mut send, &response).await;
         }
 
-        let existing = self
-            .jobs
-            .lock()
-            .unwrap()
-            .iter()
-            .find(|j| !j.outgoing && j.peer == peer && j.id == offer.id)
-            .cloned();
-        let job = match existing {
-            Some(job) => {
-                if job.cancel.is_cancelled() {
-                    let _ = send.reset(RESET_CANCELLED);
-                    let _ = recv.stop(RESET_CANCELLED);
-                    return Ok(());
-                }
+        // A retry can arrive on another connection before the first stream
+        // finishes. Both attempts must share the same running lock.
+        let job = {
+            let mut jobs = self.jobs.lock().unwrap();
+            let existing = jobs.iter().find(|j| {
+                !j.outgoing
+                    && j.peer == peer
+                    && j.id == offer.id
+                    && j.data.lock().unwrap().is_some() == data.is_some()
+                    && j.info.lock().unwrap().text.is_some() == offer.text.is_some()
+            });
+            existing.cloned().unwrap_or_else(|| {
+                let job = Job::incoming(peer, peer_name, &offer, data.clone());
+                Self::insert_job(&mut jobs, job.clone());
                 job
-            }
-            None => {
-                let job = Job::incoming(peer, peer_name, &offer);
-                self.add_job(job.clone());
-                job
-            }
+            })
         };
+        if job.cancel.is_cancelled() {
+            let _ = send.reset(RESET_CANCELLED);
+            let _ = recv.stop(RESET_CANCELLED);
+            return Ok(());
+        }
         let attempt = job.next_attempt();
         // Waits until the previous attempt has flushed what it had.
         let _running = job.running.lock().await;
-        if self.store.lock().unwrap().state.completed.contains(&key) {
-            return reply(&mut send, &Msg::Done).await;
+        let known = completed(&self.store.lock().unwrap());
+        if let Some(response) = known {
+            return reply(&mut send, &response).await;
         }
         if job.cancel.is_cancelled() {
             let _ = recv.stop(RESET_CANCELLED);
             let _ = send.reset(RESET_CANCELLED);
-            let _ = std::fs::remove_dir_all(files::partial_dir(&self.config.download_dir, &key));
-            let _ = std::fs::remove_dir(self.config.download_dir.join(files::PARTIAL_DIR));
+            job.discard_partial(self);
             job.set_phase(self, Phase::Cancelled);
             return Ok(());
         }
 
-        let work = self.receive_files(conn, &job, &key, &offer, &attempt, &mut send, &mut recv);
+        let work = self.receive_files(conn, &job, &offer, &attempt, &mut send, &mut recv);
         let result = match work.await {
             Err(Stop::Link(_)) if job.cancel.is_cancelled() => Err(Stop::Cancelled),
             other => other,
         };
         match result {
             Ok(saved) => {
-                {
+                if let Some(data) = data {
+                    let response = self
+                        .store_data(peer, data, offer.id)
+                        .inspect_err(|_| job.set_phase(self, Phase::Waiting))?;
+                    if let Msg::Reject { reason, code } = &response {
+                        if code.as_deref() == Some(proto::CODE_BUSY) {
+                            job.set_phase(self, Phase::Waiting);
+                        } else {
+                            job.discard_partial(self);
+                            job.fail(self, reason.clone());
+                        }
+                        return reply(&mut send, &response).await;
+                    }
+                    job.discard_partial(self);
+                } else {
                     let mut store = self.store.lock().unwrap();
-                    store.complete(&key);
+                    store.complete(offer.content(), &receipt);
                     store.save_logged();
                 }
                 job.update(self, |t| {
@@ -772,14 +938,15 @@ impl Inner {
             Err(Stop::Cancelled) => {
                 let _ = recv.stop(RESET_CANCELLED);
                 let _ = send.reset(RESET_CANCELLED);
-                let _ =
-                    std::fs::remove_dir_all(files::partial_dir(&self.config.download_dir, &key));
-                let _ = std::fs::remove_dir(self.config.download_dir.join(files::PARTIAL_DIR));
+                job.discard_partial(self);
                 job.cancel.cancel();
                 job.update(self, |t| t.phase = Phase::Cancelled);
                 Ok(())
             }
             Err(Stop::Fatal(reason)) => {
+                if data.is_some() {
+                    job.discard_partial(self);
+                }
                 job.fail(self, reason.clone());
                 let _ = reply(&mut send, &Msg::reject(reason)).await;
                 let _ = recv.stop(proto::CLOSE_NORMAL);
@@ -792,12 +959,10 @@ impl Inner {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn receive_files(
         self: &Arc<Self>,
         conn: &Connection,
         job: &Arc<Job>,
-        key: &str,
         offer: &Offer,
         attempt: &CancellationToken,
         send: &mut SendStream,
@@ -809,21 +974,35 @@ impl Inner {
         for file in &offer.files {
             files::sanitize(&file.path).map_err(|e| Stop::Fatal(format!("{e:#}")))?;
         }
-        let download_dir = &self.config.download_dir;
-        let dir = files::partial_dir(download_dir, key);
-        std::fs::create_dir_all(&dir).map_err(|e| {
-            Stop::Fatal(format!(
-                "Could not write to {}: {e}",
-                download_dir.display()
-            ))
-        })?;
+        let inbox = job.data.lock().unwrap().is_some();
+        let dir = job.partial_dir(self);
+        let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        if inbox {
+            std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        }
+        builder
+            .create(&dir)
+            .map_err(|e| Stop::Fatal(format!("Could not receive data: {e}")))?;
+        // A paired body has one contiguous resume point, even when a
+        // typed handler splits the bytes across several local files.
+        let guest = conn.alpn() == proto::ALPN_ONCE;
+        let mut resume = !offer.eager;
         let offsets: Vec<u64> = offer
             .files
             .iter()
             .enumerate()
-            .map(|(i, f)| match std::fs::metadata(dir.join(i.to_string())) {
-                Ok(m) if m.len() <= f.size => m.len(),
-                _ => 0,
+            .map(|(i, f)| {
+                if !resume {
+                    return 0;
+                }
+                let have = match std::fs::metadata(dir.join(i.to_string())) {
+                    Ok(m) if m.len() <= f.size => m.len(),
+                    _ => 0,
+                };
+                resume = guest || have == f.size;
+                have
             })
             .collect();
         let total = offer
@@ -833,9 +1012,7 @@ impl Inner {
             .fold(0, u64::saturating_add);
         let have: u64 = offsets.iter().sum();
         let missing = total.saturating_sub(have);
-        if files::free_space(download_dir)
-            .is_some_and(|free| free < missing.saturating_add(SPACE_MARGIN))
-        {
+        if files::free_space(&dir).is_some_and(|free| free < missing.saturating_add(SPACE_MARGIN)) {
             return Err(Stop::Fatal(
                 "There is not enough free space on the receiving device".into(),
             ));
@@ -847,19 +1024,21 @@ impl Inner {
             t.error = None;
             t.direct = is_direct(conn);
         });
-        proto::write_msg(
-            send,
-            &Msg::Accept {
-                offsets: offsets.clone(),
-            },
-        )
-        .await?;
+        if !offer.eager {
+            proto::write_msg(
+                send,
+                &Msg::Accept {
+                    offsets: if guest { offsets.clone() } else { vec![have] },
+                },
+            )
+            .await?;
+        }
 
         let (tx, rx) = mpsc::channel::<Vec<Bytes>>(32);
         let sizes: Vec<_> = offer.files.iter().map(|f| f.size).zip(offsets).collect();
         let writer = {
             let dir = dir.clone();
-            tokio::task::spawn_blocking(move || write_files(&dir, &sizes, rx))
+            tokio::task::spawn_blocking(move || write_files(&dir, &sizes, rx, inbox))
         };
         let mut left = missing;
         let read = async {
@@ -888,6 +1067,18 @@ impl Inner {
                 job.progress(self, len);
                 self.refresh_direct(conn, job);
             }
+            if !guest {
+                // Stay in ordered mode. The last batch can already contain FIN.
+                match tokio::time::timeout(ACCEPT_TIMEOUT, recv.read_chunk(1)).await {
+                    Ok(Ok(None)) => {}
+                    Ok(Ok(Some(_))) => return Err(Stop::Fatal("Unexpected trailing bytes".into())),
+                    Ok(Err(ReadError::Reset(code))) if code == RESET_CANCELLED => {
+                        return Err(Stop::Cancelled);
+                    }
+                    Ok(Err(e)) => return Err(Stop::Link(e.into())),
+                    Err(_) => return Err(Stop::Link(anyhow!("the stream did not finish"))),
+                }
+            }
             Ok(())
         };
         let read = tokio::select! {
@@ -902,7 +1093,10 @@ impl Inner {
         read?;
         written.map_err(|e| Stop::Fatal(format!("Could not save the files: {e}")))?;
 
-        let (download_dir, files) = (download_dir.clone(), offer.files.clone());
+        if inbox {
+            return Ok(Vec::new());
+        }
+        let (download_dir, files) = (self.config.download_dir.clone(), offer.files.clone());
         tokio::task::spawn_blocking(move || files::commit(&download_dir, &dir, &files))
             .await
             .context("saving stopped")
@@ -925,6 +1119,7 @@ fn write_files(
     dir: &Path,
     files: &[(u64, u64)],
     mut rx: mpsc::Receiver<Vec<Bytes>>,
+    durable: bool,
 ) -> std::io::Result<()> {
     let mut queue = std::collections::VecDeque::<Bytes>::new();
     for (index, &(size, offset)) in files.iter().enumerate() {
@@ -958,6 +1153,53 @@ fn write_files(
             left -= part.len() as u64;
         }
         out.flush()?;
+        if durable {
+            out.get_ref().sync_all()?;
+        }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::tests::{paired_engines, raw_data};
+
+    #[test]
+    fn only_done_can_confirm_a_stream_before_sending_its_body() {
+        assert!(matches!(delivery(Msg::Ack, false), Err(Stop::Fatal(_))));
+        assert!(matches!(delivery(Msg::Done, false), Ok(Delivery::Complete)));
+        assert!(matches!(delivery(Msg::Ack, true), Ok(Delivery::Complete)));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn concurrent_retries_are_scoped_to_the_capability() {
+        let (a, b, _home) = paired_engines(crate::DeviceKind::Laptop).await;
+        let conn = a.inner.link(b.id(), false).await.unwrap();
+        let text = Data::new(content::TEXT, "same-id".into(), b"once".to_vec());
+        let frame = serde_json::to_value(Msg::Data(text)).unwrap();
+        let replies = tokio::join!(
+            raw_data(&conn, frame.clone(), b"once"),
+            raw_data(&conn, frame, b"once")
+        );
+        assert!(matches!(replies, (Msg::Done, Msg::Done)));
+        assert_eq!(b.transfers().len(), 1);
+
+        let mut file = Data::stream(content::FILE, "same-id".into(), 0);
+        file.metadata = serde_json::json!([{"path":"empty","size":0}]);
+        let (mut send, mut recv) = conn.open_bi().await.unwrap();
+        proto::write_msg(&mut send, &Msg::Data(file)).await.unwrap();
+        assert!(
+            matches!(read_reply(&mut recv, Duration::from_secs(3)).await, Ok(Msg::Accept { offsets }) if offsets == [0])
+        );
+        send.finish().unwrap();
+        assert!(matches!(
+            read_reply(&mut recv, Duration::from_secs(3)).await,
+            Ok(Msg::Done)
+        ));
+        assert!(b.download_dir().join("empty").is_file());
+        assert_eq!(b.transfers().len(), 2);
+        a.shutdown().await;
+        b.shutdown().await;
+    }
 }

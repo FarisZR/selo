@@ -36,9 +36,10 @@ public partial class MainWindow
 
     void LabelSharing()
     {
+        if (sharing == null) return;
         foreach (var (check, label, content) in new[] { (PeerClipboard, Tr("Clipboard"), "clipboard"),
             (PeerNotifications, Tr("Notifications"), "notification"), (PeerCalls, Tr("Calls"), "call") })
-            check.Content = sharing!.Receives.Contains(content) ? label
+            check.Content = (content == "clipboard" ? sharing.CanReceiveClipboard : sharing.Receives.Contains(content)) ? label
                 : Tr("{0} · {1} doesn’t accept this right now", label, sharing.Name);
     }
 

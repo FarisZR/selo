@@ -32,7 +32,7 @@ use crate::{
     mesh::{Applied, MeshSync},
     pairing::PairLink,
     proto::{
-        self, ALPN_INTRO, ALPN_LINK, ALPN_PAIR, DeviceInfo, Features, Msg, TOPIC_WAKE, Wake,
+        self, ALPN_INTRO, ALPN_LINK, ALPN_PAIR, Data, DeviceInfo, Msg, TOPIC_WAKE, Wake,
         WakeTarget, content,
     },
     ringing::Rings,
@@ -132,6 +132,8 @@ pub(crate) struct Inner {
     pub rings: Rings,
     /// What this client can make use of, whatever the user switched off.
     pub receivable: Mutex<BTreeSet<String>>,
+    pub inbox_names: BTreeSet<String>,
+    pub inbox_changed: Notify,
     pending: AtomicUsize,
     last_activity: Mutex<Instant>,
     started: tokio::time::Instant,
@@ -165,11 +167,33 @@ impl Drop for Pending {
 
 impl Engine {
     pub async fn start(config: Config) -> Result<Self> {
+        Self::start_with_inbox(config, &[]).await
+    }
+
+    /// Deliver these names as bytes even when a typed adapter is available.
+    /// The receive list still decides which names are enabled.
+    pub async fn start_with_inbox(config: Config, inbox: &[String]) -> Result<Self> {
+        let receivable: BTreeSet<_> = config.receives.iter().cloned().collect();
+        if receivable.len() > content::MAX_NAMES
+            || inbox.len() > content::MAX_NAMES
+            || receivable
+                .iter()
+                .chain(inbox)
+                .any(|name| !content::is_name(name))
+        {
+            bail!("Invalid receive list");
+        }
         let key = load_or_create_key(&config.data_dir)?;
         let mut store = Store::open(&config.data_dir)?;
+        // A byte inbox needs the paired link. Advertise this on the next
+        // ordinary connection without waking anyone to update a preference.
+        if let Some(target) = &mut store.state.wake {
+            target.inline = inbox.is_empty();
+        }
         std::fs::create_dir_all(&config.download_dir)
             .with_context(|| format!("cannot use {}", config.download_dir.display()))?;
         files::clean_partials(&config.download_dir);
+        crate::data::clean_inbox(&config.data_dir, &store.state.inbox);
 
         let transport = QuicTransportConfig::builder()
             .stream_receive_window(VarInt::from_u32(STREAM_WINDOW))
@@ -214,9 +238,6 @@ impl Engine {
             .timeout(Duration::from_secs(8))
             .build()?;
 
-        let mut receivable: BTreeSet<_> = config.receives.iter().cloned().collect();
-        receivable.retain(|name| content::is_name(name));
-
         let queue = std::mem::take(&mut store.state.queue);
         let failures = store.state.failed_sends.clone();
         let inner = Arc::new(Inner {
@@ -242,6 +263,8 @@ impl Engine {
             batteries: Default::default(),
             rings: Default::default(),
             receivable: Mutex::new(receivable),
+            inbox_names: inbox.iter().cloned().collect(),
+            inbox_changed: Notify::new(),
             pending: AtomicUsize::new(0),
             last_activity: Mutex::new(Instant::now()),
             started: tokio::time::Instant::now(),
@@ -264,8 +287,6 @@ impl Engine {
             inner.discard_images(None);
         }
         tokio::spawn(inner.clone().accept_loop());
-        // An update can bring something that the others should start to send.
-        inner.announce_list();
         if matches!(inner.config.network, Network::Internet { .. }) {
             tokio::spawn(inner.clone().watch_relay());
         }
@@ -466,7 +487,8 @@ impl Engine {
         if sources.is_empty() {
             bail!("there are no files to send");
         }
-        self.inner.enqueue(peer, new_id(), sources, None, None)
+        self.inner
+            .enqueue(peer, new_id(), sources, None, None, None)
     }
 
     pub fn send_text(&self, peer: EndpointId, text: String) -> Result<String> {
@@ -474,7 +496,7 @@ impl Engine {
             bail!("this text is too long, send it as a file");
         }
         self.inner
-            .enqueue(peer, new_id(), Vec::new(), Some(text), None)
+            .enqueue(peer, new_id(), Vec::new(), Some(text), None, None)
     }
 
     /// Sends the same files to several devices, one transfer each.
@@ -524,7 +546,7 @@ impl Engine {
                 prepared.push((peer, id, sources));
             }
             for (peer, id, sources) in prepared {
-                ids.push(self.inner.enqueue(peer, id, sources, None, None)?);
+                ids.push(self.inner.enqueue(peer, id, sources, None, None, None)?);
             }
             Ok(())
         };
@@ -556,14 +578,7 @@ impl Engine {
             if job.id == transfer {
                 job.cancel.cancel();
                 if job.try_cancel_idle(&self.inner) {
-                    let key = format!("{}-{}", job.peer.fmt_short(), job.id);
-                    let _ = std::fs::remove_dir_all(files::partial_dir(
-                        &self.inner.config.download_dir,
-                        &key,
-                    ));
-                    let _ = std::fs::remove_dir(
-                        self.inner.config.download_dir.join(files::PARTIAL_DIR),
-                    );
+                    job.discard_partial(&self.inner);
                 }
             }
         }
@@ -619,6 +634,7 @@ impl Engine {
             let mut store = self.inner.store.lock().unwrap();
             let vapid_pkcs8 = store.vapid()?;
             let target = WakeTarget {
+                inline: self.inner.inbox_names.is_empty(),
                 url,
                 p256dh,
                 auth,
@@ -835,11 +851,8 @@ impl Inner {
             name: self.name(),
             kind: self.config.kind,
             version: Some(env!("CARGO_PKG_VERSION").into()),
-            private_clipboard: true,
             addr,
             wake,
-            // For versions that do not know the list.
-            accepts: Some(Features::of(|c| receives.contains(c))),
             receives: Some(receives),
         }
     }
@@ -1136,32 +1149,27 @@ impl Inner {
                 device.addr.addrs.extend(relay.map(TransportAddr::Relay));
             }
             let name = clean_name(&device.name);
-            let accepts = device.accepts.unwrap_or_default();
             let version = PeerVersion::from_greeting(device.version.as_deref());
             let visible_change = peer.name != name
                 || peer.kind != device.kind
                 || peer.version != version
-                || peer.accepts != accepts
                 || peer.receives != device.receives;
             let changed = visible_change
                 || peer.addr.addrs != device.addr.addrs
                 || peer.wake != device.wake
-                || peer.informed != informed
-                || peer.private_clipboard != device.private_clipboard;
+                || peer.informed != informed;
             if !changed {
                 return;
             }
             peer.name = name;
             peer.kind = device.kind;
             peer.version = version;
-            peer.private_clipboard = device.private_clipboard;
             peer.addr = EndpointAddr {
                 id: *id,
                 addrs: device.addr.addrs,
             };
             peer.wake = device.wake;
             peer.informed = informed;
-            peer.accepts = accepts;
             peer.receives = device.receives;
             store.save_logged();
             visible_change
@@ -1266,7 +1274,14 @@ impl Inner {
                         conn.close(proto::CLOSE_NOT_PAIRED, b"refused");
                     }
                 } else if this.store.lock().unwrap().peer(&conn.remote_id()).is_some() {
-                    this.adopt(conn, None);
+                    // A stored list lets a sender queue while offline. Only a
+                    // fresh greeting can make this connection available to senders.
+                    if let Ok(Ok((send, recv))) =
+                        tokio::time::timeout(REPLY_TIMEOUT, conn.accept_bi()).await
+                        && let Err(e) = this.serve(&conn, send, recv, true).await
+                    {
+                        debug!("greeting failed: {e:#}");
+                    }
                 } else {
                     conn.close(proto::CLOSE_NOT_PAIRED, b"not paired");
                 }
@@ -1347,12 +1362,20 @@ impl Inner {
     }
 
     /// Serves a connection to a paired device until it closes.
-    fn adopt(self: &Arc<Self>, conn: Connection, direct: Option<Endpoint>) {
+    fn adopt(self: &Arc<Self>, conn: Connection, direct: Option<Endpoint>, told: BTreeSet<String>) {
         let id = conn.remote_id();
         let expire_idle = self.expire_idle(id);
         debug!(peer = %id.fmt_short(), "linked");
         self.batteries.forget(&id);
-        self.links.lock().unwrap().insert(id, conn.clone());
+        {
+            let mut links = self.links.lock().unwrap();
+            links.insert(id, conn.clone());
+            // A change during the handshake reached only the older links.
+            if self.receives() != told {
+                self.greet_link(&conn);
+            }
+        }
+        self.catch_up_clipboard(&conn);
         self.wakes.lock().unwrap().remove(&id);
         self.touch();
         let _ = self.linked.send(id);
@@ -1372,7 +1395,7 @@ impl Inner {
                             let this = this.clone();
                             let conn = conn.clone();
                             tokio::spawn(async move {
-                                if let Err(e) = this.serve(&conn, send, recv).await {
+                                if let Err(e) = this.serve(&conn, send, recv, false).await {
                                     debug!(peer = %conn.remote_id().fmt_short(), "stream ended: {e:#}");
                                 }
                             });
@@ -1414,6 +1437,7 @@ impl Inner {
         conn: &Connection,
         mut send: SendStream,
         mut recv: RecvStream,
+        new_link: bool,
     ) -> Result<()> {
         let id = conn.remote_id();
         let first = tokio::time::timeout(REPLY_TIMEOUT * 2, proto::read_msg(&mut recv)).await??;
@@ -1422,29 +1446,32 @@ impl Inner {
             conn.close(proto::CLOSE_NOT_PAIRED, b"not paired");
             return Ok(());
         }
-        if self.refuses(&first) {
+        if new_link && !matches!(&first, Msg::Hello { .. }) {
             return refuse(&mut send).await;
         }
         match first {
             Msg::Hello {
                 device,
                 mesh: theirs,
-                clipboard,
             } => {
                 let changed = theirs.as_ref().is_some_and(|m| self.merge(m));
                 let me = self.device_info_now();
                 let sent = me.wake.clone();
-                let ours = self.mesh_for(&id);
+                let told = me.receives.clone().unwrap_or_default();
+                let ours = if new_link || theirs.is_some() {
+                    self.mesh_for(&id)
+                } else {
+                    None
+                };
                 let hello = Msg::Hello {
                     device: me,
                     mesh: ours.clone(),
-                    clipboard: self.clipboard_for_greeting(&id),
                 };
                 proto::write_msg(&mut send, &hello).await?;
                 send.finish()?;
                 self.update_peer(&id, device, &sent);
-                if let Some(item) = clipboard {
-                    self.on_clipboard(id, item, true);
+                if new_link {
+                    self.adopt(conn.clone(), None, told);
                 }
                 if let Some(ours) = ours
                     && let Ok(Ok(None)) = tokio::time::timeout(REPLY_TIMEOUT, send.stopped()).await
@@ -1467,47 +1494,8 @@ impl Inner {
                     self.spawn_mesh_sync(conn.clone());
                 }
             }
-            Msg::Clipboard(item) => {
-                self.on_clipboard(id, item, false);
-                acknowledge(&mut send).await?;
-            }
-            Msg::ClipboardImage(image) => self.receive_image(id, send, recv, image).await?,
-            Msg::Notification(notification) => {
-                self.on_notification(id, notification);
-                acknowledge(&mut send).await?;
-            }
-            Msg::NotificationDismiss { id: notification } => {
-                self.on_dismiss(id, notification);
-                acknowledge(&mut send).await?;
-            }
-            Msg::NotificationAction(action) => {
-                let answer = match self.on_action(id, action).await {
-                    Ok(()) => Msg::Ack,
-                    Err(reason) => Msg::reject(reason),
-                };
-                crate::transfer::reply(&mut send, &answer).await?;
-            }
-            Msg::Call(call) => {
-                self.on_call(id, call);
-                acknowledge(&mut send).await?;
-            }
-            Msg::Battery(battery) => {
-                self.on_battery(id, battery);
-                acknowledge(&mut send).await?;
-            }
-            Msg::Ring { id: ring, on, .. } => {
-                self.on_ring(id, ring, on);
-                acknowledge(&mut send).await?;
-            }
-            Msg::Ringing {
-                id: ring,
-                on,
-                problem,
-            } => {
-                self.on_ringing(id, ring, on, problem);
-                acknowledge(&mut send).await?;
-            }
-            Msg::Offer(offer) => self.receive(conn, send, recv, offer).await?,
+            Msg::Data(data) => self.receive_data(conn, send, recv, data).await?,
+            Msg::Offer(_) | Msg::Unknown => return refuse(&mut send).await,
             Msg::Unpair => self.remove_peer(&id),
             _ => bail!("unexpected message"),
         }
@@ -1827,14 +1815,10 @@ impl Inner {
         conn: &Connection,
         direct: &mut Option<Endpoint>,
     ) -> Result<()> {
-        let told = self.receives();
-        self.greet(conn).await?;
-        self.adopt(conn.clone(), direct.take());
-        // A change is told to every link, and this was not one until now.
-        // Not awaited, because the dial is dropped as soon as there is a link.
-        if self.receives() != told {
-            self.greet_linked();
-        }
+        let me = self.device_info_now();
+        let told = me.receives.clone().unwrap_or_default();
+        self.greet(conn, true, me).await?;
+        self.adopt(conn.clone(), direct.take(), told);
         Ok(())
     }
 
@@ -1879,16 +1863,19 @@ impl Inner {
     }
 
     /// Swaps names, addresses, wake targets, and news that one side missed.
-    async fn greet(self: &Arc<Self>, conn: &Connection) -> Result<()> {
+    async fn greet(
+        self: &Arc<Self>,
+        conn: &Connection,
+        new_link: bool,
+        me: DeviceInfo,
+    ) -> Result<()> {
         let id = conn.remote_id();
         let work = async {
-            let me = self.device_info_now();
             let sent = me.wake.clone();
-            let ours = self.mesh_for(&id);
+            let ours = if new_link { self.mesh_for(&id) } else { None };
             let hello = Msg::Hello {
                 device: me,
                 mesh: ours.clone(),
-                clipboard: self.clipboard_for_greeting(&id),
             };
             let (mut send, mut recv) = conn.open_bi().await?;
             proto::write_msg(&mut send, &hello).await?;
@@ -1896,20 +1883,18 @@ impl Inner {
             let Msg::Hello {
                 device,
                 mesh: theirs,
-                clipboard,
             } = proto::read_msg(&mut recv).await?
             else {
                 bail!("unexpected message");
             };
             self.update_peer(&id, device, &sent);
             let changed = theirs.as_ref().is_some_and(|m| self.merge(m));
-            let seen: Vec<_> = ours.iter().chain(&theirs).collect();
-            self.mark_synced(&id, &seen);
+            if ours.is_some() || theirs.is_some() {
+                let seen: Vec<_> = ours.iter().chain(&theirs).collect();
+                self.mark_synced(&id, &seen);
+            }
             if changed {
                 self.gossip(false);
-            }
-            if let Some(item) = clipboard {
-                self.on_clipboard(id, item, true);
             }
             // Letting go before the end looks as if we had not read it, and
             // the peer would tell us everything again.
@@ -1919,33 +1904,34 @@ impl Inner {
         tokio::time::timeout(REPLY_TIMEOUT, work).await?
     }
 
-    pub(crate) fn greet_linked(self: &Arc<Self>) {
-        for conn in self.links.lock().unwrap().values() {
-            let (this, conn) = (self.clone(), conn.clone());
-            tokio::spawn(async move {
-                let _ = this.greet(&conn).await;
-            });
+    /// Serialize changes to the list and the feature switches with link
+    /// adoption. Either this change or adoption tells a new link, never both.
+    pub(crate) fn change_receives<T>(self: &Arc<Self>, change: impl FnOnce() -> T) -> T {
+        let links = self.links.lock().unwrap();
+        if links.is_empty() {
+            return change();
         }
+        let before = self.receives();
+        let result = change();
+        if self.receives() != before {
+            for conn in links.values() {
+                self.greet_link(conn);
+            }
+        }
+        result
     }
 
-    /// Tells everyone what we take, if that changed. One that is away would go
-    /// by the old list until something else connects us, so try that once.
-    pub(crate) fn announce_list(self: &Arc<Self>) {
-        let receives = Some(self.receives());
-        let peers: Vec<_> = {
-            let mut store = self.store.lock().unwrap();
-            if store.state.receives == receives {
-                return;
-            }
-            store.state.receives = receives;
-            store.save_logged();
-            store.state.peers.iter().map(|p| p.id).collect()
-        };
-        self.greet_linked();
-        for id in peers {
-            if self.live(&id).is_none() {
-                self.clone().spawn_link(id, true);
-            }
+    fn greet_link(self: &Arc<Self>, conn: &Connection) {
+        let (this, conn) = (self.clone(), conn.clone());
+        tokio::spawn(async move {
+            let _ = this.greet(&conn, false, this.device_info_now()).await;
+        });
+    }
+
+    /// Only contact peers already connected, without a dial or a wake-up.
+    pub(crate) fn greet_linked(self: &Arc<Self>) {
+        for conn in self.links.lock().unwrap().values() {
+            self.greet_link(conn);
         }
     }
 
@@ -2082,17 +2068,24 @@ impl Inner {
         sources: Vec<Source>,
         text: Option<String>,
         once: Option<crate::once::Destination>,
+        data: Option<Data>,
     ) -> Result<String> {
         let name = if once.is_some() {
             "Guest".to_owned()
+        } else if let Some(item) = &data {
+            self.check_data_target(peer, &item.capability)?
         } else {
             let content = text.as_ref().map_or(content::FILE, |_| content::TEXT);
             self.check_takes(&[peer], content)?;
             self.peer_name(&peer).context("this device is not paired")?
         };
-        let job = Job::outgoing(id.clone(), peer, name, sources, text, once);
+        let job = Job::outgoing(id.clone(), peer, name, sources, text, once, data);
         self.add_job(job.clone());
-        self.save_queue();
+        if let Err(error) = self.persist_queue() {
+            self.jobs.lock().unwrap().retain(|j| !Arc::ptr_eq(j, &job));
+            self.save_queue();
+            return Err(error);
+        }
         self.emit(Event::Transfer(job.snapshot()));
         tokio::spawn(self.clone().run_outgoing(job));
         Ok(id)
@@ -2128,6 +2121,7 @@ impl Inner {
                 files,
                 queued.text,
                 queued.once,
+                queued.data,
             ),
             Err(e) => {
                 let _ = std::fs::remove_dir_all(spool_dir(&self.config.data_dir).join(&queued.id));
@@ -2147,7 +2141,10 @@ impl Inner {
     }
 
     pub fn add_job(&self, job: Arc<Job>) {
-        let mut jobs = self.jobs.lock().unwrap();
+        Self::insert_job(&mut self.jobs.lock().unwrap(), job);
+    }
+
+    pub(crate) fn insert_job(jobs: &mut Vec<Arc<Job>>, job: Arc<Job>) {
         // Keep recent history, never forget something unfinished.
         while jobs.len() >= 50 {
             match jobs.iter().position(|j| j.snapshot().phase.is_final()) {
@@ -2159,6 +2156,12 @@ impl Inner {
     }
 
     pub fn save_queue(&self) {
+        if let Err(e) = self.persist_queue() {
+            tracing::error!("could not save queue: {e:#}");
+        }
+    }
+
+    fn persist_queue(&self) -> Result<()> {
         let jobs = self.jobs.lock().unwrap();
         let mut store = self.store.lock().unwrap();
         let mut failures = Vec::new();
@@ -2179,7 +2182,7 @@ impl Inner {
             .collect();
         store.state.failed_sends = failures;
         drop(jobs);
-        store.save_logged();
+        store.save()
     }
 }
 
@@ -2655,7 +2658,17 @@ pub(crate) mod tests {
             download_dir: dir.path().join(name).join("in"),
             default_name: name.into(),
             kind,
-            receives: content::BASIC.map(Into::into).into(),
+            receives: [
+                "file",
+                "text",
+                "clipboard",
+                "notification",
+                "call",
+                "ringing",
+                "notification_dismiss",
+            ]
+            .map(Into::into)
+            .into(),
             network: Network::Local,
             resident,
         };
@@ -2675,6 +2688,50 @@ pub(crate) mod tests {
         let (a, b, dir) = unpaired_engines(kind).await;
         a.pair(&b.start_pairing().await.unwrap()).await.unwrap();
         (a, b, dir)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_link_learns_about_a_change_during_its_greeting() {
+        let (a, b, _home) = paired_engines(crate::DeviceKind::Laptop).await;
+        let conn = connect(&a.inner.endpoint, &b.inner.endpoint.addr(), ALPN_LINK)
+            .await
+            .unwrap();
+        let me = a.inner.device_info_now();
+        let told = me.receives.clone().unwrap();
+        a.inner.greet(&conn, true, me).await.unwrap();
+
+        // A has already sent its list, but the link is still invisible to
+        // receive-list changes. Both sides of a handshake adopt this way.
+        a.set_receivable(&[content::CLIPBOARD], false).unwrap();
+        a.set_features(crate::Features {
+            clipboard: false,
+            ..a.features()
+        });
+        let mut events = b.events();
+        let mut learns = async |on: bool| {
+            tokio::time::timeout(REPLY_TIMEOUT, async {
+                while b.peers()[0].receives.contains(content::CLIPBOARD) != on {
+                    events.recv().await.unwrap();
+                }
+            })
+            .await
+            .unwrap();
+        };
+        a.inner.adopt(conn, None, told);
+        learns(false).await;
+
+        // Whichever writer goes last must tell the link it can now send.
+        let features = a.clone();
+        let list = a.clone();
+        let (first, second) = tokio::join!(
+            tokio::spawn(async move { features.set_features(crate::Features::default()) }),
+            tokio::spawn(async move { list.set_receivable(&[content::CLIPBOARD], true).unwrap() }),
+        );
+        first.unwrap();
+        second.unwrap();
+        learns(true).await;
+        a.shutdown().await;
+        b.shutdown().await;
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -2783,29 +2840,25 @@ pub(crate) mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn named_clipboard_requires_a_recipient_that_will_not_forward_it() {
+    async fn a_clipboard_declaration_is_sufficient_for_a_targeted_copy() {
         let (phone, laptop, _home) = paired_engines(crate::DeviceKind::Laptop).await;
         let id = laptop.id();
-        let mut old = serde_json::to_value(laptop.inner.device_info_now()).unwrap();
-        old.as_object_mut().unwrap().remove("private_clipboard");
-        let greet = || {
-            phone
-                .inner
-                .update_peer(&id, serde_json::from_value(old.clone()).unwrap(), &None)
-        };
-        greet();
-        let send = || phone.set_clipboard("selected".into(), Some(vec![id]), true);
-        assert!(send().unwrap_err().to_string().contains("Update Selo"));
-        assert!(phone.latest_clipboard().is_none());
+        let mut device = laptop.inner.device_info_now();
+        device.receives = Some([content::CLIPBOARD.into()].into());
+        phone.inner.update_peer(&id, device.clone(), &None);
         phone
-            .inner
-            .update_peer(&id, laptop.inner.device_info_now(), &None);
-        send().unwrap();
+            .send_clipboard_now("selected".into(), Some(vec![id]), true)
+            .await
+            .unwrap();
         assert!(phone.inner.clipboard_for_greeting(&id).is_some());
-        greet();
+        device.receives = None;
+        phone.inner.update_peer(&id, device, &None);
         assert!(phone.inner.clipboard_for_greeting(&id).is_none());
-        phone.set_clipboard("everyone".into(), None, true).unwrap();
-        assert!(phone.inner.clipboard_for_greeting(&id).is_some());
+        assert!(
+            phone
+                .set_clipboard("again".into(), Some(vec![id]), true)
+                .is_err()
+        );
         phone.shutdown().await;
         laptop.shutdown().await;
     }
@@ -2816,7 +2869,7 @@ pub(crate) mod tests {
         laptop
             .inner
             .endpoint
-            .set_alpns(vec![b"selo-link/2".to_vec()]);
+            .set_alpns(vec![b"selo-link/1".to_vec()]);
         let id = laptop.id();
         let link = laptop.start_pairing().await.unwrap();
         assert_eq!(
@@ -2860,6 +2913,7 @@ pub(crate) mod tests {
                 .peer_mut(&tablet.id())
                 .unwrap()
                 .wake = Some(WakeTarget {
+                inline: true,
                 url: "https://127.0.0.1:1/".into(),
                 p256dh: String::new(),
                 auth: String::new(),
@@ -2890,7 +2944,17 @@ pub(crate) mod tests {
             download_dir: a_dir.path().join("in"),
             default_name: "Ana".into(),
             kind: crate::DeviceKind::Laptop,
-            receives: content::BASIC.map(Into::into).into(),
+            receives: [
+                "file",
+                "text",
+                "clipboard",
+                "notification",
+                "call",
+                "ringing",
+                "notification_dismiss",
+            ]
+            .map(Into::into)
+            .into(),
             network: Network::Local,
             resident: false,
         })
@@ -2901,7 +2965,17 @@ pub(crate) mod tests {
             download_dir: b_dir.path().join("in"),
             default_name: "Ben".into(),
             kind: crate::DeviceKind::Laptop,
-            receives: content::BASIC.map(Into::into).into(),
+            receives: [
+                "file",
+                "text",
+                "clipboard",
+                "notification",
+                "call",
+                "ringing",
+                "notification_dismiss",
+            ]
+            .map(Into::into)
+            .into(),
             network: Network::Local,
             resident: true,
         })
@@ -2958,11 +3032,16 @@ pub(crate) mod tests {
 
     /// Sends a message as another version or client would.
     pub(crate) async fn raw(conn: &Connection, msg: serde_json::Value) -> Msg {
+        raw_data(conn, msg, &[]).await
+    }
+
+    pub(crate) async fn raw_data(conn: &Connection, msg: serde_json::Value, bytes: &[u8]) -> Msg {
         let (mut send, mut recv) = conn.open_bi().await.unwrap();
         let body = msg.to_string().into_bytes();
         let len = (body.len() as u32).to_be_bytes();
         send.write_all(&len).await.unwrap();
         send.write_all(&body).await.unwrap();
+        send.write_all(bytes).await.unwrap();
         send.finish().unwrap();
         let reply = tokio::time::timeout(Duration::from_secs(5), proto::read_msg(&mut recv));
         reply.await.expect("no answer").unwrap()
@@ -2976,13 +3055,19 @@ pub(crate) mod tests {
             serde_json::json!({"type": "media", "title": "Song"}),
             // Known message, but nothing in it that we could show or save.
             serde_json::json!({"type": "offer", "id": "new-1", "contact": {"name": "Dana"}}),
-            // Known message with a value that did not exist yet.
-            serde_json::json!({"type": "call", "id": "1", "caller": "Dana", "app": "Phone",
-                "phase": "on_hold", "timestamp_ms": 1}),
         ] {
             let reply = raw(&conn, msg).await;
             assert!(is_refusal(&reply), "{reply:?}");
         }
+        // An unknown value in an otherwise valid schema.
+        let data = Data::json(
+            content::CALL,
+            &serde_json::json!({
+                "id": "1", "caller": "Dana", "app": "Phone", "phase": "on_hold", "timestamp_ms": 1
+            }),
+        );
+        let header = serde_json::to_value(Msg::Data(data.clone())).unwrap();
+        assert!(is_refusal(&raw_data(&conn, header, &data.body).await));
         assert!(b.transfers().is_empty(), "nothing arrived");
         assert!(conn.close_reason().is_none(), "the link still works");
 
@@ -3004,7 +3089,8 @@ pub(crate) mod tests {
         assert!(b.inner.invitation.lock().unwrap().is_some());
 
         let from = serde_json::to_value(b.inner.endpoint.addr()).unwrap();
-        let push = serde_json::json!({"from": from, "payload": {"kind": "media", "title": "Song"}});
+        let push =
+            serde_json::json!({"from": from, "payload": {"capability": "media", "body": "Song"}});
         a.handle_wake(push.to_string().as_bytes()).unwrap();
         a.shutdown().await;
         b.shutdown().await;
@@ -3018,7 +3104,7 @@ pub(crate) mod tests {
         // The form of the list is a promise to every other version and client.
         assert_eq!(
             device["receives"],
-            serde_json::json!({"call": {}, "clipboard": {}, "file": {}, "notification": {}, "text": {}})
+            serde_json::json!({"call": {}, "clipboard": {}, "file": {}, "notification": {}, "text": {}, "ringing": {}, "notification_dismiss": {}})
         );
         device["kind"] = "tv".into();
         device["surround_sound"] = true.into();
@@ -3041,9 +3127,9 @@ pub(crate) mod tests {
             .collect();
         let kept = greet(many.into()).await;
         assert_eq!(kept.len(), 64);
-        assert!(kept.contains(&"file".into()), "ours come first");
-        // Anything but a list counts as an older version.
-        assert_eq!(greet("all".into()).await.len(), 5);
+        assert!(kept.iter().all(|n| n.contains('.')), "no name has priority");
+        // A malformed list grants nothing.
+        assert!(greet("all".into()).await.is_empty());
         assert_eq!(b.peers()[0].kind, crate::DeviceKind::Desktop);
         a.shutdown().await;
         b.shutdown().await;
@@ -3054,14 +3140,6 @@ pub(crate) mod tests {
         let both = serde_json::json!({"id": "1", "files": [{"path": "a", "size": 1}], "text": "b"});
         let offer: proto::Offer = serde_json::from_value(both).unwrap();
         assert_eq!(offer.content(), content::UNKNOWN);
-    }
-
-    #[test]
-    fn new_content_is_held_back_until_a_switch_covers_it() {
-        let on = Features::default();
-        assert!(content::BASIC.iter().all(|name| on.allow(name)));
-        assert!(on.allow("org.example.todo"));
-        assert!(!on.allow("made_up"), "needs a line in Features::allow");
     }
 
     #[tokio::test]
@@ -3083,7 +3161,7 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn a_device_without_a_list_takes_what_it_always_did() {
+    async fn a_device_without_a_list_gets_nothing() {
         let (a, b, _home) = paired_engines(crate::DeviceKind::Laptop).await;
         let id = b.id();
         let mut old = serde_json::to_value(b.inner.device_info_now()).unwrap();
@@ -3094,10 +3172,7 @@ pub(crate) mod tests {
             a.inner.update_peer(&id, device, &None);
             a.peers()[0].receives.iter().cloned().collect::<Vec<_>>()
         };
-        assert_eq!(
-            greet(old.clone()),
-            ["clipboard", "file", "notification", "text"]
-        );
+        assert!(greet(old.clone()).is_empty());
         // Names that only its client knows are kept.
         old["receives"] = serde_json::json!({"file": {}, "org.example.todo": {}});
         assert_eq!(greet(old), ["file", "org.example.todo"]);
@@ -3111,14 +3186,13 @@ pub(crate) mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_slow_image_does_not_replace_newer_text() {
         let (a, b, _home) = paired_engines(crate::DeviceKind::Laptop).await;
-        b.set_receivable(&[content::CLIPBOARD_IMAGE], true);
+        b.set_receivable(&[content::CLIPBOARD_IMAGE], true).unwrap();
         let conn = a.inner.link(b.id(), false).await.unwrap();
         let image = b"\x89PNG\r\n\x1a\n and so on";
         let header = |mime: &str| {
-            serde_json::from_value::<Msg>(serde_json::json!({
-                "type": "clipboard_image", "mime": mime, "size": image.len(), "timestamp_ms": 1,
-            }))
-            .unwrap()
+            let mut data = Data::stream(content::CLIPBOARD_IMAGE, new_id(), image.len() as u64);
+            data.metadata = serde_json::json!({"mime":mime,"size":image.len(),"timestamp_ms":1});
+            Msg::Data(data)
         };
         let offer = async |mime| {
             let (mut send, mut recv) = conn.open_bi().await.unwrap();
@@ -3136,8 +3210,9 @@ pub(crate) mod tests {
             1
         );
         send.write_all(image).await.unwrap();
+        send.finish().unwrap();
         // The text has the later timestamp, unlike one that came with it.
-        assert!(matches!(proto::read_msg(&mut recv).await, Ok(Msg::Ack)));
+        assert!(matches!(proto::read_msg(&mut recv).await, Ok(Msg::Done)));
         while let Ok(event) = events.try_recv() {
             assert!(!matches!(event, Event::ClipboardImage(_)));
         }
@@ -3149,6 +3224,7 @@ pub(crate) mod tests {
         assert!(matches!(answer, Msg::Reject { .. }), "{answer:?}");
         let (mut send, mut recv, _) = offer("image/png").await;
         send.write_all(&vec![0; image.len()]).await.unwrap();
+        send.finish().unwrap();
         let answer = proto::read_msg(&mut recv).await.unwrap();
         assert!(matches!(answer, Msg::Reject { .. }), "{answer:?}");
         assert!(conn.close_reason().is_none());

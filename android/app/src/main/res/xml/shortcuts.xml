@@ -4,4 +4,8 @@
         <data android:mimeType="*/*" />
         <category android:name="io.github.fariszr.selo.category.SHARE_TARGET" />
     </share-target>
+    <share-target android:targetClass="io.github.fariszr.selo.ShareActivity">
+        <data android:mimeType="text/*" />
+        <category android:name="io.github.fariszr.selo.category.SHARE_TEXT" />
+    </share-target>
 </shortcuts>

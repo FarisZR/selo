@@ -564,10 +564,8 @@ mod tests {
                 name: "Device".into(),
                 kind: DeviceKind::Laptop,
                 version: None,
-                private_clipboard: true,
                 addr: self.id().into(),
                 wake: None,
-                accepts: None,
                 receives: None,
             }
         }

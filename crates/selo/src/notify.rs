@@ -13,7 +13,7 @@ use anyhow::Result;
 use futures_util::{FutureExt, StreamExt};
 use selo_engine::{
     CallAlert, CallEvent, CallPhase, Direction, EndpointId, Engine, NotificationAction,
-    NotificationButton, NotificationEvent, Phase, RingStatus, Transfer,
+    NotificationButton, NotificationEvent, Phase, RingStatus, Transfer, content,
 };
 use tokio::sync::Mutex;
 use zbus::{
@@ -395,10 +395,12 @@ impl Notifier {
             }
         }
         for peer in peers {
-            let Some(status) = peer.ring else {
+            let Some(mut status) = peer.ring else {
                 rings.remove(&peer.id);
                 continue;
             };
+            // Keep the note, but remove Stop if the device withdrew the command.
+            status.on &= peer.receives.contains(content::RING);
             let replaces = match rings.get(&peer.id) {
                 Some((_, shown)) if *shown == status => continue,
                 shown => shown.map_or(0, |(id, _)| *id),

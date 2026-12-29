@@ -21,8 +21,8 @@ jobs:
       matrix:
         os: ${{ fromJSON(inputs.runners || '["ubuntu-latest","macos-26"]') }}
     name: ${{ matrix.os == 'macos-26' && 'Xcode build' || 'Swift transfers' }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 30 || 15 }}
+    runs-on: ${{ matrix.os == 'macos-26' && github.event_name == 'pull_request' && 'macos-26-intel' || matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
@@ -45,7 +45,10 @@ jobs:
           CARGO_INCREMENTAL: "0"
         run: |
           if [[ "$RUNNER_OS" == macOS ]]; then
-            rustup target add aarch64-apple-ios-sim
+            case "$(uname -m)" in
+              arm64) rustup target add aarch64-apple-ios-sim ;;
+              x86_64) rustup target add x86_64-apple-ios ;;
+            esac
             ios/native.sh simulator
           else
             ios/native.sh host
@@ -55,8 +58,12 @@ jobs:
       - if: runner.os == 'macOS'
         name: Build app and Share extension
         run: |
-          command -v xcodegen || brew install xcodegen
-          ios/simulator.sh build
+          # Homebrew builds XcodeGen from source on Intel runners.
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip -o xcodegen.zip
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  xcodegen.zip" | shasum -a 256 -c -
+          unzip -q xcodegen.zip
+          PATH="$PWD/xcodegen/bin:$PATH" "$GITHUB_WORKSPACE/ios/simulator.sh" build
       - if: runner.os == 'macOS' && github.event_name == 'workflow_dispatch' && !inputs.runners
         name: Capture screens and check engine startup
         timeout-minutes: 12

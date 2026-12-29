@@ -15,6 +15,8 @@ enum Filter: Hashable {
 }
 
 extension Device {
+    var takesClipboard: Bool { receives.contains("clipboard") || receives.contains("clipboard_image") }
+
     var icon: String {
         switch kind {
         case .phone: "iphone"
@@ -75,7 +77,10 @@ struct Home: View {
             }
             .dropDestination(for: URL.self) { urls, _ in
                 guard client.ready, !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return false }
-                if let device = client.selectedDevice { client.send(urls, to: [device.id]) }
+                if let device = client.selectedDevice {
+                    guard device.receives.contains("file") else { return false }
+                    client.send(urls, to: [device.id])
+                }
                 else { client.panel = .send(urls) }
                 return true
             } isTargeted: { targeted = $0 }
@@ -84,17 +89,17 @@ struct Home: View {
                 ToolbarItem(id: "files") {
                     Button { client.chooseFiles(for: client.targets) } label: {
                         Label("Send files", systemImage: "folder.badge.plus")
-                    }.help("Send files or folders").disabled(!client.ready)
+                    }.help("Send files or folders").disabled(!client.ready || client.selectedDevice?.receives.contains("file") == false)
                 }
                 ToolbarItem(id: "text") {
                     Button { client.panel = .send([], "", client.selectedDevice?.id) } label: {
                         Label("Send text", systemImage: "square.and.pencil")
-                    }.help("Send text").disabled(!client.ready)
+                    }.help("Send text").disabled(!client.ready || client.selectedDevice?.receives.contains("text") == false)
                 }
                 ToolbarItem(id: "clipboard") {
                     Menu { ClipboardActions(client: client) } label: {
                         Label("Send clipboard", systemImage: "doc.on.clipboard")
-                    }.help("Send clipboard").disabled(client.devices.isEmpty)
+                    }.help("Send clipboard").disabled(!client.devices.contains(where: \.takesClipboard))
                 }
                 ToolbarItem(id: "once", placement: .primaryAction) {
                     Button { client.panel = .once() } label: {
@@ -187,10 +192,11 @@ struct Home: View {
 struct ClipboardActions: View {
     @ObservedObject var client: Client
     var body: some View {
-        ForEach(client.devices, id: \.id) { device in
-            Button(device.name) { client.sendClipboard(to: [device.id]) }
+        let devices = client.devices.filter(\.takesClipboard)
+        ForEach(devices, id: \.id) { device in
+            Button(device.name) { client.sendClipboard(to: device) }
         }
-        if client.devices.count > 1 {
+        if devices.count > 1 {
             Divider()
             Button("All devices") { client.sendClipboard() }
         }
@@ -242,16 +248,16 @@ struct DeviceRow: View {
         .background(targeted ? Color.accentColor.opacity(0.18) : Color.clear)
         .contextMenu { options }
         .dropDestination(for: URL.self) { urls, _ in
-            guard !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return false }
+            guard device.receives.contains("file"), !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return false }
             client.send(urls, to: [device.id])
             return true
         } isTargeted: { targeted = $0 }
     }
 
     @ViewBuilder private var options: some View {
-        Button("Send files…") { client.chooseFiles(for: [device.id]) }
-        Button("Send text…") { client.panel = .send([], "", device.id) }
-        Button("Send clipboard") { client.sendClipboard(to: [device.id]) }
+        if device.receives.contains("file") { Button("Send files…") { client.chooseFiles(for: [device.id]) } }
+        if device.receives.contains("text") { Button("Send text…") { client.panel = .send([], "", device.id) } }
+        if device.takesClipboard { Button("Send clipboard") { client.sendClipboard(to: device) } }
         RingButton(client: client, device: device)
         Divider()
         Button("Sharing…") { client.panel = .sharing(device) }
@@ -264,10 +270,13 @@ struct RingButton: View {
 
     var body: some View {
         let ringing = device.ring?.on == true
-        if ringing || device.receives.contains("ring") {
+        let canRing = device.receives.contains("ring")
+        if ringing || canRing {
             Button { client.run { try $0.perform(.ring(device.id, !ringing)) } } label: {
                 Label(ringing ? localized("Stop ringing") : localized("Ring"), systemImage: ringing ? "bell.slash" : "bell")
-            }.help(ringing ? localized("Stop ringing") : localized("Ring to find it"))
+            }
+            .disabled(!canRing)
+            .help(ringing ? localized("Stop ringing") : localized("Ring to find it"))
         }
     }
 }
@@ -300,7 +309,9 @@ struct Transfers: View {
                         .foregroundStyle(.secondary)
                     Spacer()
                     Button("Sharing…") { client.panel = .sharing(device) }
-                    Button("Send files…") { client.chooseFiles(for: [device.id]) }.buttonStyle(.borderedProminent)
+                    if device.receives.contains("file") {
+                        Button("Send files…") { client.chooseFiles(for: [device.id]) }.buttonStyle(.borderedProminent)
+                    }
                 }.padding(.vertical, 6)
             }
             let active = items.filter { !$0.finished }

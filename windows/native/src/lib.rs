@@ -291,9 +291,18 @@ async fn run(options: Options, callback: Emit) -> Result<()> {
         download_dir: options.downloads,
         default_name: options.name,
         kind: options.kind,
-        receives: (content::BASIC
-            .into_iter()
-            .chain([content::BATTERY, content::CLIPBOARD_IMAGE]))
+        receives: [
+            content::FILE,
+            content::TEXT,
+            content::CLIPBOARD,
+            content::NOTIFICATION,
+            content::NOTIFICATION_DISMISS,
+            content::CALL,
+            content::BATTERY,
+            content::CLIPBOARD_IMAGE,
+            content::RINGING,
+        ]
+        .into_iter()
         .map(Into::into)
         .collect(),
         resident: true,
@@ -407,7 +416,17 @@ mod tests {
                 DeviceKind::Phone
             },
             resident: true,
-            receives: content::BASIC.map(Into::into).into(),
+            receives: [
+                "file",
+                "text",
+                "clipboard",
+                "notification",
+                "call",
+                "notification_dismiss",
+                "ringing",
+            ]
+            .map(Into::into)
+            .into(),
             network: Network::Local,
         })
         .await
@@ -435,7 +454,9 @@ mod tests {
         let phone = device(&home, "Phone").await;
         let mut events = pc.events();
         let mut replies = phone.events();
-        phone.set_receivable(&[content::NOTIFICATION_ACTION], true);
+        phone
+            .set_receivable(&[content::NOTIFICATION_ACTION], true)
+            .unwrap();
         phone
             .pair(&pc.start_pairing().await.unwrap())
             .await
@@ -509,7 +530,7 @@ mod tests {
             assert_eq!(call["item"]["caller"], "Sam");
         }
 
-        phone.set_receivable(&["ring"], true);
+        phone.set_receivable(&[content::RING], true).unwrap();
         while !pc.peers()[0].receives.contains("ring") {
             next(&pc, &mut events, "peers").await;
         }

@@ -9,7 +9,7 @@ use crate::{
     proto::{self, Msg, Offer},
     transfer::reply,
 };
-use anyhow::{Result, bail, ensure};
+use anyhow::{Result, ensure};
 use data_encoding::HEXLOWER;
 use iroh::{EndpointAddr, EndpointId, endpoint::Connection};
 use ring::digest::{SHA256, digest};
@@ -126,7 +126,7 @@ impl Engine {
             until: now() + DAY,
         };
         self.inner
-            .enqueue(dest.addr.id, new_id(), files, text, Some(dest))
+            .enqueue(dest.addr.id, new_id(), files, text, Some(dest), None)
     }
 }
 
@@ -190,16 +190,17 @@ impl Inner {
         let _pending = self.pending();
         proto::write_msg(&mut send, &Msg::Ack).await?;
         let msg = tokio::time::timeout_at(deadline, proto::read_msg(&mut recv)).await??;
-        if self.refuses(&msg) {
+        let Msg::Offer(mut offer) = msg else {
+            return refuse(&mut send).await;
+        };
+        let name = offer.content();
+        if !self.takes(name) || self.inbox_names.contains(name) {
             return refuse(&mut send).await;
         }
-        let Msg::Offer(mut offer) = msg else {
-            bail!("expected one transfer");
-        };
-        if offer.files.is_empty() != offer.text.is_some() || !self.claim(&id, peer, &offer)? {
+        if !self.claim(&id, peer, &offer)? {
             return reply(&mut send, &Msg::reject(INVALID)).await;
         }
         offer.id = id;
-        self.receive(conn, send, recv, offer).await
+        self.receive(conn, send, recv, offer, None).await
     }
 }

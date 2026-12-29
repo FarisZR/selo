@@ -413,7 +413,7 @@ class SeloWindow extends Adw.ApplicationWindow {
             visible: false,
         });
         this._sendAllBtn.add_css_class('flat');
-        this._sendAllBtn.connect('clicked', () => this._chooseAndSend(this._devices));
+        this._sendAllBtn.connect('clicked', () => this._chooseAndSend(this._devices.filter(d => d.receives.includes('file'))));
         this._devicesGroup.set_header_suffix(this._sendAllBtn);
         contentBox.append(this._devicesGroup);
 
@@ -860,14 +860,14 @@ class SeloWindow extends Adw.ApplicationWindow {
         this._deviceRows = [];
 
         this._devicesGroup.visible = this._devices.length > 0;
-        this._sendAllBtn.visible = this._devices.length > 1;
+        this._sendAllBtn.visible = this._devices.filter(d => d.receives.includes('file')).length > 1;
 
         for (const device of this._devices) {
             const [ringing] = device.ring ?? [];
             const row = new Adw.ActionRow({
                 title: device.name,
                 subtitle: deviceStatus(device),
-                activatable: true,
+                activatable: device.receives.includes('file'),
                 use_markup: false,
             });
 
@@ -884,6 +884,7 @@ class SeloWindow extends Adw.ApplicationWindow {
             const clipBtn = new Gtk.Button({
                 icon_name: 'edit-paste-symbolic',
                 tooltip_text: tr('Send clipboard'),
+                visible: ['text', 'clipboard', 'clipboard_image'].some(name => device.receives.includes(name)),
                 valign: Gtk.Align.CENTER,
             });
             clipBtn.add_css_class('flat');
@@ -894,7 +895,7 @@ class SeloWindow extends Adw.ApplicationWindow {
             clipBtn.connect('clicked', () => this._sendClipboard(device));
             actions.append(clipBtn);
 
-            if (device.ring) {
+            if (device.ring && device.receives.includes('ring')) {
                 const ringBtn = new Gtk.Button({
                     icon_name: ringing ? 'media-playback-stop-symbolic' : 'alarm-symbolic',
                     tooltip_text: ringing ? tr('Stop ringing') : tr('Ring to find it'),
@@ -965,7 +966,8 @@ class SeloWindow extends Adw.ApplicationWindow {
                 this._sendFiles([device], uris);
                 return true;
             });
-            row.add_controller(dropTarget);
+            if (device.receives.includes('file'))
+                row.add_controller(dropTarget);
 
             this._devicesGroup.add(row);
             this._deviceRows.push(row);
@@ -1281,8 +1283,16 @@ class SeloWindow extends Adw.ApplicationWindow {
     _sendClipboard(device) {
         const formats = this.get_clipboard().get_formats();
         const image = ['image/png', 'image/jpeg'].find(type => formats.contain_mime_type(type));
-        if (image && !formats.contain_gtype(GObject.TYPE_STRING)) {
+        const textTaken = device.receives.includes('text') || device.receives.includes('clipboard');
+        const imageTaken = device.receives.includes('clipboard_image');
+        const textAvailable = formats.contain_gtype(GObject.TYPE_STRING);
+        if (image && imageTaken && (!textTaken || !textAvailable)) {
             this._sendImage(device, image);
+            return;
+        }
+        if (!textTaken || !textAvailable) {
+            this._toast(!image && !textAvailable ? tr('Clipboard has no text or image')
+                : tr('{0} doesn’t accept this right now', device.name));
             return;
         }
         this.get_clipboard().read_text_async(null, (clipboard, res) => {
@@ -1297,17 +1307,19 @@ class SeloWindow extends Adw.ApplicationWindow {
                 return;
             }
             // Browsers add the address of a copied picture.
-            if (image && device.receives?.includes('clipboard_image') &&
+            if (image && imageTaken &&
                 /^(https?|file|data):\S*$/.test(text.trim())) {
                 this._sendImage(device, image);
                 return;
             }
-            this._client.sendText(device.id, text)
-                .then(() => {
-                    this._toast(tr('Sending text to {0}', device.name));
-                    return this._refreshTransfers();
-                })
-                .catch(err => this._toast(cleanBusError(err)));
+            // The desktop normally queues an explicit send in the peer's history.
+            const send = device.receives.includes('text')
+                ? this._client.sendText(device.id, text)
+                : this._client.pushClipboardTo([device.id], text);
+            send.then(() => {
+                this._toast(tr('Sending text to {0}', device.name));
+                return this._refreshTransfers();
+            }).catch(err => this._toast(cleanBusError(err)));
         });
     }
 
@@ -1474,9 +1486,12 @@ class SeloWindow extends Adw.ApplicationWindow {
             title: tr('Share with this device'),
         });
         const current = {clipboard: true, notifications: true, calls: true};
+        const images = device.receives.includes('clipboard_image');
+        const text = device.receives.includes('clipboard');
         const items = [
-            {key: 'clipboard', content: 'clipboard', title: tr('Shared clipboard'), subtitle: device.receives?.includes('clipboard_image')
-                ? tr('Send copied text and images to this device') : tr('Send copied text to this device')},
+            {key: 'clipboard', content: text ? 'clipboard' : 'clipboard_image', title: tr('Shared clipboard'),
+                subtitle: text && images ? tr('Send copied text and images to this device')
+                    : images ? tr('Image') : tr('Send copied text to this device')},
             {key: 'notifications', content: 'notification', title: tr('Notifications'), subtitle: tr('Send notifications to this device')},
             {key: 'calls', content: 'call', title: tr('Call alerts'), subtitle: tr('Send incoming call alerts to this device')},
         ];
@@ -1486,7 +1501,7 @@ class SeloWindow extends Adw.ApplicationWindow {
             const row = new Adw.SwitchRow({
                 title: item.title,
                 use_markup: false,
-                subtitle: device.receives?.includes(item.content) === false
+                subtitle: !device.receives.includes(item.content)
                     ? tr('{0} doesn’t accept this right now', device.name) : item.subtitle,
                 active: current[item.key],
                 sensitive: false,

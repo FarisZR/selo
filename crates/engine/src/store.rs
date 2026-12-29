@@ -17,7 +17,61 @@ use crate::{
     wake,
 };
 
-const REMEMBER_COMPLETED: usize = 256;
+const RECEIPTS_PER_NAME: usize = 256;
+const MAX_RECEIPTS: usize = 1024;
+type Receipts = BTreeMap<String, VecDeque<String>>;
+
+fn read_receipts<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Receipts, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Saved {
+        ByName(Receipts),
+        Legacy(Vec<String>),
+    }
+
+    let old = match Saved::deserialize(from)? {
+        Saved::ByName(receipts) => return Ok(receipts),
+        Saved::Legacy(ids) => ids,
+    };
+    let mut receipts = Receipts::new();
+    let start = old.len().saturating_sub(RECEIPTS_PER_NAME);
+    for id in old.into_iter().skip(start) {
+        let name = if let Some(name) = id.strip_prefix("data:").and_then(|s| s.split(':').nth(1)) {
+            name
+        } else if id.starts_with("action-") {
+            content::NOTIFICATION_ACTION
+        } else {
+            // Older file and text deliveries shared untyped IDs.
+            receipts
+                .entry(content::FILE.into())
+                .or_default()
+                .push_back(id.clone());
+            content::TEXT
+        };
+        receipts.entry(name.into()).or_default().push_back(id);
+    }
+    Ok(receipts)
+}
+
+/// A full queue evicts its own oldest receipt. At the global limit, evict
+/// from the largest queue so a busy capability doesn't crowd out quiet ones.
+fn evict_receipt(receipts: &mut Receipts, name: &str) -> Option<(String, String)> {
+    if let Some(ids) = receipts.get_mut(name)
+        && ids.len() >= RECEIPTS_PER_NAME
+    {
+        return Some((name.into(), ids.pop_front()?));
+    }
+    if receipts.values().map(VecDeque::len).sum::<usize>() < MAX_RECEIPTS {
+        return None;
+    }
+    let (largest, ids) = receipts.iter_mut().max_by_key(|(_, ids)| ids.len())?;
+    let largest = largest.clone();
+    let id = ids.pop_front()?;
+    if ids.is_empty() {
+        receipts.remove(&largest);
+    }
+    Some((largest, id))
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PeerVersion {
@@ -69,8 +123,6 @@ pub struct PeerRecord {
     pub kind: DeviceKind,
     #[serde(default)]
     pub version: PeerVersion,
-    #[serde(default)]
-    pub private_clipboard: bool,
     pub addr: EndpointAddr,
     #[serde(default)]
     pub wake: Option<WakeTarget>,
@@ -86,10 +138,7 @@ pub struct PeerRecord {
     /// What we send to this peer automatically.
     #[serde(default)]
     pub share: Features,
-    /// What this peer told us it wants to receive.
-    #[serde(default)]
-    pub accepts: Features,
-    /// The same in full. Absent if it runs an older version.
+    /// Last advertised list. A missing list grants no capabilities.
     #[serde(default)]
     pub receives: Option<BTreeSet<String>>,
     #[serde(default)]
@@ -108,7 +157,6 @@ impl PeerRecord {
             kind: device.kind,
             // An introduction from a third device is not a direct greeting.
             version: PeerVersion::Unknown,
-            private_clipboard: false,
             addr: EndpointAddr {
                 id,
                 addrs: device.addr.addrs,
@@ -118,22 +166,20 @@ impl PeerRecord {
             generation,
             mesh_synced: false,
             share: Features::default(),
-            accepts: device.accepts.unwrap_or_default(),
             receives: device.receives,
             notification_apps: NotificationApps::default(),
         }
     }
 
     pub fn takes_all(&self) -> BTreeSet<String> {
-        self.receives.clone().unwrap_or_else(|| {
-            let basic = content::BASIC.iter().filter(|c| self.accepts.allow(c));
-            basic.map(|&c| c.to_owned()).collect()
-        })
+        self.receives.clone().unwrap_or_default()
     }
 
     /// Whether this peer takes `content` right now, as far as we know.
     pub fn takes(&self, content: &str) -> bool {
-        self.takes_all().contains(content)
+        self.receives
+            .as_ref()
+            .is_some_and(|names| names.contains(content))
     }
 
     pub fn device(&self) -> DeviceInfo {
@@ -141,10 +187,8 @@ impl PeerRecord {
             name: self.name.clone(),
             kind: self.kind,
             version: None,
-            private_clipboard: false,
             addr: self.addr.clone(),
             wake: self.wake.clone(),
-            accepts: Some(self.accepts),
             receives: self.receives.clone(),
         }
     }
@@ -181,6 +225,8 @@ pub struct Queued {
     pub files: Vec<QueuedFile>,
     #[serde(default)]
     pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<crate::proto::Data>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -203,13 +249,19 @@ pub struct State {
     #[serde(default)]
     pub queue: Vec<Queued>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inbox: Vec<crate::data::StoredData>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub failed_sends: Vec<FailedSend>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub claims: Vec<crate::once::Claim>,
     /// Ids of received transfers, so a sender that missed our confirmation
     /// does not deliver twice.
-    #[serde(default)]
-    pub completed: VecDeque<String>,
+    #[serde(
+        default,
+        deserialize_with = "read_receipts",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    completed: Receipts,
     #[serde(default)]
     pub vapid_pkcs8: Option<String>,
     #[serde(default)]
@@ -224,9 +276,6 @@ pub struct State {
     pub revocations: Vec<Revocation>,
     #[serde(default)]
     pub features: Features,
-    /// What we last told the others that we take.
-    #[serde(default)]
-    pub receives: Option<BTreeSet<String>>,
 }
 
 impl Default for State {
@@ -293,9 +342,7 @@ impl Store {
     /// Adds a peer, or replaces what we knew about it.
     pub fn put_peer(&mut self, id: EndpointId, device: DeviceInfo) -> Peer {
         let version = PeerVersion::from_greeting(device.version.as_deref());
-        let private_clipboard = device.private_clipboard;
         let mut record = self.state.record(id, device);
-        record.private_clipboard = private_clipboard;
         record.version = version;
         if let Some(old) = self.peer(&id) {
             record.share = old.share;
@@ -326,11 +373,31 @@ impl Store {
             .filter(move |p| wakeable && !p.informed)
     }
 
-    pub fn complete(&mut self, id: &str) {
-        self.state.completed.push_back(id.to_owned());
-        while self.state.completed.len() > REMEMBER_COMPLETED {
-            self.state.completed.pop_front();
-        }
+    pub fn completed(&self, name: &str) -> impl DoubleEndedIterator<Item = &String> {
+        self.state.completed.get(name).into_iter().flatten()
+    }
+
+    /// Return the displaced receipt so a failed inbox save can be rolled back.
+    pub fn complete(&mut self, name: &str, id: &str) -> Option<(String, String)> {
+        let all = &mut self.state.completed;
+        let removed = evict_receipt(all, name);
+        all.entry(name.into()).or_default().push_back(id.into());
+        removed
+    }
+
+    pub fn complete_and_save(&mut self, name: &str, id: &str) -> Result<()> {
+        let removed = self.complete(name, id);
+        self.save().inspect_err(|_| {
+            let all = &mut self.state.completed;
+            let ids = all.get_mut(name).unwrap();
+            ids.pop_back();
+            if ids.is_empty() {
+                all.remove(name);
+            }
+            if let Some((other, id)) = removed {
+                all.entry(other).or_default().push_front(id);
+            }
+        })
     }
 
     pub fn vapid(&mut self) -> Result<String> {
@@ -375,4 +442,111 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
     file.sync_all()?;
     std::fs::rename(&tmp, path)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frequent_updates_only_rotate_their_own_receipts() {
+        let home = tempfile::tempdir().unwrap();
+        let mut store = Store::open(home.path()).unwrap();
+        let quiet = [
+            content::FILE,
+            content::TEXT,
+            content::NOTIFICATION_ACTION,
+            "notes",
+        ];
+        for name in quiet {
+            store.complete(name, "first");
+        }
+        for i in 0..=RECEIPTS_PER_NAME {
+            store.complete("progress", &i.to_string());
+        }
+        store.save().unwrap();
+        let reopened = Store::open(home.path()).unwrap();
+        assert_eq!(reopened.state.completed, store.state.completed);
+        for name in quiet {
+            assert!(reopened.completed(name).eq(["first"]));
+        }
+        assert_eq!(reopened.completed("progress").count(), RECEIPTS_PER_NAME);
+        assert!(
+            reopened
+                .completed("progress")
+                .next()
+                .is_some_and(|id| id == "1")
+        );
+    }
+
+    #[test]
+    fn changing_names_still_bounds_the_total_and_discards_empty_buckets() {
+        let home = tempfile::tempdir().unwrap();
+        let mut store = Store::open(home.path()).unwrap();
+        for i in 0..RECEIPTS_PER_NAME {
+            store.complete("progress", &i.to_string());
+        }
+        for i in RECEIPTS_PER_NAME..=MAX_RECEIPTS {
+            store.complete(&format!("reader-{i}"), "first");
+        }
+        assert!(
+            store
+                .completed("progress")
+                .next()
+                .is_some_and(|id| id == "1")
+        );
+        for i in 0..MAX_RECEIPTS {
+            store.complete(&format!("other-{i}"), "first");
+        }
+        let all = &store.state.completed;
+        assert_eq!(all.values().map(VecDeque::len).sum::<usize>(), MAX_RECEIPTS);
+        assert!(all.values().all(|ids| !ids.is_empty()));
+    }
+
+    #[test]
+    fn a_failed_save_restores_any_receipt_it_displaced() {
+        let home = tempfile::tempdir().unwrap();
+        let mut store = Store::open(home.path()).unwrap();
+        for i in 0..MAX_RECEIPTS {
+            store.complete(&format!("group-{}", i / RECEIPTS_PER_NAME), &i.to_string());
+        }
+        let before = store.state.completed.clone();
+        store.path = home.path().join("missing/state.json");
+        for name in ["group-0", "new"] {
+            assert!(store.complete_and_save(name, "next").is_err());
+            assert_eq!(store.state.completed, before);
+        }
+    }
+
+    #[test]
+    fn old_receipts_survive_the_first_save_and_restart() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(
+            home.path().join("state.json"),
+            br#"{"completed":["peer-id","once:peer:id","action-peer-button","data:peer:file:id","data:peer:progress:id:hash"]}"#,
+        ).unwrap();
+        let store = Store::open(home.path()).unwrap();
+        store.save().unwrap();
+        let store = Store::open(home.path()).unwrap();
+        assert!(store.completed(content::FILE).eq([
+            "peer-id",
+            "once:peer:id",
+            "data:peer:file:id"
+        ]));
+        assert!(
+            store
+                .completed(content::TEXT)
+                .eq(["peer-id", "once:peer:id"])
+        );
+        assert!(
+            store
+                .completed(content::NOTIFICATION_ACTION)
+                .eq(["action-peer-button"])
+        );
+        assert!(
+            store
+                .completed("progress")
+                .eq(["data:peer:progress:id:hash"])
+        );
+    }
 }

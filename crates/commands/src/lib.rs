@@ -129,7 +129,7 @@ pub fn run(args: Args, client: &dyn CliClient) -> Result<String> {
             files,
             background,
         } => {
-            let ids = targets(&client.devices()?, to)?;
+            let ids = targets(&client.devices()?, to, "file")?;
             send(client, ids, files, None, None, background, json)
         }
         Command::Text {
@@ -137,7 +137,7 @@ pub fn run(args: Args, client: &dyn CliClient) -> Result<String> {
             text,
             background,
         } => {
-            let ids = targets(&client.devices()?, to)?;
+            let ids = targets(&client.devices()?, to, "text")?;
             send(client, ids, vec![], text, None, background, json)
         }
         Command::SendOnce {
@@ -164,6 +164,7 @@ pub fn run(args: Args, client: &dyn CliClient) -> Result<String> {
                     device,
                     all: everyone,
                 },
+                "clipboard",
             )?;
             client.push_clipboard(input(text)?, ids, everyone)?;
             Ok("Clipboard sent".into())
@@ -332,17 +333,31 @@ fn pick<'a>(devices: &'a [CliDevice], label: Option<&str>) -> Result<&'a CliDevi
     }
 }
 
-fn targets(devices: &[CliDevice], to: Targets) -> Result<Vec<String>> {
+fn targets(devices: &[CliDevice], to: Targets, capability: &str) -> Result<Vec<String>> {
+    let takes = |d: &CliDevice| d.receives.iter().any(|name| name == capability);
     if to.all {
         ensure!(!devices.is_empty(), NO_DEVICES);
-        return Ok(devices.iter().map(|d| d.id.clone()).collect());
+        let ids: Vec<_> = devices
+            .iter()
+            .filter(|d| takes(d))
+            .map(|d| d.id.clone())
+            .collect();
+        ensure!(!ids.is_empty(), "No paired device accepts this right now.");
+        return Ok(ids);
     }
+    // Resolve names against every peer. Filtering first could redirect an
+    // explicit request to a different device with a similar name.
+    let select = |label: Option<&str>| -> Result<&CliDevice> {
+        let d = pick(devices, label)?;
+        ensure!(takes(d), "{} doesn’t accept this right now.", d.name);
+        Ok(d)
+    };
     if to.device.is_empty() {
-        return Ok(vec![pick(devices, None)?.id.clone()]);
+        return Ok(vec![select(None)?.id.clone()]);
     }
     let mut ids = Vec::new();
     for label in to.device {
-        let d = pick(devices, Some(&label))?;
+        let d = select(Some(&label))?;
         if !ids.contains(&d.id) {
             ids.push(d.id.clone())
         }
@@ -475,6 +490,7 @@ mod tests {
             kind: "phone".into(),
             connected: false,
             version_note: String::new(),
+            receives: vec!["file".into(), "text".into()],
             battery: None,
             ring: None,
         }
@@ -489,9 +505,40 @@ mod tests {
                 device: vec!["phONE".into(), "1".into(), "old".into()],
                 all: false,
             },
+            "text",
         )
         .unwrap();
         assert_eq!(selected, ["1", "2"]);
+    }
+
+    #[test]
+    fn all_only_sends_to_devices_accepting_the_requested_content() {
+        let mut reader = device("1", "Reader");
+        reader.receives = vec!["org.example.progress".into()];
+        let mut notes = device("2", "Notes");
+        notes.receives = vec!["text".into(), "clipboard".into()];
+        let devices = [reader, notes, device("3", "Laptop")];
+        let all = || Targets {
+            device: vec![],
+            all: true,
+        };
+        assert_eq!(targets(&devices, all(), "file").unwrap(), ["3"]);
+        assert_eq!(targets(&devices, all(), "text").unwrap(), ["2", "3"]);
+        assert_eq!(targets(&devices, all(), "clipboard").unwrap(), ["2"]);
+        assert!(targets(&devices[..1], all(), "text").is_err());
+    }
+
+    #[test]
+    fn an_explicit_target_is_never_skipped_or_substituted() {
+        let mut reader = device("1", "Reader");
+        reader.receives.clear();
+        let devices = [reader, device("2", "Reader Pro")];
+        let to = Targets {
+            device: vec!["2".into(), "Reader".into()],
+            all: false,
+        };
+        let error = targets(&devices, to, "file").unwrap_err();
+        assert!(error.to_string().contains("Reader doesn’t accept"));
     }
 
     #[test]
@@ -506,8 +553,9 @@ mod tests {
                 &[],
                 Targets {
                     device: vec![],
-                    all: true
-                }
+                    all: true,
+                },
+                "file",
             )
             .is_err()
         );

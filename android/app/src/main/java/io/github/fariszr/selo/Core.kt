@@ -616,30 +616,15 @@ class Core(context: Context) {
         }
     }
 
-    fun sendFiles(deviceId: String, files: List<OpenFile>, deviceName: String? = null) {
-        sendFilesTo(listOf(deviceId), files, deviceName ?: cachedDeviceName(deviceId))
-    }
-
-    fun sendFilesMany(deviceIds: List<String>, files: List<OpenFile>) {
-        sendFilesTo(deviceIds, files, null)
-    }
-
-    fun sendText(deviceId: String, text: String, deviceName: String? = null) {
-        sendTextTo(listOf(deviceId), text, deviceName ?: cachedDeviceName(deviceId))
-    }
-
-    fun sendTextMany(deviceIds: List<String>, text: String) {
-        sendTextTo(deviceIds, text, null)
-    }
-
-    private fun sendFilesTo(deviceIds: List<String>, files: List<OpenFile>, targetName: String?) {
+    fun sendFiles(devices: List<Device>, files: List<OpenFile>) {
+        val deviceIds = devices.map { it.id }
         if (files.isEmpty()) return
         if (deviceIds.isEmpty()) {
             closeOpenFiles(files)
             return
         }
         var handedOff = false
-        sendTransfers("sendFiles", deviceIds, targetName, onFailure = {
+        sendTransfers("sendFiles", deviceIds, devices.singleOrNull()?.name, onFailure = {
             if (!handedOff) closeOpenFiles(files)
         }) { selo ->
             handedOff = true
@@ -647,9 +632,10 @@ class Core(context: Context) {
         }
     }
 
-    private fun sendTextTo(deviceIds: List<String>, text: String, targetName: String?) {
-        if (text.isEmpty() || deviceIds.isEmpty()) return
-        sendTransfers("sendText", deviceIds, targetName) { selo ->
+    fun sendText(devices: List<Device>, text: String) {
+        if (text.isEmpty() || devices.isEmpty()) return
+        val deviceIds = devices.map { it.id }
+        sendTransfers("sendText", deviceIds, devices.singleOrNull()?.name) { selo ->
             selo.sendTextMany(deviceIds, text)
         }
     }
@@ -779,13 +765,16 @@ class Core(context: Context) {
     }
 
     fun dismissNotificationFromPhone(id: String, deviceIds: List<String>) {
+        val targets = cachedDevices().filter { it.id in deviceIds && "notification_dismiss" in it.receives }
+        if (targets.isEmpty()) return
         sendEventBurst("dismiss") { selo ->
-            deviceIds.forEach { selo.dismissNotification(it, id) }
+            targets.forEach { selo.dismissNotification(it.id, id) }
         }
     }
 
     /** Dismisses a notification on the device it came from. */
     fun dismissRemoteNotification(deviceId: String, id: String, onDone: () -> Unit = {}) {
+        if (cachedDevices().none { it.id == deviceId && "notification_dismiss" in it.receives }) return onDone()
         sendEventBurst("dismiss-remote", onDone = onDone) { it.dismissNotification(deviceId, id) }
     }
 
@@ -820,13 +809,9 @@ class Core(context: Context) {
     /** Whether the others can make this device ring. */
     fun setRingable(enabled: Boolean) {
         Ringer.setEnabled(appContext, enabled)
-        scope.launch {
-            // One at a time and always the latest choice, so quick taps cannot swap places.
-            featuresMutex.withLock {
-                val current = Ringer.enabled(appContext)
-                runCatching { withEngine("set-ringable") { it.setReceivable(listOf("ring"), current) } }
-                    .onFailure { Log.e(TAG, "setRingable failed", it) }
-            }
+        // A stopped engine will read the preference in receivable() on startup.
+        scope.launch(lifecycleDispatcher) {
+            engine?.setReceivable(listOf("ring"), Ringer.enabled(appContext))
         }
     }
 
@@ -1150,10 +1135,10 @@ class Core(context: Context) {
     }
 
     companion object {
-        /** What a device can make use of as long as the engine has not told otherwise. */
-        val BASIC_CONTENT = listOf("file", "text", "clipboard", "notification", "call")
-        /** What this app can make use of. Others send only this. */
-        val CONTENT = BASIC_CONTENT + "clipboard_image" + "battery"
+        val CONTENT = listOf(
+            "file", "text", "clipboard", "clipboard_image", "notification",
+            "notification_dismiss", "call", "battery", "ringing",
+        )
 
         private val nativeInitialized = AtomicBoolean(false)
 
@@ -1226,7 +1211,7 @@ class Core(context: Context) {
                                     notifications = obj.optBoolean("shareNotifications", true),
                                     calls = obj.optBoolean("shareCalls", true),
                                 ),
-                                receives = obj.optString("receives", BASIC_CONTENT.joinToString(" ")).split(' '),
+                                receives = obj.optString("receives", "").split(' ').filter { it.isNotEmpty() },
                             )
                         )
                     }

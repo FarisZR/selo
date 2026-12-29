@@ -84,7 +84,7 @@ class SeloMenuProvider(GObject.GObject, Nautilus.MenuProvider):
             IFACE_NAME,
             "ListDevices",
             None,
-            GLib.VariantType.new("(a(sssb))"),
+            GLib.VariantType.new("(a(sssbas))"),
             Gio.DBusCallFlags.NO_AUTO_START,
             -1,
             cancellable,
@@ -96,8 +96,10 @@ class SeloMenuProvider(GObject.GObject, Nautilus.MenuProvider):
             reply = connection.call_finish(result)
         except GLib.Error:
             return
-        rows = reply.unpack()[0]
-        self._devices = [(dev_id, name) for dev_id, name, _kind, _connected in rows]
+        self._devices = [
+            (dev_id, name) for dev_id, name, _kind, _connected, receives in reply.unpack()[0]
+            if "file" in receives
+        ]
 
     def _send(self, device_id, uris):
         self._call_send("Send", GLib.Variant("(sas)", (device_id, uris)), "(s)")

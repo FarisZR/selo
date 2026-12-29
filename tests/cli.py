@@ -85,6 +85,8 @@ def check(root):
 
             peer, = json.loads(send("devices", "--json"))
             assert peer["name"] == "Phone"
+            assert {"file", "text", "clipboard"} <= set(peer["receives"])
+            assert "ring" not in peer["receives"]
             receipt = json.loads(send("text", "-d", peer["id"], "-d", "ph", "--json", data=b"Private text"))
             assert receipt["status"] == "done" and len(receipt["ids"]) == 1
             refused = subprocess.run([BINARY, "ring", "Phone"], env=laptop, capture_output=True, text=True, timeout=30)
