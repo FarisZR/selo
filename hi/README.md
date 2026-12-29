@@ -15,6 +15,15 @@ Device names, file names and messages are sample data. Select an image to view i
 [![Linux settings](linux-settings.png)](linux-settings.png)
 
 
+## macOS
+
+[![macOS send](macos-send.png)](macos-send.png)
+
+[![macOS once](macos-once.png)](macos-once.png)
+
+[![macOS pairing](macos-pairing.png)](macos-pairing.png)
+
+
 ## Windows
 
 [![Windows devices](windows-devices.png)](windows-devices.png)
