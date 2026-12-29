@@ -27,14 +27,9 @@ function showSelection() {
     for (const button of list.children) {
         button.setAttribute('aria-pressed', button.value === selected);
     }
-    const apple = selected === 'mac' || selected === 'iphone';
-    byId('sender').textContent = apple ? 'Selo for iOS' : 'Selo for Android';
-    byId('recipient').textContent = apple ? 'Selo for macOS' :
-        selected === 'linux' ? 'Selo for Linux' : 'Selo for Windows';
     switch (selected) {
         case 'windows':
-            if (byId('exe').hidden) suggest('Windows install guide', '#windows', 'Windows installer coming soon.');
-            else suggest('Download for Windows', byId('exe').href);
+            suggest('Download for Windows', byId('exe').href);
             break;
         case 'linux':
             suggest('Install on Linux', '#linux');
@@ -116,7 +111,6 @@ function showDownloads(files) {
         byId('play').hidden = byId('play-ready').hidden = false;
         byId('play-status').hidden = byId('apk-label').hidden = true;
     }
-    if (!byId('exe').hidden) byId('windows-copy').textContent = 'Run the installer on your Windows PC.';
     showSelection();
 }
 

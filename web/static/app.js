@@ -220,9 +220,6 @@ function closeReceiver() {
 }
 
 const homeTitle = document.title;
-for (const link of document.querySelectorAll('.secure, #relay-info')) {
-    link.onclick = () => { $('#routes input[value="browser"]').checked = true; };
-}
 
 function navigate() {
     const receive = location.hash === '#receive';
@@ -230,8 +227,6 @@ function navigate() {
     if (receive !== $('#receiver').hidden) return;
     $('#welcome').hidden = $('#open-receiver').hidden = receive;
     $('#receiver').hidden = $('#back-home').hidden = $('#how').hidden = !receive;
-    $('nav a').setAttribute('href', receive ? '#how' : '#about');
-    $('#routes input[value=' + (receive ? 'browser' : 'direct') + ']').checked = true;
     document.title = receive ? 'Selo · Receive files' : homeTitle;
     $('#main').focus({ preventScroll: true });
     if (receive) openReceiver();

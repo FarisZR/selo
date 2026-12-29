@@ -1,10 +1,12 @@
 # Selo Web
 
-[getselo.app](https://getselo.app/) suggests an installer for the current
-device. **Other devices** switches the download and the example in the
-encryption diagram. The picker takes its order, icons and beta labels
-from the installation guides. macOS and iOS stay in beta even after
-their installers ship.
+[getselo.app](https://getselo.app/) is Selo's landing page. It shows the
+apps and what paired devices do together, and suggests an installer for the
+current device. **Other devices** switches the download. The picker takes its
+order, icons and beta labels from the installation guides. macOS and iOS
+stay in beta even after their installers ship.
+
+It can also receive files, for a computer without Selo.
 
 Choose **Receive files** or visit [the receiver](https://getselo.app/#receive)
 to start a one-time transfer. Opening the homepage alone never starts a
@@ -44,15 +46,13 @@ files in the output so that the download list runs on Cloudflare.
 Only `/downloads.json` runs a Pages Function. It checks the latest public
 GitHub release and the Google Play listing, then caches the result for
 15 minutes. Browser-side detection picks the matching button. Keep the
-fallback signed APK link in `static/index.html` current for static hosts
+fallback APK and EXE links in `static/index.html` current for static hosts
 and release lookup failures. Update the filenames in `static/_worker.js`
 if packaging changes. Test the Share extension with the first iPhone IPA
 before removing the preview notice.
 
 ## Screenshots and artwork
 
-`static/lake.svg` is a five-colour vector trace of the original lake
-illustration. The mesh shows it as a sample document on the iPad.
 The hero uses the Android and Mac captures with a sample PDF transfer,
 message and notifications drawn over them. Everything on a screen is
 sized in that device's own points (`--pt` for the Mac, `--dp` for the phone),
@@ -61,16 +61,21 @@ so it stays in proportion. The notifications use the apps' real wording.
 entirely in CSS. It never reads the clipboard or starts a transfer. Pause
 it with the control between the devices, or use reduced motion for a still view.
 
-The device frames and transfer paths are CSS and SVG. Select a transfer
-example to trace it. The Linux section switches between GNOME and KDE
-Plasma. Both controls work without JavaScript.
+Every screenshot shows the real app with demo data:
 
-The build copies the Android and GNOME images from `docs/assets`.
-The KDE screenshot is from `docs/assets/kde-plasma.png` at `f755b38`.
-The iPhone screens are `Devices.png` and `OneTime.png` from the iOS
-simulator at `0338c91`. The Mac screen is `transfers.png` from the
-macOS 26 screenshot run at `9c16e43`. Use demo data for new captures.
-`static/mesh.png` is the 1200 × 630 link preview of the device group.
+- `android-devices.webp` and `android-ringing.webp`: v0.9.0 on an Android 16
+  emulator, paired with three `selo` daemons
+- `iphone-devices.webp` and `sharing.webp`: the iOS simulator screenshot run
+- `mac-*.webp`: `transfers.png` from `macos/screenshots.sh`, once on a drawn
+  wallpaper. The hero uses an older `mac-transfers.png`.
+- `windows-*.webp`, `call.webp` and `battery.webp`: v0.9.0 on a Windows
+  runner with sample devices
+- `linux-*.webp`: cropped from `docs/assets/linux-app.png` and
+  `docs/assets/gnome-extension.png`, with the captions removed
+
+Browsers keep images for four hours, so give a changed image a new name.
+`clients.png` is the 1200 × 630 link preview. The desktop switch works
+without JavaScript. The build copies the hero's Android image from `docs/assets`.
 
 The platform marks are served locally. See [icon credits](static/icons-credits.json)
 for sources and licenses. Product names and logos are trademarks of their owners.

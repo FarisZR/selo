@@ -9,7 +9,7 @@ mkdir -p "$out"
 wasm-bindgen --target web --no-typescript --out-dir "$out" \
     "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/selo_web.wasm"
 cp linux/data/icons/hicolor/scalable/apps/io.github.fariszr.Selo.svg "$out/selo.svg"
-cp docs/assets/gnome-extension.png docs/assets/android-home.png "$out/"
+cp docs/assets/android-home.png "$out/"
 cp web/static/* "$out/"
 
 # Browsers can keep Pages assets for four hours after the HTML has changed.
