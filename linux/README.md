@@ -6,7 +6,7 @@ On x86-64 or ARM64 Linux with a systemd user session, curl, Bash and
 [Flatpak](https://flatpak.org/setup/), run this as your regular user.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/FarisZR/selo/main/linux/setup.sh | bash
+curl -fsSL https://getselo.app/install.sh | bash
 ```
 
 The [installer](setup.sh) verifies the CLI archive and Flatpak installer
@@ -23,7 +23,7 @@ from 0.9.0 or earlier.
 For the CLI and service alone, omit Flatpak and run
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/FarisZR/selo/main/linux/setup.sh | bash -s -- --cli
+curl -fsSL https://getselo.app/install.sh | bash -s -- --cli
 ```
 
 ## Homebrew and manual setup

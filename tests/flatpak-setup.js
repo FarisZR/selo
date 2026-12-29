@@ -66,7 +66,7 @@ async function checkSetup() {
     findCopyButton(win._mainStack.visible_child).emit('clicked');
     Gio._promisify(Gdk.Clipboard.prototype, 'read_text_async', 'read_text_finish');
     const commands = await win.get_clipboard().read_text_async(null);
-    if (commands !== 'curl -fsSL https://raw.githubusercontent.com/FarisZR/selo/main/linux/setup.sh | bash -s -- --cli')
+    if (commands !== 'curl -fsSL https://getselo.app/install.sh | bash -s -- --cli')
         throw new Error('Incorrect service installation command');
 
     // Signal the host test to start the real daemon. No manual refresh.

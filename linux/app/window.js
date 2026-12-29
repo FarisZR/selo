@@ -12,7 +12,7 @@ import {QrCodeWidget} from './qr.js';
 
 Gio._promisify(Gio.OutputStream.prototype, 'splice_async');
 
-const INSTALL_COMMANDS = 'curl -fsSL https://raw.githubusercontent.com/FarisZR/selo/main/linux/setup.sh | bash -s -- --cli';
+const INSTALL_COMMANDS = 'curl -fsSL https://getselo.app/install.sh | bash -s -- --cli';
 
 // Read the app's own version from the source tree or installed package,
 // even if the host service is stopped or has a different version.

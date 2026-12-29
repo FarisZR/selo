@@ -7,6 +7,11 @@ const releases = 'https://github.com/FarisZR/selo/releases';
 const play = 'https://play.google.com/store/apps/details?id=io.github.fariszr.selo';
 const page = readFileSync('web/static/index.html', 'utf8');
 
+test('the Linux command and the script link use the same public installer', () => {
+    assert.ok(page.includes('curl -fsSL https://getselo.app/install.sh | bash'));
+    assert.ok(page.includes('href="/install.sh"'));
+});
+
 async function downloads(t, files, listed) {
     const tag = 'v1.2.3';
     const html = files.map(file => `<a href="/FarisZR/selo/releases/download/${tag}/${file}">`).join('');

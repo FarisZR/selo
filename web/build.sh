@@ -11,7 +11,17 @@ wasm-bindgen --target web --no-typescript --out-dir "$out" \
 cp linux/data/icons/hicolor/scalable/apps/io.github.fariszr.Selo.svg "$out/selo.svg"
 cp store-assets/google-play/en-US/images/featureGraphic.png "$out/selo-banner.png"
 cp docs/assets/android-home.png "$out/"
+cp linux/setup.sh "$out/install.sh"
 cp -R web/static/. "$out/"
+
+# A branch deployment can go live before its installation guides reach main.
+if [ -n "${CF_PAGES_COMMIT_SHA:-}" ] && [ "${CF_PAGES_BRANCH:-}" != main ]; then
+    for file in "$out/index.html" "$out/llms.txt"; do
+        sed "s|github.com/FarisZR/selo/blob/main/|github.com/FarisZR/selo/blob/$CF_PAGES_COMMIT_SHA/|g" \
+            "$file" > "$file.tmp"
+        mv "$file.tmp" "$file"
+    done
+fi
 
 # Browsers can keep Pages assets for four hours after the HTML has changed.
 # Give each build matching URLs, including the receiver's lazy imports.

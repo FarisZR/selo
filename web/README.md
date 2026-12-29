@@ -45,6 +45,10 @@ the tools missing from Cloudflare's build image. A push to `main` that changes
 pull request. Update the wasm-bindgen version and checksum in `web/pages.sh`
 when `web/Cargo.lock` changes it.
 
+The build copies [the Linux installer](../linux/setup.sh) to
+[getselo.app/install.sh](https://getselo.app/install.sh). Redeploy Pages
+when the script changes. Branch builds link to the guides at their commit.
+
 Only `/downloads.json` runs a Pages Function. It checks the latest public
 GitHub release and the Google Play listing, then caches the result for
 15 minutes. The APK stays available when Play goes live. Static hosts and

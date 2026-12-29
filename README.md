@@ -32,7 +32,7 @@ With [Flatpak](https://flatpak.org/setup/) and a systemd user session, run
 the [installer](linux/setup.sh) as your regular user.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/FarisZR/selo/main/linux/setup.sh | bash
+curl -fsSL https://getselo.app/install.sh | bash
 ```
 
 ## Send your first file

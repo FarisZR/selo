@@ -101,6 +101,10 @@ document.addEventListener('focusin', dismiss);
 addEventListener('resize', () => { if (!list.hidden) setOpen(true); });
 
 function showDownloads(files) {
+    if (files.tag && !files.zip && !files.dmg)
+        byId('mac-fallback').textContent = 'The Mac beta is coming soon.';
+    if (files.tag && !files.ipa)
+        byId('ipa-status').textContent = 'The iPhone and iPad beta is coming soon.';
     // Prefer a notarized disk image if one has been published for this release.
     const mac = files.dmg ? 'dmg' : 'zip';
     for (const id of ['apk', mac, 'ipa', 'exe']) {
