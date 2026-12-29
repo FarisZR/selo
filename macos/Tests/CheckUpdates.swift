@@ -50,6 +50,16 @@ struct Remote {
         let client = Client(), updates = Updates(), item = SUAppcastItem()
         updates.start(client)
         let updater = updates.updater
+        let settings = UpdateSettings(updates: updates)
+        precondition(settings.automatic.wrappedValue && settings.install.wrappedValue)
+        updater.automaticallyDownloadsUpdates = false
+        precondition(!settings.install.wrappedValue, "Sparkle changed the download preference")
+        updater.automaticallyChecksForUpdates = false
+        precondition(!settings.automatic.wrappedValue)
+        settings.automatic.wrappedValue = true
+        settings.install.wrappedValue = true
+        precondition(updater.automaticallyChecksForUpdates && updater.automaticallyDownloadsUpdates)
+
         var installs = 0
         func request() {
             precondition(updates.updater(updater, shouldPostponeRelaunchForUpdate: item) { installs += 1 })
