@@ -46,6 +46,15 @@ final class Agent: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
         }
         service.battery = BatteryWatch(service.engine)
         service.battery?.update()
+        // The agent stays reachable even when the window and menu bar have quit.
+        let wake = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { _ in
+            DispatchQueue.global(qos: .utility).async {
+                service.engine.networkChanged()
+                service.engine.announceReady()
+            }
+        }
         listener.resume()
         service.engine.announceReady()
         service.engine.setPeerWatch(enabled: true, persistent: true)
@@ -55,7 +64,8 @@ final class Agent: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
         let termination = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
         termination.setEventHandler { service.engine.stop(); exit(0) }
         termination.resume()
-        withExtendedLifetime((listener, termination, service)) { dispatchMain() }
+        // Workspace notifications need a running main run loop.
+        withExtendedLifetime((listener, termination, service, wake)) { CFRunLoopRun() }
     }
 
     func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
