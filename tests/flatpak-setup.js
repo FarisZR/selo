@@ -3,6 +3,7 @@ import Gdk from 'gi://Gdk?version=4.0';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk?version=4.0';
+import {SeloClient} from 'file:///app/share/selo-app/bus.js';
 import {SeloWindow} from 'file:///app/share/selo-app/window.js';
 
 const app = new Adw.Application({
@@ -42,14 +43,31 @@ function findCopyButton(widget) {
 }
 
 async function checkSetup() {
+    // The Flatpak can update before a package manager upgrades the host service.
+    const older = new SeloClient({});
+    older._daemonOwner = ':1.23';
+    let attempts = 0;
+    older._call = async (_iface, method, _args, type) => {
+        if (method === 'ListDevices') {
+            if (++attempts === 1)
+                throw new GLib.Error(Gio.IOErrorEnum, Gio.IOErrorEnum.TIMED_OUT, 'Starting');
+            return new GLib.Variant('(a(sssb))', [[['abc', 'Phone', 'phone', true]]]);
+        }
+        const values = method === 'DeviceReceives' ? {abc: ['text']} : {};
+        return new GLib.Variant(type.dup_string(), [values]);
+    };
+    const [device] = await older.listDevices();
+    if (device.receives.join() !== 'text')
+        throw new Error('Expected the receive list from the v0.9 service');
+
     await waitForPage('setup');
     if (win.visible_dialog || win.lookup_action('pair').enabled)
         throw new Error('A transfer or pairing action bypassed setup');
     findCopyButton(win._mainStack.visible_child).emit('clicked');
     Gio._promisify(Gdk.Clipboard.prototype, 'read_text_async', 'read_text_finish');
     const commands = await win.get_clipboard().read_text_async(null);
-    if (commands !== 'brew tap fariszr/tap\nbrew trust --cask fariszr/tap/selo\nbrew install --cask fariszr/tap/selo')
-        throw new Error('Incorrect Homebrew commands');
+    if (commands !== 'curl -fsSL https://raw.githubusercontent.com/FarisZR/selo/main/linux/setup.sh | bash -s -- --cli')
+        throw new Error('Incorrect service installation command');
 
     // Signal the host test to start the real daemon. No manual refresh.
     Gio.bus_own_name(Gio.BusType.SESSION, app.application_id + '.SetupTest',

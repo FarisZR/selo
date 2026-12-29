@@ -4,6 +4,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Gtk from 'gi://Gtk?version=4.0';
+import Pango from 'gi://Pango';
 
 import {tr} from './i18n.js';
 import {cleanBusError, SeloClient} from './bus.js';
@@ -11,9 +12,7 @@ import {QrCodeWidget} from './qr.js';
 
 Gio._promisify(Gio.OutputStream.prototype, 'splice_async');
 
-const INSTALL_COMMANDS = `brew tap fariszr/tap
-brew trust --cask fariszr/tap/selo
-brew install --cask fariszr/tap/selo`;
+const INSTALL_COMMANDS = 'curl -fsSL https://raw.githubusercontent.com/FarisZR/selo/main/linux/setup.sh | bash -s -- --cli';
 
 // Read the app's own version from the source tree or installed package,
 // even if the host service is stopped or has a different version.
@@ -449,7 +448,7 @@ class SeloWindow extends Adw.ApplicationWindow {
             icon_name: 'io.github.fariszr.Selo',
             title: tr('Set up Selo'),
             description: tr('Selo needs a background service to send and receive files. Run these {0} commands in a terminal to install it.',
-                '<a href="https://brew.sh/">Homebrew</a>'),
+                'Bash'),
         });
         const box = new Gtk.Box({
             orientation: Gtk.Orientation.VERTICAL,
@@ -460,6 +459,7 @@ class SeloWindow extends Adw.ApplicationWindow {
             label: INSTALL_COMMANDS,
             selectable: true,
             wrap: true,
+            wrap_mode: Pango.WrapMode.WORD_CHAR,
             xalign: 0,
             css_classes: ['monospace', 'card', 'selo-install-commands'],
         });
@@ -484,7 +484,7 @@ class SeloWindow extends Adw.ApplicationWindow {
         box.append(actions);
         box.append(new Gtk.Label({
             label: tr('Selo will connect automatically.') + '\n' +
-                '<a href="https://github.com/FarisZR/selo#install-on-linux">' + tr('Installation guide') + '</a>',
+                '<a href="https://github.com/FarisZR/selo/blob/main/linux/README.md">' + tr('Installation guide') + '</a>',
             use_markup: true,
             wrap: true,
             justify: Gtk.Justification.CENTER,
@@ -1797,7 +1797,7 @@ class SeloWindow extends Adw.ApplicationWindow {
             application_icon: 'io.github.fariszr.Selo',
             version: APP_VERSION || this._daemonVersion || '',
             developer_name: 'FarisZR',
-            website: 'https://github.com/FarisZR/selo',
+            website: 'https://getselo.app/',
             issue_url: 'https://github.com/FarisZR/selo/issues',
             license_type: Gtk.License.MIT_X11,
         });

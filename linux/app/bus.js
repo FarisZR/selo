@@ -206,12 +206,12 @@ export class SeloClient {
     }
 
     async listDevices() {
-        const reply = await this._call(
-            IFACE_NAME,
-            'ListDevices',
-            null,
-            new GLib.VariantType('(a(sssbas))')
-        );
+        // The daemon can acquire its bus name before its first read is served.
+        const reply = await this._call(IFACE_NAME, 'ListDevices', null, null, 2000).catch(err => {
+            if (!this._daemonOwner || !err.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.TIMED_OUT))
+                throw err;
+            return this._call(IFACE_NAME, 'ListDevices', null, null);
+        });
         const [rows] = reply.deepUnpack();
         const optional = async (method, type) => {
             try {
@@ -224,6 +224,9 @@ export class SeloClient {
                 return {};
             }
         };
+        // The v0.9 service returns the receive lists separately.
+        const previous = reply.get_type_string() === '(a(sssb))'
+            ? await optional('DeviceReceives', '(a{sas})') : {};
         const notes = await optional('DeviceVersionNotes', '(a{ss})');
         const batteries = await optional('DeviceBatteries', '(a{s(yb)})');
         const rings = await optional('DeviceRings', '(a{s(bbs)})');
@@ -233,7 +236,7 @@ export class SeloClient {
             kind,
             connected,
             versionNote: notes[id] ?? '',
-            receives,
+            receives: receives ?? previous[id] ?? [],
             battery: batteries[id],
             ring: rings[id],
         }));
