@@ -1430,7 +1430,10 @@ async fn a_receive_list_change_never_dials_an_offline_peer() {
     tokio::time::sleep(QUIET).await;
     assert!(away(&laptop));
     assert!(!takes("org.example.todo"));
-    laptop.engine.send_text(phone.id(), "back".into()).unwrap();
+    let id = laptop.engine.send_text(phone.id(), "back".into()).unwrap();
+    laptop
+        .until_transfer(|t| t.id == id && t.phase == Phase::Done)
+        .await;
     eventually("the next delivery updates both names", || {
         takes("org.example.todo") && takes("progress")
     })

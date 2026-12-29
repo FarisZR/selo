@@ -50,12 +50,17 @@ async fn share(reader: &Engine, laptop: &Engine, root: &Path) -> Result<()> {
     // Delivery succeeded. The laptop can process its inbox later.
     let item = laptop.next_data().await.context("Laptop stopped")?;
     ensure!(item.peer == reader.id() && item.capability == PROGRESS);
-    let DataBody::Bytes(bytes) = item.payload else {
-        anyhow::bail!("Expected inline progress")
+    let saved: Progress = match item.payload {
+        DataBody::Bytes(bytes) => serde_json::from_slice(&bytes)?,
+        DataBody::File(path) => {
+            serde_json::from_reader(std::io::BufReader::new(std::fs::File::open(path)?))?
+        }
     };
-    let saved: Progress = serde_json::from_slice(&bytes)?;
     ensure!(saved.chapter > 0 && !saved.book.is_empty());
-    std::fs::write(root.join("laptop/progress.json"), &bytes)?;
+    std::fs::write(
+        root.join("laptop/progress.json"),
+        serde_json::to_vec(&saved)?,
+    )?;
     laptop.acknowledge_data(item.peer, &item.capability, &item.id)?;
     println!("{} · chapter {}", saved.book, saved.chapter);
     Ok(())

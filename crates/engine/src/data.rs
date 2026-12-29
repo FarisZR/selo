@@ -252,18 +252,20 @@ impl Inner {
         self.config.data_dir.join("inbox")
     }
 
+    // A transfer can outlive a permission change or an unpairing.
+    fn accepts_data(&self, store: &crate::store::Store, peer: EndpointId, name: &str) -> bool {
+        store.peer(&peer).is_some()
+            && store.state.features.allow(name)
+            && self.receivable.lock().unwrap().contains(name)
+    }
+
     pub(crate) fn check_inbox(
         &self,
         store: &crate::store::Store,
         peer: EndpointId,
         data: &Data,
     ) -> Option<Msg> {
-        let names = self.receivable.lock().unwrap();
-        // Withdrawal and unpairing must win even if decoding already started.
-        if store.peer(&peer).is_none()
-            || !names.contains(&data.capability)
-            || !store.state.features.allow(&data.capability)
-        {
+        if !self.accepts_data(store, peer, &data.capability) {
             return Some(Msg::not_taken());
         }
         if let Some(response) = previous(store, peer, data) {
@@ -339,15 +341,13 @@ impl Inner {
             return refuse(&mut send).await;
         }
 
-        // Waiting for the sender to finish can outlive a permission change.
-        if self.store.lock().unwrap().peer(&peer).is_none() || !self.takes(&data.capability) {
+        if !self.accepts_data(&self.store.lock().unwrap(), peer, &data.capability) {
             return refuse(&mut send).await;
         }
 
-        // Every adapter decodes only after the common capability check.
         macro_rules! decode {
-            () => {
-                match serde_json::from_slice(&body) {
+            ($bytes:expr) => {
+                match serde_json::from_slice(&$bytes) {
                     Ok(value) => value,
                     Err(_) => return refuse(&mut send).await,
                 }
@@ -360,7 +360,7 @@ impl Inner {
                 content::FILE => {
                     let offer = Offer {
                         id: data.id,
-                        files: decode!(),
+                        files: decode!(body),
                         text: None,
                     };
                     let total = offer
@@ -373,7 +373,7 @@ impl Inner {
                     return self.receive(conn, send, recv, offer, None).await;
                 }
                 content::CLIPBOARD_IMAGE => {
-                    let image: proto::ClipboardImage = decode!();
+                    let image: proto::ClipboardImage = decode!(body);
                     if image.size != size {
                         return refuse(&mut send).await;
                     }
@@ -390,13 +390,39 @@ impl Inner {
         if let Some(response) = prior {
             return reply(&mut send, &response).await;
         }
+        // A typed handler may need the whole object. Only buffer a stream
+        // when that handler actually runs. Inbox bodies go straight to disk.
+        let object = async |send: &mut SendStream, recv: &mut RecvStream| {
+            let Some(size) = data.stream else {
+                return anyhow::Ok(Some(body));
+            };
+            if size > MAX_INLINE as u64 {
+                return Ok(None);
+            }
+            proto::write_msg(send, &Msg::Accept { offsets: vec![0] }).await?;
+            let read = recv.read_to_end(size as usize);
+            let Ok(Ok(bytes)) = tokio::time::timeout(REPLY_TIMEOUT, read).await else {
+                return Ok(None);
+            };
+            let valid = bytes.len() as u64 == size
+                && self.accepts_data(&self.store.lock().unwrap(), peer, name);
+            Ok(valid.then_some(bytes))
+        };
+        macro_rules! typed {
+            () => {
+                match object(&mut send, &mut recv).await? {
+                    Some(bytes) => decode!(bytes),
+                    None => return refuse(&mut send).await,
+                }
+            };
+        }
         match name {
             content::FILE | content::CLIPBOARD_IMAGE => return refuse(&mut send).await,
             content::TEXT => {
-                if data.stream.is_some() {
-                    return refuse(&mut send).await;
-                }
-                let Ok(text) = String::from_utf8(body) else {
+                let Some(text) = object(&mut send, &mut recv)
+                    .await?
+                    .and_then(|b| String::from_utf8(b).ok())
+                else {
                     return refuse(&mut send).await;
                 };
                 let offer = Offer {
@@ -406,34 +432,34 @@ impl Inner {
                 };
                 return self.receive(conn, send, recv, offer, None).await;
             }
-            content::CLIPBOARD => self.on_clipboard(peer, decode!(), data.replay),
-            content::NOTIFICATION => self.on_notification(peer, decode!()),
-            content::NOTIFICATION_DISMISS => self.on_dismiss(peer, decode!()),
+            content::CLIPBOARD => self.on_clipboard(peer, typed!(), data.replay),
+            content::NOTIFICATION => self.on_notification(peer, typed!()),
+            content::NOTIFICATION_DISMISS => self.on_dismiss(peer, typed!()),
             content::NOTIFICATION_ACTION => {
-                if let Err(reason) = self.on_action(peer, decode!()).await {
+                if let Err(reason) = self.on_action(peer, typed!()).await {
                     return reply(&mut send, &Msg::reject(reason)).await;
                 }
             }
-            content::CALL => self.on_call(peer, decode!()),
-            content::BATTERY => self.on_battery(peer, decode!()),
+            content::CALL => self.on_call(peer, typed!()),
+            content::BATTERY => self.on_battery(peer, typed!()),
             content::RING => {
                 let RingRequest {
                     id,
                     on,
                     timestamp_ms,
-                } = decode!();
+                } = typed!();
                 if !crate::ringing::is_current(on, timestamp_ms) {
                     return refuse(&mut send).await;
                 }
                 self.on_ring(peer, id, on);
             }
             content::RINGING => {
-                let RingReport { id, on, problem } = decode!();
+                let RingReport { id, on, problem } = typed!();
                 self.on_ringing(peer, id, on, problem);
             }
             _ => return self.receive_inbox(conn, send, recv, data).await,
         }
-        reply(&mut send, &Msg::Ack).await
+        reply(&mut send, &received(&data)).await
     }
 
     async fn receive_inbox(
@@ -509,6 +535,47 @@ mod tests {
         assert_eq!(typed.pending_data().len(), 1);
         a.shutdown().await;
         typed.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn a_typed_handler_accepts_the_same_schema_inline_and_streamed() {
+        let (a, b, _home) = crate::engine::tests::paired_engines(DeviceKind::Laptop).await;
+        for size in [INLINE_THRESHOLD, INLINE_THRESHOLD + 1] {
+            let text = "a".repeat(size);
+            a.send_live(b.id(), "text", text.as_bytes()).await.unwrap();
+            assert!(b.transfers().iter().any(|t| t.text.as_ref() == Some(&text)));
+        }
+        assert!(b.pending_data().is_empty());
+        a.shutdown().await;
+        b.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn streamed_bytes_require_exact_length_and_current_consent() {
+        let (a, b, _home) = crate::engine::tests::paired_engines(DeviceKind::Laptop).await;
+        b.set_receivable(&["progress"], true).unwrap();
+        let conn = a.inner.link(b.id(), false).await.unwrap();
+        for (id, body) in [("trailing", &b"abcd"[..]), ("withdrawn", &b"abc"[..])] {
+            let (mut send, mut recv) = conn.open_bi().await.unwrap();
+            let data = Msg::Data(Data::stream("progress", id.into(), 3));
+            proto::write_msg(&mut send, &data).await.unwrap();
+            assert!(
+                matches!(proto::read_msg(&mut recv).await, Ok(Msg::Accept{offsets}) if offsets == [0])
+            );
+            if id == "withdrawn" {
+                b.set_receivable(&["progress"], false).unwrap();
+            }
+            send.write_all(body).await.unwrap();
+            send.finish().unwrap();
+            assert!(matches!(
+                proto::read_msg(&mut recv).await,
+                Ok(Msg::Reject { .. })
+            ));
+            assert!(b.pending_data().is_empty());
+        }
+        assert!(conn.close_reason().is_none());
+        a.shutdown().await;
+        b.shutdown().await;
     }
 
     #[tokio::test]

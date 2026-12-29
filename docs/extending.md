@@ -188,8 +188,9 @@ starting at offset 131,072, finish the sending side and wait for
 ID, length and contents on every attempt. The inbox compares stream
 lengths on retries. It cannot detect different contents of the same length.
 
-Typed handlers define their own schemas. For `text`, the decoded payload
-is UTF-8 text. For `battery`, it is JSON such as
+Typed handlers define their own schemas. Handlers that load the whole
+object into memory accept up to 4 MiB, inline or streamed. For `text`,
+the decoded payload is UTF-8 text. For `battery`, it is JSON such as
 `{"percent":85,"charging":true}`. The `file` and `clipboard_image` frames
 include both a numeric `stream` length and Base64 `payload` metadata.
 For files, `accept` supplies one offset per file.
