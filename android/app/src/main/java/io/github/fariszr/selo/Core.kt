@@ -1280,7 +1280,7 @@ class Core(context: Context) {
             val opened = ArrayList<OpenFile>(uris.size)
             try {
                 for (uri in uris) {
-                    val pfd = resolver.openFileDescriptor(uri, "r") ?: continue
+                    val pfd = resolver.openFileDescriptor(uri, "r") ?: throw java.io.IOException()
                     val name = queryDisplayName(context, uri)
                     opened.add(OpenFile(fd = pfd.detachFd(), name = name))
                 }
