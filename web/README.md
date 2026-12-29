@@ -38,10 +38,12 @@ build together.
 
 ## Cloudflare Pages
 
-The `getselo` project uses Direct Upload. Publish `dist/web` to the
-`main` production branch after building. Other branch names create
-previews. Git pushes don't publish the site. Include the Pages configuration
-files in the output so that the download list runs on Cloudflare.
+The `getselo` project builds from GitHub with `web/pages.sh`, which installs
+the tools missing from Cloudflare's build image. A push to `main` that changes
+`web/` publishes getselo.app. Pushes to the preview branches listed under
+**Settings → Build → Branch control** get their own address, posted on the
+pull request. Update the wasm-bindgen version and checksum in `web/pages.sh`
+when `web/Cargo.lock` changes it.
 
 Only `/downloads.json` runs a Pages Function. It checks the latest public
 GitHub release and the Google Play listing, then caches the result for
