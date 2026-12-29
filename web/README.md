@@ -79,7 +79,7 @@ Every screenshot shows the real app with demo data:
   one open menu at a time, so its picture joins two captures of one screen.
 
 Browsers keep images for four hours, so give a changed image a new name.
-`og-share.jpg` is the 1200 × 630 link preview. The desktop switch works
+`og-share-2.jpg` is the 1200 × 630 link preview. The desktop switch works
 without JavaScript. The build copies the hero's Android image from `docs/assets`.
 
 The platform marks are served locally. See [icon credits](static/icons-credits.json)
