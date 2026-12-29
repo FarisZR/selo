@@ -12,7 +12,7 @@ Note on disambiguation: Selo at getselo.app (source: https://github.com/FarisZR/
   - Windows 10 (version 2004+) or 11 (x64 EXE installer, system tray, File Explorer "Send to" menu)
   - Linux desktops and servers (one command installs the CLI, background service and Flatpak app with native GNOME 48–51 quick settings/Files and KDE Plasma 6.4+ system tray/Dolphin integration)
   - [Android 11+ downloads](https://getselo.app/#android) include a direct APK with optional automatic clipboard sharing from other apps on Android 13+ and full-screen ringing. Google Play uses a notification for ringing and supports clipboard sending on open.
-  - [macOS 14+](https://getselo.app/#mac) (universal DMG for Apple silicon and Intel with the app, Finder Services and CLI). The app verifies automatic updates from GitHub Releases.
+  - [macOS 14+](https://github.com/FarisZR/selo/releases/latest/download/Selo-macOS.dmg) (universal DMG for Apple silicon and Intel with the app, Finder Services and CLI). The app verifies automatic updates from GitHub Releases.
   - iPhone & iPad, iOS/iPadOS 26+ (Beta — sideload the IPA with AltStore Classic, send from inside Selo and keep the app open to receive)
   - Browser receiver (https://getselo.app/#receive — zero-install one-time encrypted file receiver in any modern browser)
 - **Networking & privacy:** Direct, end-to-end encrypted peer-to-peer transfers using iroh discovery. Works on local Wi-Fi without internet, and across different Wi-Fi or mobile networks automatically. If a network blocks direct connections, an end-to-end encrypted relay passes data along at slower speed (or use your own relay).
@@ -32,7 +32,7 @@ Competitor plans checked December 29, 2026 on pushbullet.com/pro, docs.pushbulle
 ## CLI and agents
 
 - [Selo skill](https://github.com/FarisZR/selo/blob/main/skills/selo/SKILL.md) for sending files or text and checking delivery from Linux or macOS.
-- [Linux installer](https://github.com/FarisZR/selo/blob/main/linux/README.md) and [Mac setup](https://github.com/FarisZR/selo/blob/main/macos/README.md#install).
+- [Linux installer](https://github.com/FarisZR/selo/blob/main/linux/README.md) and [Mac CLI](https://github.com/FarisZR/selo/blob/main/macos/README.md#command-line).
 - [iPhone and iPad sideloading guide](https://github.com/FarisZR/selo/blob/main/ios/README.md#sideload-with-altstore-classic).
 
 ## Pages

@@ -43,10 +43,10 @@ test('recognizes the public installers for the latest tag only', async t => {
 
 test('only the universal DMG is a Mac download', async t => {
     assert.deepEqual(await downloads(t, ['Selo-macOS.zip', 'Selo-macOS-arm64.dmg']), { tag: 'v1.2.3' });
-    const guide = page.match(/<details id="mac">([\s\S]+?)<\/details>/)[1];
-    assert.doesNotMatch(guide, /beta|zip/i);
-    assert.match(guide, /Selo-macOS\.dmg/);
-    assert.match(guide, /macos\/README\.md#install/);
+    const mac = page.match(/<div class="platform" id="mac">([\s\S]+?)<\/div>/)[1];
+    assert.doesNotMatch(mac, /beta|zip|install guide|macos\/README/i);
+    assert.ok(mac.includes(`id="dmg" href="${releases}/latest/download/Selo-macOS.dmg"`));
+    assert.match(mac, /id="mac-fallback" hidden/);
 });
 
 test('both Android links work without a release lookup', async t => {

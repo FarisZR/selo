@@ -262,7 +262,7 @@ jobs:
             gh release upload "$TAG" --clobber "${files[@]}" SHA256SUMS
           else
             docs="https://github.com/FarisZR/selo/blob/$TAG"
-            notes="[Install Selo]($docs/README.md#get-selo) · [Mac setup]($docs/macos/README.md#install) · [iPhone and iPad sideloading]($docs/ios/README.md#sideload-with-altstore-classic)"
+            notes="[Get Selo]($docs/README.md#get-selo) · [Download the Mac DMG](https://github.com/FarisZR/selo/releases/download/$TAG/Selo-macOS.dmg) · [iPhone and iPad sideloading]($docs/ios/README.md#sideload-with-altstore-classic)"
             if [[ "$STABLE_TAG" == v0.10.0 ]]; then
               notes+=$'\n\n**Update both devices together.** Selo 0.10 changes how paired devices communicate. Your pairings and queued transfers carry over. On Linux, update both the app and CLI.'
             fi

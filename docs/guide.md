@@ -18,7 +18,7 @@ restarts. Leave the source files in place and unchanged until delivery.
 
 ## Agents
 
-Install the CLI on [Linux](../linux/README.md) or [macOS](../macos/README.md#install)
+Install the CLI on [Linux](../linux/README.md) or [macOS](../macos/README.md#command-line)
 and pair your devices. Copy the [selo skill](../skills/selo/SKILL.md) to
 `~/.agents/skills/selo/SKILL.md` or your agent’s skills directory.
 Run `selo devices` to see which names to use. Then ask your agent to

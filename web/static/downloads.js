@@ -42,16 +42,7 @@ function showSelection() {
             suggest('Get Selo for Android', '#android');
             break;
         case 'mac':
-            if (byId('dmg').hidden) {
-                suggest('Mac installation guide', '#mac');
-            } else {
-                suggest('Download for Mac', byId('dmg').href, 'Universal DMG · ');
-                const guide = document.createElement('a');
-                guide.className = 'link';
-                guide.href = '#mac';
-                guide.textContent = 'First launch guide';
-                byId('availability').append(guide);
-            }
+            suggest('Download for Mac', byId('dmg').hidden ? '#mac' : byId('dmg').href);
             break;
         case 'iphone':
             suggest('iOS sideloading guide', '#iphone', 'iOS beta · Sideload only.');
@@ -71,8 +62,8 @@ function setOpen(open) {
     }
 }
 
-// Use the same order, marks and beta labels as the installation guides.
-for (const platform of document.querySelectorAll('.platforms details')) {
+// Use the same order, marks and beta labels as the download list.
+for (const platform of document.querySelectorAll('.platforms > [id]')) {
     const button = document.createElement('button');
     button.value = platform.id;
     button.append(platform.querySelector('strong').cloneNode(true));
@@ -107,8 +98,10 @@ document.addEventListener('focusin', dismiss);
 addEventListener('resize', () => { if (!list.hidden) setOpen(true); });
 
 function showDownloads(files) {
-    if (files.tag && !files.dmg)
-        byId('mac-fallback').textContent = 'The latest release doesn’t include the Mac app yet.';
+    if (files.tag && !files.dmg) {
+        byId('dmg').hidden = true;
+        byId('mac-fallback').hidden = false;
+    }
     if (files.tag && !files.ipa)
         byId('ipa-status').textContent = 'The iPhone and iPad beta is coming soon.';
     for (const id of ['apk', 'dmg', 'ipa', 'exe']) {
@@ -118,10 +111,6 @@ function showDownloads(files) {
         byId(id).hidden = false;
         if (id === 'apk') byId(id).querySelector('span').textContent = 'Download APK';
         if (id === 'ipa') byId('ipa-status').hidden = true;
-        if (id === 'dmg') {
-            byId('mac-status').textContent = 'Download DMG';
-            byId('mac-fallback').hidden = true;
-        }
     }
     showSelection();
 }

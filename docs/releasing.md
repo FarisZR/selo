@@ -7,7 +7,7 @@ ZIP and installer. [Apple packages](../.github/workflows/apple.yml) builds the
 universal Mac DMG and device IPA independently of signing accounts. Unpack
 the Actions artifacts to get the downloads. Neither workflow publishes a release.
 
-Check the [Mac DMG](../macos/README.md#install) on a second Mac and
+Check the [Mac DMG](../macos/README.md#package-the-github-download) on a second Mac and
 [sideload the IPA](../ios/README.md#sideload-with-altstore-classic) on a device.
 Test pairing, a file in each direction and resuming a queued transfer.
 

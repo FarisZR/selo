@@ -1144,7 +1144,7 @@ summary {
 }
 summary::-webkit-details-marker { display: none; }
 summary:hover { color: var(--blue); }
-#questions summary::after, .platform::after { content: "+"; font-weight: 390; font-size: 1.65rem; line-height: 1; }
+#questions summary::after, summary.platform::after { content: "+"; font-weight: 390; font-size: 1.65rem; line-height: 1; }
 #questions details[open] summary::after, details[open] .platform::after { content: "−"; }
 #questions details p { padding: 0 24px 24px 0; }
 details a.link, .platform a { display: inline; font-weight: inherit; text-decoration: underline; text-underline-offset: .18em; }
@@ -1157,7 +1157,7 @@ details a.link, .platform a { display: inline; font-weight: inherit; text-decora
 .source .link, .table-wrap + .source .link { display: inline; min-height: 0; }
 .table-wrap + .source { font-size: .98rem; margin-top: 16px; }
 
-/* Installation guides */
+/* Downloads */
 #get { padding-block: var(--space); }
 .platforms { margin-top: 40px; }
 .platforms > * + * { border-top: 1px solid var(--edge); }
@@ -1187,6 +1187,8 @@ details a.link, .platform a { display: inline; font-weight: inherit; text-decora
 .platform > span, .guide { font-size: 1.125rem; color: var(--text); }
 .platform > span + span { display: flex; align-items: center; gap: 8px; font-size: 1rem; font-weight: 550; }
 .platform > span img + img { margin-left: 8px; }
+:where(#mac) > span + span { grid-column: 3 / -1; }
+#dmg { display: inline-flex; }
 .platform:is(:hover, :focus-visible) strong, details[open] .platform strong { color: var(--blue); }
 .platform::after { justify-self: end; color: var(--blue); }
 .guide { margin: 0 0 32px calc(22% + 20px); max-width: 66ch; }

@@ -3,26 +3,11 @@
 Send files, folders, text and links between your devices. The window and
 the `selo` command use the same paired devices and transfer queue.
 
-## Install
+[Download the DMG](https://github.com/FarisZR/selo/releases/latest/download/Selo-macOS.dmg)
+for macOS 14 or later on Apple silicon or Intel. Selo isn’t notarized, so
+[macOS may warn you on first launch](https://support.apple.com/en-us/102445).
 
-Requires macOS 14 or later on Apple silicon or Intel.
-
-1. Download `Selo-macOS.dmg` and `SHA256SUMS` from the same
-   [GitHub release](https://github.com/FarisZR/selo/releases/latest).
-   Compare `shasum -a 256 ~/Downloads/Selo-macOS.dmg` with the DMG entry
-   in `SHA256SUMS`. Stop if they differ.
-2. Open the DMG, drag **Selo** to **Applications**, eject the disk image
-   and open Selo from Applications.
-3. Selo isn’t notarized by Apple. If macOS can’t verify the developer and
-   you trust the download, follow [Apple’s instructions](https://support.apple.com/en-us/102445)
-   under **System Settings → Privacy & Security → Open Anyway**.
-4. If prompted, allow Selo’s background agent under **System Settings →
-   General → Login Items**. It keeps transfers running when you quit the app.
-   The app’s **Open at login** preference controls the window and menu bar.
-
-For terminal use, choose **Selo → Settings → General → Install in ~/.local/bin**
-and include that directory in your `PATH`. You can also run
-`/Applications/Selo.app/Contents/Helpers/selo` directly.
+## Updates
 
 Selo checks GitHub Releases automatically and verifies the signature of
 each update. The app, CLI and agent update together. Selo waits for active
@@ -32,6 +17,10 @@ an older build without this menu, quit Selo and install the DMG once.
 macOS may ask you to approve permissions again.
 
 ## Command line
+
+Choose **Selo → Settings → General → Install in ~/.local/bin** and include
+that directory in your `PATH`. You can also run
+`/Applications/Selo.app/Contents/Helpers/selo` directly.
 
 ```sh
 selo pair
@@ -99,6 +88,7 @@ before announcing a release.
 - Received files go to `~/Downloads/Selo`. Clearing history leaves them there. The engine stores identity, device settings and outstanding sends under `~/Library/Application Support/Selo`.
 - Keep queued files in place and unchanged until delivery. If Selo detects an edit while waiting, it stops the transfer. Send the file again to share the new version. Failed file sends remain in recent history across restarts until cleared or displaced by newer transfers.
 - Closing the window leaves Selo available in the menu bar. Keep the app open for clipboard monitoring, notifications and call muting.
+- Selo’s background agent keeps transfers running after you quit. Allow it in **System Settings → General → Login Items** if prompted.
 - Open **Selo → Settings** (⌘,) for relay and continuity preferences. Automatic clipboard sending starts off. When enabled, Selo checks for changes once a second while there is an eligible device. It skips invitations, items marked private or transient, text over 256 KB, and automatic images over 16 MiB. You can also send clipboard text or images (up to 64 MiB) manually.
 - Allow local network access for direct transfers and notifications for phone alerts. Use the menu beside a device to change **Sharing**, filter notification apps or remove the device from your network. Muting a mirrored app leaves its notifications on the phone. Dismissing one tells the phone to dismiss it too.
 - This client receives other devices’ notifications and call alerts, and can
