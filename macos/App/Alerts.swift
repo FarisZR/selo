@@ -52,7 +52,7 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
         center.getNotificationCategories { known in
             Task { @MainActor in
                 for category in known where category.identifier.hasPrefix("mirror/") {
-                    self.categories[category.identifier] = category
+                    self.categories[category.identifier] = localizedMirror(category)
                 }
                 self.center.setNotificationCategories(Set(self.categories.values))
             }

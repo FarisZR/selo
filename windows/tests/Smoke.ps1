@@ -10,7 +10,7 @@ function Test-SeloWindow($app) {
     Write-Host "Opening $($app.Path) (PID $($app.Id))"
     try {
         $condition = [System.Windows.Automation.PropertyCondition]::new(
-            [System.Windows.Automation.AutomationElement]::NameProperty, "Quit Selo")
+            [System.Windows.Automation.AutomationElement]::AutomationIdProperty, "QuitSelo")
         $deadline = (Get-Date).AddSeconds(30)
         do {
             Start-Sleep -Milliseconds 250

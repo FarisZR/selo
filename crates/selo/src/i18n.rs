@@ -28,17 +28,26 @@ fn catalog(locale: &str) -> Option<&'static str> {
 }
 
 static MESSAGES: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
-    let locale = ["LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"]
+    let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
         .into_iter()
         .filter_map(|key| env::var(key).ok())
         .find(|s| !s.is_empty())
         .unwrap_or_default();
-    locale
+    select(&locale, &env::var("LANGUAGE").unwrap_or_default())
+});
+
+fn select(locale: &str, languages: &str) -> HashMap<String, String> {
+    // GNU gettext ignores LANGUAGE in the C and POSIX message locales.
+    if matches!(locale.split('.').next(), Some("C" | "POSIX")) {
+        return HashMap::new();
+    }
+    languages
         .split(':')
+        .chain([locale])
         .find_map(catalog)
         .and_then(|json| serde_json::from_str(json).ok())
         .unwrap_or_default()
-});
+}
 
 pub fn tr(key: &'static str) -> &'static str {
     MESSAGES.get(key).map_or(key, String::as_str)
@@ -54,6 +63,10 @@ mod tests {
 
     #[test]
     fn system_locale() {
+        assert!(select("C", "de").is_empty());
+        assert!(select("POSIX", "de").is_empty());
+        assert_eq!(select("fr_FR.UTF-8", "xx:de")["Send"], "Senden");
+        assert_eq!(select("de_DE.UTF-8", "")["Send"], "Senden");
         assert_eq!(catalog("de_DE.UTF-8"), catalog("de"));
         assert!(catalog("zh-TW").is_none());
         assert!(catalog("xx").is_none());

@@ -126,6 +126,8 @@ def linux(out, gnome_only=False):
     plasma = out / "plasma/plasmoids/io.github.fariszr.Selo/contents"
     aliases = {"zh-Hans": "zh_CN", "pt-BR": "pt_BR"}
     languages = {aliases.get(tag, tag): strings for tag, strings in catalogs()}
+    if "zh_CN" in languages:
+        languages["zh_SG"] = languages["zh_CN"]
     for lang, strings in languages.items():
         compile_mo(app, "selo", strings)
         compile_mo(extension, "selo", strings)

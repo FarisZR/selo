@@ -12,7 +12,7 @@
             </StackPanel>
             <StackPanel DockPanel.Dock="Bottom">
                 <Button Content="{local:Translate 'Open downloads'}" Click="OpenDownloads" HorizontalAlignment="Stretch"/>
-                <Button Content="{local:Translate 'Quit Selo'}" Click="Quit" HorizontalAlignment="Stretch" Margin="0,6,0,0"/>
+                <Button Content="{local:Translate 'Quit Selo'}" Click="Quit" AutomationProperties.AutomationId="QuitSelo" HorizontalAlignment="Stretch" Margin="0,6,0,0"/>
             </StackPanel>
             <ListBox x:Name="Navigation" BorderThickness="0" Background="Transparent" SelectionChanged="Navigate">
                 <ListBoxItem><StackPanel Orientation="Horizontal" Margin="4,6">
