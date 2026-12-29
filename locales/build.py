@@ -23,9 +23,17 @@ def unique(pairs):
     return result
 
 
-def catalogs():
+def read(path):
+    return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique)
+
+
+def catalogs(*, informal=False):
     for path in sorted(HERE.glob("*.json")):
-        yield path.stem, json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique)
+        strings = read(path)
+        variant = HERE / "informal" / path.name
+        if informal and variant.exists():
+            strings.update(read(variant))
+        yield path.stem, strings
 
 
 def android_key(text):
@@ -40,7 +48,17 @@ def check():
     keys.update(android_key(i.text) for i in ET.parse(ANDROID).getroot() if i.get("translatable") != "false")
     for strings in translations.values():
         keys.update(strings)
-    for lang, strings in translations.items():
+    variants = {}
+    for path in (HERE / "informal").glob("*.json"):
+        if path.stem not in translations:
+            raise ValueError(f"No base catalog for {path}")
+        edits = read(path)
+        base = translations[path.stem]
+        unknown = edits.keys() - base.keys()
+        if unknown:
+            raise ValueError(f"Unknown keys in {path}: {sorted(unknown)}")
+        variants[f"informal/{path.stem}"] = {**base, **edits}
+    for lang, strings in {**translations, **variants}.items():
         missing = keys.difference(strings)
         if missing:
             raise ValueError(f"{lang} is missing {sorted(missing)}")
@@ -58,7 +76,7 @@ def check():
 def android(out):
     config = ET.Element("locale-config", {"xmlns:android": "http://schemas.android.com/apk/res/android"})
     ET.SubElement(config, "locale", {"android:name": "en"})
-    for lang, strings in catalogs():
+    for lang, strings in catalogs(informal=True):
         ET.SubElement(config, "locale", {"android:name": lang})
         tree = ET.parse(ANDROID)
         root = tree.getroot()
@@ -88,7 +106,7 @@ def apple(out):
         lines = [f"{quote(k)} = {quote(v)};\n" for k, v in entries.items()]
         (folder / f"{name}.strings").write_text("".join(lines), encoding="utf-8")
 
-    for lang, strings in [("en", {}), *catalogs()]:
+    for lang, strings in [("en", {}), *catalogs(informal=True)]:
         folder = out / f"{lang}.lproj"
         folder.mkdir(parents=True, exist_ok=True)
         write("Localizable", strings or {"Selo": "Selo"})

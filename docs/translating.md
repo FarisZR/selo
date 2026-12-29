@@ -7,6 +7,16 @@ Edit the [catalogs](../locales) to change a translation. Each JSON file uses
 a language tag as its name and the English wording as its keys. The same entry
 can appear on several platforms.
 
+German uses **Sie** on Windows and Linux and **du** on Android, iOS and
+macOS. Keep shared labels and formal wording in [de.json](../locales/de.json).
+Put only the lines that need informal wording in
+[informal/de.json](../locales/informal/de.json). Both versions use the same
+English keys. Prefer short actions like „Gerät koppeln“ on buttons.
+
+In Arabic, use إقران جهاز جديد to pair a new device and إلغاء الإقران to
+unpair it. A paired device (جهاز مقترن) can be offline. Use متصل for a
+device that is currently connected.
+
 - Keep the numbered placeholders. You can move them to suit the sentence.
   In `Send to {0}`, the app supplies the device name.
 - Leave Selo, URLs, paths and command names intact.
