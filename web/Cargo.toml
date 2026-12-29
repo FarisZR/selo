@@ -1,0 +1,33 @@
+# The experimental receiver can be built without the native clients.
+[workspace]
+
+[package]
+name = "selo-web"
+description = "Receive one Selo transfer in a browser"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+anyhow = "1"
+data-encoding = "2"
+iroh = { version = "1.7", default-features = false, features = ["tls-ring-ml-kem"] }
+n0-future = "0.3"
+postcard = { version = "1", default-features = false, features = ["alloc"] }
+qrcode = { version = "0.15", default-features = false }
+rand = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = "debuginfo"
