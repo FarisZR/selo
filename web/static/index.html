@@ -196,30 +196,54 @@
                 <h2>One app for all your devices</h2>
                 <p class="lead">Scan a QR code to pair them once. After that, tap a device to send it a file. Files arrive without a prompt, or wait until the device is back online.</p>
             </div>
-            <div class="phones">
-                <figure>
-                    <a class="handset" href="./android-devices.webp" target="_blank" rel="noopener" aria-label="Enlarge the Android screenshot"><img src="./android-devices.webp" width="720" height="1616" loading="lazy" alt="Selo on Android with a Mac, a ThinkPad and a PC, their battery levels and recent files"></a>
-                    <figcaption><img src="./android.svg" width="22" height="22" loading="lazy" alt="">Android</figcaption>
-                </figure>
-                <figure>
-                    <a class="handset" href="./iphone-devices.webp" target="_blank" rel="noopener" aria-label="Enlarge the iPhone screenshot"><img src="./iphone-devices.webp" width="804" height="1748" loading="lazy" alt="Selo on iPhone sending a movie to a ThinkPad"></a>
-                    <figcaption><img src="./apple.svg" width="22" height="22" loading="lazy" alt="">iPhone</figcaption>
-                </figure>
+            <div class="desk">
+                <div class="tabletop" aria-hidden="true"></div>
+                <a class="hw monitor" href="./linux-devices.webp" target="_blank" rel="noopener" aria-label="Enlarge the Linux screenshot">
+                    <div class="bezel">
+                        <div class="screen linux-screen">
+                            <div class="gnome-bar" aria-hidden="true"><span></span><b>10:00</b><i></i></div>
+                            <img src="./linux-devices.webp" width="460" height="537" loading="lazy" alt="Selo on Linux sending a presentation to a Pixel 9">
+                        </div>
+                    </div>
+                    <div class="stand" aria-hidden="true"></div>
+                    <div class="foot" aria-hidden="true"></div>
+                </a>
+                <a class="hw macbook" href="./mac-devices.webp" target="_blank" rel="noopener" aria-label="Enlarge the Mac screenshot">
+                    <div class="lid">
+                        <div class="screen mac-screen">
+                            <div class="mac-bar" aria-hidden="true"><span>10:00</span></div>
+                            <img src="./mac-devices.webp" width="920" height="677" loading="lazy" alt="A movie arriving on a Mac from a Pixel 9">
+                        </div>
+                    </div>
+                    <div class="deck" aria-hidden="true"></div>
+                </a>
+                <a class="hw laptop" href="./windows-devices.webp" target="_blank" rel="noopener" aria-label="Enlarge the Windows screenshot">
+                    <div class="lid">
+                        <div class="screen win-screen">
+                            <img src="./windows-devices.webp" width="884" height="670" loading="lazy" alt="Paired devices in Selo on Windows, with buttons to send files, share the clipboard and ring the phone">
+                            <div class="taskbar" aria-hidden="true"><i class="win-mark"></i><span class="win-search"></span><img src="./selo.svg" width="16" height="16" alt=""></div>
+                        </div>
+                    </div>
+                    <div class="deck" aria-hidden="true"></div>
+                </a>
+                <a class="hw phone android-phone" href="./android-devices.webp" target="_blank" rel="noopener" aria-label="Enlarge the Android screenshot">
+                    <div class="frame">
+                        <img src="./android-devices.webp" width="720" height="1616" loading="lazy" alt="Selo on Android with a Mac, a ThinkPad and a PC, their battery levels and recent files">
+                    </div>
+                </a>
+                <a class="hw phone ios-phone" href="./iphone-devices.webp" target="_blank" rel="noopener" aria-label="Enlarge the iPhone screenshot">
+                    <div class="frame">
+                        <img src="./iphone-devices.webp" width="804" height="1748" loading="lazy" alt="Selo on iPhone sending a movie to a ThinkPad">
+                    </div>
+                </a>
             </div>
-            <div class="windows">
-                <figure>
-                    <a href="./mac-devices.webp" target="_blank" rel="noopener" aria-label="Enlarge the Mac screenshot"><img src="./mac-devices.webp" width="920" height="677" loading="lazy" alt="A movie arriving on a Mac from a Pixel 9"></a>
-                    <figcaption><img src="./apple.svg" width="22" height="22" loading="lazy" alt="">Mac</figcaption>
-                </figure>
-                <figure>
-                    <a href="./windows-devices.webp" target="_blank" rel="noopener" aria-label="Enlarge the Windows screenshot"><img src="./windows-devices.webp" width="884" height="670" loading="lazy" alt="Paired devices in Selo on Windows, with buttons to send files, share the clipboard and ring the phone"></a>
-                    <figcaption><img src="./windows.svg" width="22" height="22" loading="lazy" alt="">Windows</figcaption>
-                </figure>
-                <figure>
-                    <a href="./linux-devices.webp" target="_blank" rel="noopener" aria-label="Enlarge the Linux screenshot"><img src="./linux-devices.webp" width="460" height="537" loading="lazy" alt="Selo on Linux sending a presentation to a Pixel 9"></a>
-                    <figcaption><img src="./linux-tux.svg" width="22" height="22" loading="lazy" alt="">Linux</figcaption>
-                </figure>
-            </div>
+            <ul class="ecosystem" aria-label="Supported platforms">
+                <li><img src="./apple.svg" width="18" height="18" loading="lazy" alt="">Mac</li>
+                <li><img src="./android.svg" width="18" height="18" loading="lazy" alt="">Android</li>
+                <li><img src="./linux-tux.svg" width="18" height="18" loading="lazy" alt="">Linux</li>
+                <li><img src="./apple.svg" width="18" height="18" loading="lazy" alt="">iPhone</li>
+                <li><img src="./windows.svg" width="18" height="18" loading="lazy" alt="">Windows</li>
+            </ul>
         </section>
 
         <section class="wrap" id="features">
@@ -255,20 +279,24 @@
 
         <section class="network" id="privacy">
             <div class="wrap">
-                <h2>A direct, encrypted connection</h2>
-                <figure class="route" role="img" aria-label="A phone and a computer with an encrypted connection between them">
-                    <svg viewBox="0 0 48 48"><rect x="13" y="3" width="22" height="42" rx="5"/><path d="M21 40h6"/></svg>
+                <h2>A fast, direct connection</h2>
+                <figure class="route" role="img" aria-label="An iPhone sends the movie Lake District.mov straight to an Android tablet over an encrypted connection">
+                    <div class="iphone"><img src="./iphone-sending.webp" width="804" height="1748" loading="lazy" alt=""></div>
                     <div class="line"><svg><use href="#lock"/></svg></div>
-                    <svg viewBox="0 0 48 48"><rect x="6" y="8" width="36" height="26" rx="3"/><path d="M2 39h44"/></svg>
+                    <div class="tablet"><img src="./tablet-receiving.webp" width="1280" height="800" loading="lazy" alt=""></div>
                 </figure>
                 <div class="explanation">
                     <div>
+                        <h3>Sent once, at full speed</h3>
+                        <p>With cloud storage, you upload a file and then download it again. Selo sends it once, as fast as the network between your devices allows.</p>
+                    </div>
+                    <div>
                         <h3>Straight to your device</h3>
-                        <p>Your files go from one device to the other, without an account or cloud storage in between. On the same Wi-Fi, they don’t even need the internet.</p>
+                        <p>There’s no account and no cloud storage in between. On the same Wi-Fi, your files don’t even need the internet.</p>
                     </div>
                     <div>
                         <h3>End-to-end encrypted</h3>
-                        <p>Only your own devices can read what you send. If a network blocks the direct connection, a relay passes the encrypted data along. It can’t open it.</p>
+                        <p>Only your own devices can read what you send. If a network blocks the direct connection, a slower relay passes the encrypted data along. It can’t open it.</p>
                     </div>
                 </div>
                 <p class="source">Selo is open source under the MIT license. <a class="link" href="https://github.com/FarisZR/selo" target="_blank" rel="noopener">Read the code on GitHub</a></p>

@@ -65,7 +65,10 @@ Every screenshot shows the real app with demo data:
 
 - `android-devices.webp` and `android-ringing.webp`: v0.9.0 on an Android 16
   emulator, paired with three `selo` daemons
-- `iphone-devices.webp` and `sharing.webp`: the iOS simulator screenshot run
+- `tablet-receiving.webp`: v0.9.0 on an Android 16 Pixel Tablet emulator,
+  receiving a sample transfer from a paired `selo` daemon
+- `iphone-devices.webp`, `iphone-sending.webp` and `sharing.webp`: the iOS
+  simulator screenshot run
 - `mac-*.webp`: `transfers.png` from `macos/screenshots.sh`, once on a drawn
   wallpaper. The hero uses an older `mac-transfers.png`.
 - `windows-*.webp`, `call.webp` and `battery.webp`: v0.9.0 on a Windows
