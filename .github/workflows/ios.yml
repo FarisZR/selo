@@ -21,7 +21,7 @@ jobs:
       matrix:
         os: ${{ fromJSON(inputs.runners || '["ubuntu-latest","macos-26"]') }}
     name: ${{ matrix.os == 'macos-26' && 'Xcode build' || 'Swift transfers' }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'macos-26' && github.event_name == 'pull_request' && 'macos-26-intel' || matrix.os }}
     timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 30 || 15 }}
     steps:
       - uses: actions/checkout@v6
@@ -45,7 +45,10 @@ jobs:
           CARGO_INCREMENTAL: "0"
         run: |
           if [[ "$RUNNER_OS" == macOS ]]; then
-            rustup target add aarch64-apple-ios-sim
+            case "$(uname -m)" in
+              arm64) rustup target add aarch64-apple-ios-sim ;;
+              x86_64) rustup target add x86_64-apple-ios ;;
+            esac
             ios/native.sh simulator
           else
             ios/native.sh host
