@@ -18,9 +18,11 @@ enum CheckPeers {
         let agent = app.appending(path: "Contents/Helpers/selo-agent")
         let clients = clientRequirement(in: app)
         let service = agentRequirement(in: app)
-        precondition(clients.contains("cdhash") && service.contains("cdhash"))
         precondition(matches(app, clients) && matches(cli, clients) && matches(agent, service))
         precondition(!matches(agent, clients) && !matches(cli, service))
-        precondition(!matches(agent, agentRequirement(in: app.deletingLastPathComponent())))
+        if signingRequirement.isEmpty {
+            precondition(clients.contains("cdhash") && service.contains("cdhash"))
+            precondition(!matches(agent, agentRequirement(in: app.deletingLastPathComponent())))
+        }
     }
 }

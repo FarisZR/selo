@@ -51,5 +51,4 @@ if [[ ${1:-} = --launch ]]; then
 fi
 
 macos/screenshots.sh
-ditto -c -k --keepParent macos/build/Selo.app macos/build/Selo.zip
 echo "App and screenshots saved in macos/build."

@@ -26,7 +26,9 @@ class Selection(unittest.TestCase):
 
     def test_apple_packages(self):
         for path in ("ios/sideload.yml", "ios/package.sh", "ios/project.yml", "macos/build.sh",
-                     "macos/package.sh", ".github/actions/xcodegen/action.yml", ".github/workflows/apple.yml",
+                     "macos/package.sh", "macos/release.py", "macos/sparkle.pub", "macos/sparkle.sh",
+                     "macos/App/Updates.swift", "macos/Tests/check_update.py", "macos/Tests/test_release.py",
+                     ".github/actions/xcodegen/action.yml", ".github/workflows/apple.yml",
                      ".github/workflows/release.yml"):
             self.assertTrue(checks([path])["apple"], path)
 

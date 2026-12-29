@@ -6,6 +6,12 @@ on:
       ref:
         type: string
         required: false
+      stable_tag:
+        type: string
+        required: false
+    secrets:
+      SELO_MACOS_PRIVATE_KEY:
+        required: false
 
 permissions:
   contents: read
@@ -18,7 +24,7 @@ jobs:
         include:
           - platform: macos
             targets: aarch64-apple-darwin,x86_64-apple-darwin
-            file: Selo-macOS.zip
+            file: Selo-macOS.dmg
           - platform: ios
             targets: aarch64-apple-ios
             file: Selo-iOS.ipa
@@ -45,9 +51,20 @@ jobs:
           else
             macos/package.sh "$version"
           fi
+      - name: Test Mac updates with a disposable key
+        if: matrix.platform == 'macos' && !inputs.stable_tag
+        run: python3 -B macos/Tests/check_update.py
+      - name: Sign and verify the Mac update
+        if: matrix.platform == 'macos' && inputs.stable_tag
+        env:
+          TAG: ${{ inputs.stable_tag }}
+          SELO_MACOS_PRIVATE_KEY: ${{ secrets.SELO_MACOS_PRIVATE_KEY }}
+        run: macos/release.py "$TAG"
       - uses: actions/upload-artifact@v4
         with:
           name: selo-${{ matrix.platform }}
-          path: dist/${{ matrix.file }}
+          path: |
+            dist/${{ matrix.file }}
+            dist/appcast.xml
           if-no-files-found: error
           compression-level: 0

@@ -14,13 +14,13 @@ if [[ $mode == distribution ]]; then
     : "${DEVELOPER_ID:?Set the Developer ID Application identity}" "${TEAM_ID:?Set the Apple team ID}"
     [[ $TEAM_ID =~ ^[A-Z0-9]{10}$ ]] || exit 1
     sign=(-fs "$DEVELOPER_ID" --timestamp --options runtime)
-    ./sparkle.sh
-    key=$(build/sparkle/bin/generate_keys -p)
-    [[ $key =~ ^[A-Za-z0-9+/]{43}=$ ]] || { echo "Missing Sparkle public key." >&2; exit 1; }
-    gui+=(-F build/sparkle -framework Sparkle -D SPARKLE)
 fi
 case "$mode" in
     universal|distribution)
+        key=$(cat sparkle.pub)
+        [[ $key =~ ^[A-Za-z0-9+/]{43}=$ ]] || { echo "Invalid Sparkle public key." >&2; exit 1; }
+        ./sparkle.sh
+        gui+=(-F build/sparkle -framework Sparkle -D SPARKLE)
         arches=(arm64 x86_64)
         unset SELO_NATIVE_BUILT
         ./native.sh release
@@ -54,16 +54,26 @@ plutil -insert CFBundleVersion -string "${version%%[-+]*}" "$info"
 echo 'let signingRequirement = ""' > build/Signing.swift
 if [[ $mode == distribution ]]; then
     echo "let signingRequirement = \"anchor apple generic and certificate leaf[subject.OU] = \\\"$TEAM_ID\\\" and \"" > build/Signing.swift
-    plutil -insert SUFeedURL -string 'https://github.com/FarisZR/selo/releases/download/macos-updates/appcast.xml' "$info"
+fi
+if [[ $mode == universal || $mode == distribution ]]; then
+    plutil -insert SUFeedURL -string 'https://github.com/FarisZR/selo/releases/latest/download/appcast.xml' "$info"
     plutil -insert SUPublicEDKey -string "$key" "$info"
-    for name in SURequireSignedFeed SUVerifyUpdateBeforeExtraction SUEnableAutomaticChecks SUAutomaticallyUpdate; do
+    for name in SURequireSignedFeed SURequireFeedBundleIdentifier SUVerifyUpdateBeforeExtraction \
+                SUEnableAutomaticChecks SUAutomaticallyUpdate; do
         plutil -insert "$name" -bool YES "$info"
     done
+    # Keep requiring a signed feed even after a prolonged verification failure.
+    plutil -insert SUSignedFeedFailureExpirationInterval -integer 0 "$info"
+    plutil -insert SUAllowsPackageUpdates -bool NO "$info"
     framework="$bundle/Frameworks/Sparkle.framework"
     ditto build/sparkle/Sparkle.framework "$framework"
     cp build/sparkle/LICENSE "$bundle/Resources/Sparkle-LICENSE"
-    for item in XPCServices/Downloader.xpc XPCServices/Installer.xpc Autoupdate Updater.app; do
-        codesign "${sign[@]}" "$framework/Versions/B/$item"
+    # This app runs outside the sandbox, so Sparkle uses its standalone helpers.
+    rm -rf "$framework"/{XPCServices,Versions/B/XPCServices}
+    updaterSign=("${sign[@]}")
+    if [[ $mode == universal ]]; then updaterSign+=(--options runtime); fi
+    for item in Autoupdate Updater.app; do
+        codesign "${updaterSign[@]}" "$framework/Versions/B/$item"
     done
     codesign "${sign[@]}" "$framework"
 fi
@@ -106,16 +116,11 @@ fi
 compile "$bundle/MacOS/Selo" ${gui[@]+"${gui[@]}"} App/*.swift ../locales/Strings.swift
 codesign "${sign[@]}" --entitlements Selo.entitlements "$app"
 codesign --verify --deep --strict "$app"
-if [[ $mode == debug || $mode == universal ]]; then
+if [[ $mode != screenshots ]]; then
     swiftc -target "$arch-apple-macosx14.0" Peer.swift build/Signing.swift Tests/CheckPeers.swift -o build/CheckPeers
     build/CheckPeers "$app"
 fi
 if [[ $mode == distribution ]]; then
     codesign -dv "$app" 2>&1 | grep -Fx "TeamIdentifier=$TEAM_ID"
-fi
-if [[ ${#arches[@]} == 2 ]]; then
-    for binary in MacOS/Selo Helpers/selo Helpers/selo-agent Frameworks/libselo_ffi.dylib; do
-        lipo "$bundle/$binary" -verify_arch arm64 x86_64
-    done
 fi
 echo "$app"

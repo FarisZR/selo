@@ -4,10 +4,10 @@
 
 Run [CI](../.github/workflows/native.yml) manually for the self-contained Windows
 ZIP and installer. [Apple packages](../.github/workflows/apple.yml) builds the
-universal Mac ZIP and device IPA independently of signing accounts. Unpack
+universal Mac DMG and device IPA independently of signing accounts. Unpack
 the Actions artifacts to get the downloads. Neither workflow publishes a release.
 
-Check the [Mac ZIP](../macos/README.md#install) on a second Mac and
+Check the [Mac DMG](../macos/README.md#install) on a second Mac and
 [sideload the IPA](../ios/README.md#sideload-with-altstore-classic) on a device.
 Test pairing, a file in each direction and resuming a queued transfer.
 
@@ -26,19 +26,27 @@ Test pairing, a file in each direction and resuming a queued transfer.
 
 | Client | Stable release output |
 | --- | --- |
-| macOS | `Selo-macOS.zip` with the app, agent and CLI for Intel and Apple silicon |
+| macOS | Universal `Selo-macOS.dmg` and signed `appcast.xml` for automatic updates |
 | iOS and iPadOS | `Selo-iOS.ipa` for personal signing, without the Share extension |
 | Windows x64 | `selo-windows-x86_64-setup.exe`, portable ZIP and signed update feed |
 | Linux | CLI archives for x86-64 and ARM64, `selo.flatpakref` and `selo-repository-inputs.tar` |
 | Android | Signed `selo-android-vX.Y.Z.apk` on GitHub and a Play bundle in Actions for manual submission |
 
-Prereleases ship the Windows ZIP alone for that platform and skip the Play bundle.
-The Mac ZIP is ad hoc signed, requires manual updates and needs no Developer ID.
-Keep the [notarized DMG and Sparkle feed](../macos/README.md#publish-a-notarized-mac-release)
-separate when signing credentials become available.
+Prereleases include the Mac DMG and the Windows ZIP. They skip both update
+feeds, the Windows installer and the Play bundle. Use a new version for any
+changes to a published stable Mac download. Clients may already have the
+signature for the original DMG.
 
 ## Signing and distribution
 
+- **macOS** needs no Apple account. [Sparkle](https://sparkle-project.org/documentation/publishing/)
+  uses `SELO_MACOS_PRIVATE_KEY`, a base64-encoded 32-byte Ed25519 seed, to
+  sign the final DMG and its feed. [The release script](../macos/release.py)
+  verifies both signatures and the versioned download URL before publication.
+  Keep a secure backup matching [the public key](../macos/sparkle.pub).
+  Losing the key can force a manual reinstall. Keep the same key if you add
+  Developer ID signing and notarization later. [Test the upgrade](../macos/README.md#release-updates)
+  before announcing it.
 - **Android** uses `SELO_KEYSTORE_BASE64`, `SELO_KEYSTORE_PASSWORD`,
   `SELO_KEY_ALIAS` and `SELO_KEY_PASSWORD`. Stable tags also retain the
   `selo-playstore-aab` Actions artifact for seven days. Follow the
@@ -52,6 +60,3 @@ separate when signing credentials become available.
   `TAP_GITHUB_TOKEN` can trigger an immediate sync. The
   [Flatpak publisher](https://github.com/FarisZR/flatpak) verifies and signs
   both bundles. Wait for both before announcing a stable release.
-- When the Play listing is public, remove the placeholder wording in the
-  [README](../README.md) and [Android guide](../android/README.md). The site
-  checks the listing and keeps the direct APK available alongside it.

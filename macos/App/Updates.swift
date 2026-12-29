@@ -19,8 +19,18 @@ final class Updates: NSObject, ObservableObject, SPUUpdaterDelegate {
 
     func check() { controller.checkForUpdates(nil) }
 
+    func updater(_ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem,
+                 immediateInstallationBlock install: @escaping () -> Void) -> Bool {
+        // A menu bar app can stay open for weeks. Keep Sparkle's install-on-quit
+        // behavior while the user is working or has an unfinished draft.
+        guard let client, client.ready, !NSApp.isActive, client.panel == nil else { return false }
+        install()
+        return true
+    }
+
     func updater(_ updater: SPUUpdater, shouldPostponeRelaunchForUpdate item: SUAppcastItem,
                  untilInvokingBlock installHandler: @escaping () -> Void) -> Bool {
+        guard client?.startupFailure == nil else { return false }
         deferred = installHandler
         resumeIfIdle()
         return true
@@ -58,10 +68,15 @@ struct UpdateSettings: View {
     var body: some View {
         Form {
             Toggle("Automatically check for updates", isOn: $automatic)
-                .onChange(of: automatic) { updates.updater.automaticallyChecksForUpdates = automatic }
+                .onChange(of: automatic) {
+                    updates.updater.automaticallyChecksForUpdates = automatic
+                    install = updates.updater.automaticallyDownloadsUpdates
+                }
             Toggle("Download and install updates automatically", isOn: $install)
                 .disabled(!automatic)
-                .onChange(of: install) { updates.updater.automaticallyDownloadsUpdates = install }
+                .onChange(of: install) {
+                    if automatic { updates.updater.automaticallyDownloadsUpdates = install }
+                }
             UpdateButton(updates: updates)
         }.onAppear {
             automatic = updates.updater.automaticallyChecksForUpdates

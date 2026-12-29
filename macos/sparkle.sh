@@ -3,9 +3,12 @@ set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p build/sparkle
 cd build/sparkle
-if [[ ! -f dist.tar.xz ]]; then
-    curl -fL --retry 3 https://github.com/sparkle-project/Sparkle/releases/download/2.11.1/Sparkle-2.11.1.tar.xz -o dist.tmp
-    mv dist.tmp dist.tar.xz
+version=2.11.1
+archive="Sparkle-$version.tar.xz"
+if [[ ! -f $archive ]]; then
+    curl -fsSL --retry 3 "https://github.com/sparkle-project/Sparkle/releases/download/$version/$archive" -o "$archive.tmp"
+    mv "$archive.tmp" "$archive"
 fi
-echo "d1ab0b72bb04127d1bc3c530a65521a69399149c772d18937e4b5a18a73ade98  dist.tar.xz" | shasum -a 256 -c -
-tar -xf dist.tar.xz
+echo "d1ab0b72bb04127d1bc3c530a65521a69399149c772d18937e4b5a18a73ade98  $archive" | shasum -a 256 -c -
+rm -rf Sparkle.framework bin
+tar -xf "$archive" ./Sparkle.framework ./bin ./LICENSE

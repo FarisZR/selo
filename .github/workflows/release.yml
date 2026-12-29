@@ -72,6 +72,9 @@ jobs:
     uses: ./.github/workflows/apple.yml
     with:
       ref: ${{ needs.meta.outputs.sha }}
+      stable_tag: ${{ needs.meta.outputs.version == needs.meta.outputs.windows_version && needs.meta.outputs.tag || '' }}
+    secrets:
+      SELO_MACOS_PRIVATE_KEY: ${{ secrets.SELO_MACOS_PRIVATE_KEY }}
 
   linux:
     needs: meta
@@ -241,16 +244,21 @@ jobs:
           tar -cf selo-repository-inputs.tar selo-x86_64.flatpak selo-aarch64.flatpak
           files=(selo-cli-linux-x86_64.tar.gz selo-cli-linux-arm64.tar.gz
                  selo.flatpakref selo-repository-inputs.tar selo-windows-x86_64.zip
-                 Selo-macOS.zip Selo-iOS.ipa "selo-android-${TAG}.apk")
+                 Selo-macOS.dmg Selo-iOS.ipa "selo-android-${TAG}.apk")
           flags=()
           if [[ "$TAG" == "$STABLE_TAG" ]]; then
-            files+=(selo-windows-x86_64-setup.exe selo-windows.xml selo-windows.xml.signature selo-windows.xml.mldsa)
+            files+=(appcast.xml selo-windows-x86_64-setup.exe selo-windows.xml selo-windows.xml.signature selo-windows.xml.mldsa)
           else
             flags+=(--prerelease)
           fi
           sha256sum "${files[@]}" > SHA256SUMS
           cat SHA256SUMS
-          if gh release view "$TAG" >/dev/null 2>&1; then
+          if existing=$(gh release view "$TAG" --json assets --jq '.assets[].name' 2>/dev/null); then
+            # Clients may already have the signed feed and be downloading this exact DMG.
+            if [[ "$TAG" == "$STABLE_TAG" ]] && grep -Fxq -e Selo-macOS.dmg -e appcast.xml <<< "$existing"; then
+              echo "Mac updates already published for $TAG. Use a new version." >&2
+              exit 1
+            fi
             gh release upload "$TAG" --clobber "${files[@]}" SHA256SUMS
           else
             docs="https://github.com/FarisZR/selo/blob/$TAG"

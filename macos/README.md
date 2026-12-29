@@ -7,14 +7,16 @@ the `selo` command use the same paired devices and transfer queue.
 
 Requires macOS 14 or later on Apple silicon or Intel.
 
-1. Download `Selo-macOS.zip` from [GitHub Releases](https://github.com/FarisZR/selo/releases/latest).
-   Open the ZIP, move **Selo** to **Applications**, then open it there.
-2. The ZIP build uses an ad hoc signature and lacks Apple notarization. If
-   macOS can’t verify the developer, check the source and compare
-   `shasum -a 256 ~/Downloads/Selo-macOS.zip` with the release’s `SHA256SUMS`.
-   Only if you trust the download, follow [Apple’s instructions](https://support.apple.com/en-us/102445)
+1. Download `Selo-macOS.dmg` and `SHA256SUMS` from the same
+   [GitHub release](https://github.com/FarisZR/selo/releases/latest).
+   Compare `shasum -a 256 ~/Downloads/Selo-macOS.dmg` with the DMG entry
+   in `SHA256SUMS`. Stop if they differ.
+2. Open the DMG, drag **Selo** to **Applications**, eject the disk image
+   and open Selo from Applications.
+3. Selo isn’t notarized by Apple. If macOS can’t verify the developer and
+   you trust the download, follow [Apple’s instructions](https://support.apple.com/en-us/102445)
    under **System Settings → Privacy & Security → Open Anyway**.
-3. If prompted, allow Selo’s background agent under **System Settings →
+4. If prompted, allow Selo’s background agent under **System Settings →
    General → Login Items**. It keeps transfers running when you quit the app.
    The app’s **Open at login** preference controls the window and menu bar.
 
@@ -22,9 +24,12 @@ For terminal use, choose **Selo → Settings → General → Install in ~/.local
 and include that directory in your `PATH`. You can also run
 `/Applications/Selo.app/Contents/Helpers/selo` directly.
 
-To update, quit Selo, replace it in Applications with the new ZIP’s copy
-and reopen it. You may need to approve permissions again. Automatic updates
-are available only in the [notarized build](#publish-a-notarized-mac-release).
+Selo checks GitHub Releases automatically and verifies the signature of
+each update. The app, CLI and agent update together. Selo waits for active
+transfers to finish before restarting. Choose **Selo → Check for Updates…**
+to check now or **Settings → Updates** to change the defaults. If you have
+an older build without this menu, quit Selo and install the DMG once.
+macOS may ask you to approve permissions again.
 
 ## Command line
 
@@ -70,7 +75,7 @@ Omit `release` for a development build. Both commands build for the current Mac.
 ### Package the GitHub download
 
 Choose **Actions → Apple packages → Run workflow** to build a branch.
-Unpack the `selo-macos` artifact to get `Selo-macOS.zip`.
+Unpack the `selo-macos` artifact to get `Selo-macOS.dmg`.
 
 The release workflow runs the following steps on macOS. Replace `X.Y.Z` with
 the numeric version from the root `Cargo.toml`. No Apple account is needed.
@@ -81,8 +86,8 @@ macos/package.sh X.Y.Z
 ```
 
 The script builds both architectures, signs the app and its helpers ad hoc,
-then verifies the extracted app and runs its CLI. The result is
-`dist/Selo-macOS.zip`. Test opening it and sending a file on a second Mac
+then mounts the disk image, verifies its contents and runs the CLI. The result is
+`dist/Selo-macOS.dmg`. Test opening it and sending a file on a second Mac
 before announcing a release.
 
 ## Using Selo
@@ -108,7 +113,7 @@ before announcing a release.
 macos/check.sh
 ```
 
-Run this from the repository root. Linux with Swift 6 and dbus-daemon runs the workspace checks, exercises the shared CLI against two isolated Linux services, and tests the Swift adapter against the agent in process. On a Mac or in a macOS VM, run it from Terminal in a signed-in desktop session. It tests the engine, builds and checks the app signature, runs the Swift test, then saves `macos/build/Selo.zip` and seven PNGs in `macos/build/screenshots`. The gallery uses sample devices and opens no pairing session.
+Run this from the repository root. Linux with Swift 6 and dbus-daemon runs the workspace checks, exercises the shared CLI against two isolated Linux services, and tests the Swift adapter against the agent in process. On a Mac or in a macOS VM, run it from Terminal in a signed-in desktop session. It tests the engine, builds and checks the app signature, runs the Swift test, then saves `macos/build/Selo.app` and seven PNGs in `macos/build/screenshots`. The gallery uses sample devices and opens no pairing session.
 
 In a disposable Mac test account, use `macos/check.sh --launch` to also launch the packaged app and verify the CLI connects before and after quitting the app. This opens the account’s real Selo data and can request notification access.
 
@@ -116,49 +121,20 @@ For just the Swift test, run `macos/test.sh` on either platform. It pairs two en
 
 On a Mac, also check Finder Services, camera access, local network access, notification actions, login and sleep/wake. With a paired Android phone, ring, answer and end a call. Confirm that a previously muted output stays muted and that Selo restores an output it muted.
 
+## Release updates
 
-## Publish a notarized Mac release
+Every [stable release](../docs/releasing.md) includes the universal DMG
+and a signed [Sparkle feed](https://github.com/FarisZR/selo/releases/latest/download/appcast.xml).
+The feed points to the DMG on that exact tag. Selo verifies the feed and
+the disk image with the [public key](sparkle.pub) built into the app.
+Prereleases do not change the feed.
 
-This optional Developer ID build produces a separate disk image with
-Sparkle updates. Use **Selo → Check for Updates…** or **Settings → Updates**.
-The app, CLI and agent update together after active transfers finish.
+After packaging, run `python3 -B macos/Tests/check_update.py` on macOS to
+test signing on a temporary copy. It checks that Sparkle rejects changes to
+either file. The branch workflow runs this test without the release key.
 
-Use a Mac with Xcode, Rust, Python 3 and GitHub CLI access to the repository.
-Prepare a Developer ID Application certificate and a Keychain profile for
-`xcrun notarytool`. Set `DEVELOPER_ID` to the signing identity, `TEAM_ID` to the
-Apple team ID and `NOTARY_PROFILE` to that profile name. Set up
-[Sparkle signing](https://sparkle-project.org/documentation/publishing/) once.
-
-```sh
-rustup target add aarch64-apple-darwin x86_64-apple-darwin
-macos/sparkle.sh
-macos/build/sparkle/bin/generate_keys
-```
-
-Back up the private key securely and use the same signing key for later
-releases. Only its public key goes in the app. Use a clean checkout of the
-published stable GitHub tag whose version matches the workspace. To build,
-notarize and publish the Mac assets for that tag, run
-
-```sh
-macos/release.py vX.Y.Z --publish
-```
-
-Omit `--publish` for a local build that still submits to Apple for notarization.
-Move that build out of `macos/build/vX.Y.Z` before rebuilding the same version.
-The script signs both architectures and their nested helpers, notarizes and
-staples the disk image, and uses Sparkle to sign the final image and feed.
-It uploads `Selo-macOS.dmg` and `appcast.xml` to the versioned GitHub release.
-It also publishes a copy of the signed feed at the fixed `macos-updates`
-prerelease. This keeps the feed available when another platform ships alone.
-Keep the original signed files and `digests.json` in `macos/build/vX.Y.Z`.
-After an interrupted upload, rerun `macos/release.py vX.Y.Z --publish --resume`.
-This verifies the original pair and the GitHub checksums, uploads missing files
-and stages the new feed before switching the public URL. If the switch fails,
-the script attempts to restore the old feed. Never edit a signed feed or
-replace a versioned download.
-
-The [tap](https://github.com/FarisZR/homebrew-tap) reads GitHub Releases on
-its usual schedule and pins the newest complete Mac image by SHA-256. Before
-publishing broadly, test an upgrade on a Mac with a queued send, check
-`selo --version`, then verify delivery after reconnecting the recipient.
+Before announcing an update, install the previous release, queue a send
+to an offline device and start a large transfer to another device. Check
+for updates and confirm that Selo restarts after the active transfer finishes.
+Run `selo --version` and `selo devices --json` to check the CLI and agent.
+Reconnect the offline device and confirm the queued file arrives.
