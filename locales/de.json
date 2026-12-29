@@ -405,7 +405,7 @@
   "Received from {0}": "Von {0} empfangen",
   "Receiving": "Empfangen",
   "Receiving from {0}": "Empfangen von {0}",
-  "Receiving {0} from {1}": "Empfangen von {1} von {0}",
+  "Receiving {0} from {1}": "{0} wird von {1} empfangen",
   "Recent": "Zuletzt",
   "Recent transfers": "Letzte Übertragungen",
   "Recent transfers will appear here.": "Die letzten Übertragungen werden hier angezeigt.",

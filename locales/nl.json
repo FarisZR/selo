@@ -405,7 +405,7 @@
   "Received from {0}": "Ontvangen van {0}",
   "Receiving": "Ontvangen",
   "Receiving from {0}": "Ontvangen van {0}",
-  "Receiving {0} from {1}": "Ontvangen van {1} van {0}",
+  "Receiving {0} from {1}": "{0} ontvangen van {1}",
   "Recent": "Recent",
   "Recent transfers": "Recente overdrachten",
   "Recent transfers will appear here.": "Recente transacties worden hier weergegeven.",

@@ -107,7 +107,7 @@
   "Clipboard is empty": "El portapapeles está vacío",
   "Clipboard sent": "Portapapeles enviado",
   "Clipboard sent to {0}": "El portapapeles enviado a {0}",
-  "Clipboard sent to {0} of {1} devices": "El portapapeles enviado a {0} de {1} dispositivos",
+  "Clipboard sent to {0} of {1} devices": "Portapapeles enviado a {0} de {1} dispositivos",
   "Clipboard sync is unavailable": "La sincronización del portapapeles no está disponible",
   "Clipboard text is too long": "El texto del portapapeles es demasiado largo",
   "Clipboard text is too long.": "El texto del portapapeles es demasiado largo.",

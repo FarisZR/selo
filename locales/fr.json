@@ -526,7 +526,7 @@
   "Sending {0} to {1}": "Envoyer {0} vers {1}",
   "Sent": "Envoyés",
   "Sent to {0}": "Envoyé à {0}",
-  "Sent to {0} of {1} devices": "Envoyé à {0} de {1} appareils",
+  "Sent to {0} of {1} devices": "Envoi à {0} appareils sur {1}",
   "Service unavailable": "Service non disponible",
   "Set up": "Configuration",
   "Set up Selo": "Configurer Selo",
