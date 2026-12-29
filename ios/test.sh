@@ -3,6 +3,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 if [[ ${SELO_NATIVE_BUILT:-} != 1 ]]; then ios/native.sh host; fi
 out=ios/build/Host
-swiftc -I "$out" "$out/SeloEngine.swift" locales/Strings.swift ios/Shared/{Events,Outbox,History,Session}.swift \
+flags=(-I "$out")
+if [[ $(uname -s) == Darwin ]]; then flags+=(-framework SystemConfiguration); fi
+swiftc "${flags[@]}" "$out/SeloEngine.swift" locales/Strings.swift ios/Shared/{Events,Outbox,History,Session}.swift \
   ios/Tests/EngineSmoke.swift "$out/host/libselo_ffi.a" -o ios/build/EngineSmoke
 ios/build/EngineSmoke
