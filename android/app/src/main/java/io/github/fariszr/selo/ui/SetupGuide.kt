@@ -1,7 +1,7 @@
 package io.github.fariszr.selo.ui
 
 import android.Manifest
-import android.annotation.SuppressLint
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Activity
 import android.app.StatusBarManager
 import android.content.ComponentName
@@ -13,6 +13,7 @@ import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.view.accessibility.AccessibilityManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -53,12 +54,14 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import io.github.fariszr.selo.BuildConfig
 import io.github.fariszr.selo.ClipboardTileService
-import io.github.fariszr.selo.ClipboardAccess
 import io.github.fariszr.selo.Notifications
 import io.github.fariszr.selo.R
 import io.github.fariszr.selo.SeloNotificationListener
+import io.github.fariszr.selo.Sharing
 import io.github.fariszr.selo.engine.Features
+import io.github.fariszr.selo.seloCore
 
 private const val SETUP_PREFS = "selo_setup"
 private const val KEY_SETUP_SHOWN = "setup_shown"
@@ -70,7 +73,6 @@ internal data class SetupState(
     val notificationsGranted: Boolean,
     val phoneStateGranted: Boolean,
     val notificationAccessGranted: Boolean,
-    val batteryAllowed: Boolean,
     val clipboardTileAdded: Boolean,
     val automaticClipboard: Boolean,
     val localNetwork: Boolean,
@@ -78,9 +80,9 @@ internal data class SetupState(
     fun missingItems(features: Features): List<Int> = buildList {
         if (!localNetwork) add(R.string.local_network_lower)
         if (!notificationsGranted) add(R.string.notifications_lower)
+        if (BuildConfig.IS_PLAY) return@buildList
         if (features.calls && !phoneStateGranted) add(R.string.phone_calls_lower)
         if (features.notifications && !notificationAccessGranted) add(R.string.notification_access_lower)
-        if (!batteryAllowed) add(R.string.background_activity_lower)
         if (features.clipboard && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !automaticClipboard) {
             add(R.string.automatic_clipboard_lower)
         }
@@ -95,14 +97,15 @@ internal fun inspectSetupState(context: Context): SetupState {
         prefs.getBoolean(KEY_TILE_ADDED, false)
     return SetupState(
         notificationsGranted = Notifications.canPost(context),
-        phoneStateGranted = ContextCompat.checkSelfPermission(
+        phoneStateGranted = Sharing.PHONE_STATE.allowed(context) && ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.READ_PHONE_STATE,
         ) == PackageManager.PERMISSION_GRANTED,
         notificationAccessGranted = SeloNotificationListener.isAccessGranted(context),
-        batteryAllowed = !inspectBatteryStatus(context).needsAttention,
         clipboardTileAdded = tileAdded,
-        automaticClipboard = ClipboardAccess.enabled(context),
+        automaticClipboard = !BuildConfig.IS_PLAY && context.getSystemService(AccessibilityManager::class.java)
+            .getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+            .any { it.resolveInfo.serviceInfo.packageName == context.packageName },
         localNetwork = Build.VERSION.SDK_INT < 37 || ContextCompat.checkSelfPermission(
             context, Manifest.permission.ACCESS_LOCAL_NETWORK,
         ) == PackageManager.PERMISSION_GRANTED,
@@ -179,7 +182,7 @@ fun SetupSheet(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = stringResource(R.string.allow_these_permissions_so_files_clipboard),
+                    text = stringResource(R.string.setup_choices),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -235,11 +238,16 @@ fun SetupSheet(
 
             SetupPermissionCard(
                 title = stringResource(R.string.phone_calls),
-                subtitle = stringResource(R.string.mute_computers_and_pause_media_during),
+                subtitle = stringResource(R.string.phone_sharing_description),
                 done = state.phoneStateGranted,
                 doneLabel = stringResource(R.string.allowed),
                 actionLabel = stringResource(R.string.allow),
                 onAction = {
+                    Sharing.PHONE_STATE.setAllowed(context, true)
+                    if (inspectSetupState(context).phoneStateGranted) {
+                        refresh()
+                        return@SetupPermissionCard
+                    }
                     val asked = prefs.getBoolean(KEY_PHONE_REQUESTED, false)
                     val canPrompt = !asked || (
                         activity != null && ActivityCompat.shouldShowRequestPermissionRationale(
@@ -258,23 +266,25 @@ fun SetupSheet(
 
             SetupPermissionCard(
                 title = stringResource(R.string.notification_access),
-                subtitle = stringResource(R.string.mirror_phone_notifications_and_voip_calls),
+                subtitle = stringResource(R.string.notification_sharing_description),
                 done = state.notificationAccessGranted,
                 doneLabel = stringResource(R.string.allowed),
                 actionLabel = stringResource(R.string.allow),
-                onAction = { openNotificationAccess(context) },
+                onAction = {
+                    Sharing.NOTIFICATIONS.setAllowed(context, true)
+                    if (SeloNotificationListener.isAccessGranted(context)) {
+                        context.seloCore.offerNotificationActions(true)
+                        refresh()
+                    } else {
+                        openNotificationAccess(context)
+                    }
+                },
             )
 
-            SetupPermissionCard(
-                title = stringResource(R.string.background_activity),
-                subtitle = stringResource(R.string.help_selo_stay_reachable_when_the),
-                done = state.batteryAllowed,
-                doneLabel = stringResource(R.string.allowed),
-                actionLabel = stringResource(R.string.allow),
-                onAction = { requestIgnoreBatteryOptimizations(context) },
-            )
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (BuildConfig.IS_PLAY && features.clipboard) {
+                SendOnOpenRow()
+            }
+            if (!BuildConfig.IS_PLAY && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 SetupPermissionCard(
                     title = stringResource(R.string.automatic_clipboard_title),
                     subtitle = stringResource(R.string.enable_selo_automatic_clipboard_in_accessibility_description),
@@ -283,9 +293,11 @@ fun SetupSheet(
                     actionLabel = stringResource(R.string.set_up),
                     onAction = { openClipboardAccess(context) },
                 )
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 SetupPermissionCard(
                     title = stringResource(R.string.clipboard_tile_optional),
-                    subtitle = stringResource(R.string.use_quick_settings_if_a_copy),
+                    subtitle = stringResource(R.string.tile_description),
                     done = state.clipboardTileAdded,
                     doneLabel = stringResource(R.string.added),
                     actionLabel = stringResource(R.string.add_tile),
@@ -356,24 +368,6 @@ private fun SetupPermissionCard(
     }
 }
 
-@SuppressLint("BatteryLife")
-private fun requestIgnoreBatteryOptimizations(context: Context) {
-    val battery = inspectBatteryStatus(context)
-    if (!battery.backgroundRestricted) {
-        val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-            data = Uri.parse("package:${context.packageName}")
-        }
-        if (intent.resolveActivity(context.packageManager) != null) {
-            try {
-                context.startActivity(intent)
-                return
-            } catch (_: Throwable) {
-            }
-        }
-    }
-    openBatterySettings(context, battery.backgroundRestricted)
-}
-
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 internal fun requestClipboardTileTracked(context: Context, onUpdated: () -> Unit = {}) {
     val statusBar = context.getSystemService(StatusBarManager::class.java) ?: return
@@ -397,7 +391,7 @@ internal fun requestClipboardTileTracked(context: Context, onUpdated: () -> Unit
     }
 }
 
-private fun openAppDetailsSettings(context: Context) {
+internal fun openAppDetailsSettings(context: Context) {
     try {
         context.startActivity(
             Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
@@ -415,8 +409,13 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 }
 
 internal fun openClipboardAccess(context: Context) {
-    val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-    context.startActivity(intent)
+    if (!BuildConfig.IS_PLAY) {
+        try {
+            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        } catch (_: android.content.ActivityNotFoundException) {
+            openAppDetailsSettings(context)
+        }
+    }
 }
 
 private const val KEY_LOCAL_NETWORK = "local_network_requested"

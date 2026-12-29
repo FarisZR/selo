@@ -1,3 +1,7 @@
+import com.android.build.api.artifact.SingleArtifact
+import com.android.tools.build.bundletool.commands.DumpCommand
+import java.io.ByteArrayOutputStream
+import java.io.PrintStream
 import java.util.Properties
 import javax.inject.Inject
 import org.gradle.api.DefaultTask
@@ -101,6 +105,27 @@ val hasReleaseSigning = !releaseStoreFile.isNullOrBlank() &&
 val releaseVersionName = System.getenv("SELO_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "0.1.0"
 val releaseVersionCode = System.getenv("SELO_VERSION_CODE")?.toIntOrNull() ?: 100
 
+// Keep sync, lint and ordinary APK builds usable without the Play upload key.
+val checkPlayRelease = tasks.register("checkPlayRelease") {
+    val signed = hasReleaseSigning
+    val version = releaseVersionName
+    val code = releaseVersionCode
+    doLast {
+        check(signed) { "Configure all four release signing credentials for Play." }
+        val stable = Regex("""(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)""")
+        val (major, minor, patch) = checkNotNull(stable.matchEntire(version)) {
+            "Set SELO_VERSION_NAME to X.Y.Z with minor and patch in 0..99."
+        }.destructured
+        val expected = major.toLong() * 10000 + minor.toInt() * 100 + patch.toInt()
+        check(code in 901..2_100_000_000 && code.toLong() == expected) {
+            "Set SELO_VERSION_CODE to major * 10000 + minor * 100 + patch in 901..2100000000."
+        }
+    }
+}
+tasks.matching { it.name == "packagePlay" || it.name == "packagePlayBundle" }.configureEach {
+    dependsOn(checkPlayRelease)
+}
+
 abstract class GenerateTranslations : DefaultTask() {
     @get:OutputDirectory
     abstract val resources: DirectoryProperty
@@ -134,6 +159,7 @@ android {
         targetSdk = 36
         versionCode = releaseVersionCode
         versionName = releaseVersionName
+        buildConfigField("boolean", "IS_PLAY", "false")
 
         ndk {
             abiFilters.addAll(requestedAbis.get())
@@ -168,11 +194,27 @@ android {
                 "proguard-rules.pro",
             )
         }
+        create("play") {
+            initWith(getByName("release"))
+            matchingFallbacks += "release"
+            signingConfig = signingConfigs.findByName("release")
+            buildConfigField("boolean", "IS_PLAY", "true")
+        }
     }
 
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    sourceSets {
+        for (variant in listOf("debug", "release")) {
+            getByName(variant) {
+                manifest.srcFile("src/direct/AndroidManifest.xml")
+                java.directories.add("src/direct/java")
+                res.directories.add("src/direct/res")
+            }
+        }
     }
 
     compileOptions {
@@ -193,7 +235,54 @@ android {
     }
 }
 
+// The two optimized variants use the same Rust libraries and bindings.
+val nativeTasks = listOf("debug", "release").associateWith { profileName ->
+    val cap = profileName.replaceFirstChar { it.uppercase() }
+    tasks.register<BuildNativeTask>("buildNative$cap") {
+        profile.set(profileName)
+        abis.set(requestedAbis)
+        scriptFile.set(rootProject.file("native.sh"))
+        cargoLock.set(rootProject.file("../Cargo.lock"))
+        crateSources.from(
+            rootProject.fileTree("../crates") {
+                exclude("**/target/**")
+            }
+        )
+        jniLibsDir.set(layout.buildDirectory.dir("generated/native/$profileName/jniLibs"))
+        kotlinDir.set(layout.buildDirectory.dir("generated/native/$profileName/kotlin"))
+    }
+}
+
 androidComponents {
+    onVariants(selector().withBuildType("play")) { variant ->
+        val bundle = variant.artifacts.get(SingleArtifact.BUNDLE)
+        tasks.register("verifyPlayBundle") {
+            inputs.file(bundle)
+            doLast {
+                // Inspect what ships, including contributions from library manifests.
+                val output = ByteArrayOutputStream()
+                DumpCommand.builder()
+                    .setBundlePath(bundle.get().asFile.toPath())
+                    .setDumpTarget(DumpCommand.DumpTarget.MANIFEST)
+                    .setOutputStream(PrintStream(output))
+                    .build().execute()
+                val manifest = output.toString()
+                for (blocked in listOf(
+                    "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS", "USE_FULL_SCREEN_INTENT",
+                    "BIND_ACCESSIBILITY_SERVICE", "android.accessibilityservice", ".ClipboardAccess",
+                )) {
+                    check(blocked !in manifest) { "Unexpected Play manifest entry: $blocked" }
+                }
+                for (required in listOf(
+                    "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_CONNECTED_DEVICE",
+                    "FOREGROUND_SERVICE_DATA_SYNC", "FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+                )) {
+                    check("\"android.permission.$required\"" in manifest) { "Missing Play permission: $required" }
+                }
+            }
+        }
+    }
+
     onVariants { variant ->
         val cap = variant.name.replaceFirstChar { it.uppercase() }
         val translations = tasks.register<GenerateTranslations>("generate${cap}Translations") {
@@ -201,20 +290,7 @@ androidComponents {
             inputs.file("src/main/res/values/strings.xml")
         }
         variant.sources.res?.addGeneratedSourceDirectory(translations, GenerateTranslations::resources)
-        val profileName = if (variant.buildType == "release") "release" else "debug"
-        val task = tasks.register<BuildNativeTask>("buildNative$cap") {
-            profile.set(profileName)
-            abis.set(requestedAbis)
-            scriptFile.set(rootProject.file("native.sh"))
-            cargoLock.set(rootProject.file("../Cargo.lock"))
-            crateSources.from(
-                rootProject.fileTree("../crates") {
-                    exclude("**/target/**")
-                }
-            )
-            jniLibsDir.set(layout.buildDirectory.dir("generated/native/${variant.name}/jniLibs"))
-            kotlinDir.set(layout.buildDirectory.dir("generated/native/${variant.name}/kotlin"))
-        }
+        val task = nativeTasks.getValue(if (variant.buildType == "debug") "debug" else "release")
         variant.sources.jniLibs?.addGeneratedSourceDirectory(task, BuildNativeTask::jniLibsDir)
         variant.sources.kotlin?.addGeneratedSourceDirectory(task, BuildNativeTask::kotlinDir)
         tasks.matching { it.name == "pre${cap}Build" }.configureEach {

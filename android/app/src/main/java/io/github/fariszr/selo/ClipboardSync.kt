@@ -132,6 +132,7 @@ object ClipboardSync {
         onDelivered: ((Boolean) -> Unit)? = null,
         recentOnly: Boolean = false,
     ): ReadStatus {
+        if (!explicit && !Sharing.CLIPBOARD_ON_OPEN.allowed(context)) return ReadStatus.Empty
         val takesImages = core.cachedDevices().any {
             IMAGE in it.receives && (explicit || it.share.clipboard) && (deviceIds == null || it.id in deviceIds)
         }
