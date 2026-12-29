@@ -24,9 +24,16 @@ struct LinkPanel: View {
     var body: some View {
         VStack(spacing: 18) {
             Text(pairing ? localized("Add device") : localized("One-time transfer")).font(.title2.bold())
+            let show = Text(pairing ? localized("Show code") : localized("Receive")).tag(true)
+            let use = Text(pairing ? localized("Use a code") : localized("Send")).tag(false)
             Picker("Method", selection: $showCode) {
-                Text(pairing ? localized("Show code") : localized("Receive")).tag(true)
-                Text(pairing ? localized("Use a code") : localized("Send")).tag(false)
+                if SeloApp.reverseControls {
+                    use
+                    show
+                } else {
+                    show
+                    use
+                }
             }.pickerStyle(.segmented).labelsHidden().disabled(busy)
             if showCode {
                 Invitation(client: client, pairing: pairing)

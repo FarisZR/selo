@@ -18,66 +18,79 @@ struct Preferences: View {
     private enum Field { case name, relay }
 
     var body: some View {
-        TabView(selection: $pane) {
-            Form {
-                Section {
-                    TextField("Device name", text: $name)
-                        .focused($editing, equals: .name).disabled(savingName)
-                    Toggle("Open at login", isOn: Binding(get: { login }, set: setLogin))
-                    if SMAppService.mainApp.status == .requiresApproval {
-                        Button("Allow in System Settings…") { SMAppService.openSystemSettingsLoginItems() }
-                    }
-                }
-                Section {
-                    TextField("Relay server", text: $relay, prompt: Text("Default"))
-                        .focused($editing, equals: .relay).disabled(savingRelay)
-                } footer: {
-                    Text("Enter an HTTPS address or leave blank to use public relays.")
-                }
-                #if !SCREENSHOTS
-                LabeledContent("Command line") {
-                    Button("Install in ~/.local/bin") { installCLI() }
-                        .help("Homebrew already installs the selo command.")
-                }
-                #endif
-                LabeledContent("Save files to") {
-                    Button { NSWorkspace.shared.open(client.downloads) } label: {
-                        Label("Downloads/Selo", systemImage: "folder")
-                    }
+        let general = Form {
+            Section {
+                TextField("Device name", text: $name)
+                    .focused($editing, equals: .name).disabled(savingName)
+                Toggle("Open at login", isOn: Binding(get: { login }, set: setLogin))
+                if SMAppService.mainApp.status == .requiresApproval {
+                    Button("Allow in System Settings…") { SMAppService.openSystemSettingsLoginItems() }
                 }
             }
-            .onSubmit { editing = nil }
-            .onChange(of: editing) { previous, _ in save(previous) }
-            .onDisappear { save(editing) }
-            .tabItem { Label("General", systemImage: "gearshape") }.tag(0)
-
-            Form {
-                Section {
-                    FeatureToggles(features: $client.features) { client.save($0, device: nil) }
-                } footer: {
-                    Text("To change sharing for one device, use its menu in the sidebar.")
-                }
-                Section {
-                    Toggle("Automatically send clipboard", isOn: $autoCopy)
-                        .disabled(!client.features.clipboard)
-                        .onChange(of: autoCopy) { client.updateClipboard() }
-                    Toggle("Mute this Mac during calls", isOn: $mute)
-                        .disabled(!client.features.calls)
-                        .onChange(of: mute) { client.alerts.checkCalls() }
-                    Button("Notification settings…") {
-                        if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
-                            NSWorkspace.shared.open(url)
-                        }
-                    }
-                } footer: {
-                    Text("Automatic sharing skips Selo links and items marked private.")
-                }
+            Section {
+                TextField("Relay server", text: $relay, prompt: Text("Default"))
+                    .focused($editing, equals: .relay).disabled(savingRelay)
+            } footer: {
+                Text("Enter an HTTPS address or leave blank to use public relays.")
             }
-            .tabItem { Label("Continuity", systemImage: "rectangle.connected.to.line.below") }.tag(1)
-            #if SPARKLE
-            UpdateSettings(updates: client.updates)
-                .tabItem { Label("Updates", systemImage: "arrow.down.circle") }.tag(2)
+            #if !SCREENSHOTS
+            LabeledContent("Command line") {
+                Button("Install in ~/.local/bin") { installCLI() }
+                    .help("Homebrew already installs the selo command.")
+            }
             #endif
+            LabeledContent("Save files to") {
+                Button { NSWorkspace.shared.open(client.downloads) } label: {
+                    Label("Downloads/Selo", systemImage: "folder")
+                }
+            }
+        }
+        .onSubmit { editing = nil }
+        .onChange(of: editing) { previous, _ in save(previous) }
+        .onDisappear { save(editing) }
+        .tabItem { Label("General", systemImage: "gearshape") }.tag(0)
+
+        let continuity = Form {
+            Section {
+                FeatureToggles(features: $client.features) { client.save($0, device: nil) }
+            } footer: {
+                Text("To change sharing for one device, use its menu in the sidebar.")
+            }
+            Section {
+                Toggle("Automatically send clipboard", isOn: $autoCopy)
+                    .disabled(!client.features.clipboard)
+                    .onChange(of: autoCopy) { client.updateClipboard() }
+                Toggle("Mute this Mac during calls", isOn: $mute)
+                    .disabled(!client.features.calls)
+                    .onChange(of: mute) { client.alerts.checkCalls() }
+                Button("Notification settings…") {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+            } footer: {
+                Text("Automatic sharing skips Selo links and items marked private.")
+            }
+        }
+        .tabItem { Label("Continuity", systemImage: "rectangle.connected.to.line.below") }.tag(1)
+        #if SPARKLE
+        let updates = UpdateSettings(updates: client.updates)
+            .tabItem { Label("Updates", systemImage: "arrow.down.circle") }.tag(2)
+        #endif
+        TabView(selection: $pane) {
+            if SeloApp.reverseControls {
+                #if SPARKLE
+                updates
+                #endif
+                continuity
+                general
+            } else {
+                general
+                continuity
+                #if SPARKLE
+                updates
+                #endif
+            }
         }
         .alert("Command line", isPresented: Binding(get: { installation != nil }, set: { if !$0 { installation = nil } })) {
             Button("OK") {}
