@@ -8,6 +8,10 @@ Device names, file names and messages are sample data. Select an image to view i
 
 <a href="android-devices.png"><img src="android-devices.png" width="275" alt="Android devices"></a> <a href="android-once.png"><img src="android-once.png" width="275" alt="Android once"></a> <a href="android-settings.png"><img src="android-settings.png" width="275" alt="Android settings"></a>
 
+## iOS
+
+<a href="ios-devices.png"><img src="ios-devices.png" width="275" alt="iOS devices"></a> <a href="ios-settings.png"><img src="ios-settings.png" width="275" alt="iOS settings"></a>
+
 ## Linux
 
 [![Linux devices](linux-devices.png)](linux-devices.png)

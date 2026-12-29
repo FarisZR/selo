@@ -10,7 +10,7 @@ Device names, file names and messages are sample data. Select an image to view i
 
 ## iOS
 
-<a href="ios-devices.png"><img src="ios-devices.png" width="275" alt="iOS devices"></a>
+<a href="ios-devices.png"><img src="ios-devices.png" width="275" alt="iOS devices"></a> <a href="ios-settings.png"><img src="ios-settings.png" width="275" alt="iOS settings"></a>
 
 ## Linux
 
