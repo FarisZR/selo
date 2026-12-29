@@ -392,7 +392,7 @@ final class Client: ObservableObject {
     func pick(_ targets: [Device]) {
         if state.pendingShare {
             Task {
-                do { try await session.drain(to: targets.map(\.id)); try await refresh() }
+                do { try await session.drain(to: targets); try await refresh() }
                 catch { report(error) }
             }
         } else { picker = targets }

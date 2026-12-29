@@ -92,6 +92,8 @@ struct Outbox {
     struct Request: Codable {
         let devices: [String]
         let text: String?
+
+        var capability: String { text == nil ? "file" : "text" }
     }
 
     func publish(to devices: [String], text: String?) throws {

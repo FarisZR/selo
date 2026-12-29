@@ -150,7 +150,9 @@ struct HomeView: View {
                     Text("Devices")
                 } footer: {
                     if client.importing { ProgressView("Preparing files") }
-                    else if transfers.isEmpty { Text("Tap a device to send files.") }
+                    else if transfers.isEmpty && !client.state.pendingShare && devices.contains(where: { $0.receives.contains("file") }) {
+                        Text("Tap a device to send files.")
+                    }
                 }
                 .disabled(client.importing)
             }
@@ -181,8 +183,11 @@ struct HomeView: View {
         let files = targets.filter { $0.receives.contains("file") }
         let texts = targets.filter { $0.receives.contains("text") }
         let clipboard = targets.contains { $0.receives.contains("clipboard") || $0.receives.contains("clipboard_image") }
+        let primary = client.state.pendingShare
+            ? targets.filter { !client.state.pendingContent.isDisjoint(with: $0.receives) }
+            : files
         return HStack {
-            Button { client.pick(client.state.pendingShare ? targets : files) } label: {
+            Button { client.pick(primary) } label: {
                 HStack(spacing: 14) {
                     Image(systemName: one.map { Destination($0).symbol } ?? "laptopcomputer.and.iphone")
                         .font(.system(size: 23, weight: .medium))
@@ -211,11 +216,11 @@ struct HomeView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(files.isEmpty && !client.state.pendingShare)
+            .disabled(primary.isEmpty)
             .accessibilityHint("Choose files to send")
             Menu {
                 if !files.isEmpty {
-                    Button("Send files", systemImage: "folder") { client.pick(files) }
+                    Button("Send files", systemImage: "folder") { client.picker = files }
                     Button("Send photos or videos", systemImage: "photo.on.rectangle") { client.sheet = .photos(files) }
                 }
                 if !texts.isEmpty {

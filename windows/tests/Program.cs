@@ -117,6 +117,10 @@ try
     await phone.StandardInput.WriteLineAsync(pair.Link);
     var peer = await Paired();
     Check(peer.Kind == "phone" && peer.Share.Clipboard && peer.Receives.Contains("clipboard_image"), "Missing phone features");
+    var reader = peer with { Receives = ["example.reading-progress.v1"], Ring = new RingStatus(true, false, "") };
+    Check(!reader.CanReceiveDraft && !reader.CanReceiveClipboard && !reader.CanRing, "Undeclared actions available");
+    var images = reader with { Receives = ["clipboard_image"] };
+    Check(images.CanReceiveClipboard && !images.CanReceiveDraft, "Image-only clipboard unavailable");
     await Expect("peers", m => m.GetProperty("peers")[0].Deserialize<Peer>(json)!.Status
         == "Connected, battery 42%, charging");
     await engine.Request(new { op = "clipboard", text = "pc copy", manual = false });
