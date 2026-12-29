@@ -33,9 +33,9 @@ const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
 /// The receiver answers an offer without asking anyone, so silence means the
 /// link is dead even if QUIC has not noticed yet.
 const ACCEPT_TIMEOUT: Duration = Duration::from_secs(8);
-/// Room left on the receiver's disk.
 /// How long a link from earlier gets to answer before we make a new one.
 const OLD_LINK_TIMEOUT: Duration = Duration::from_secs(2);
+/// Room left on the receiver's disk.
 const SPACE_MARGIN: u64 = 64 * 1024 * 1024;
 const BACKOFF_SECS: [u64; 8] = [1, 2, 5, 15, 30, 60, 120, 300];
 
@@ -544,6 +544,7 @@ impl Inner {
         let total: u64 = offered.iter().map(|f| f.size).sum();
         let text = job.info.lock().unwrap().text.clone();
         let offer = Offer {
+            eager: false,
             id: wire_id(&job.id, &offered),
             files: offered.clone(),
             text,
@@ -565,17 +566,19 @@ impl Inner {
         let request = if job.once.is_some() {
             Msg::Offer(offer)
         } else {
-            let item = if let Some(data) = job.data.lock().unwrap().clone() {
+            let mut item = if let Some(data) = job.data.lock().unwrap().clone() {
                 data
             } else if let Some(text) = offer.text {
-                Data::new(content::TEXT, offer.id, text.as_bytes())
+                Data::new(content::TEXT, offer.id, text.into_bytes())
             } else {
-                let mut data = Data::json_with_id(content::FILE, offer.id, &offer.files);
-                data.stream = Some(total);
+                let mut data = Data::stream(content::FILE, offer.id, total);
+                data.metadata =
+                    serde_json::to_value(&offer.files).map_err(|e| Stop::Fatal(e.to_string()))?;
                 data
             };
             self.check_takes(&[job.peer], &item.capability)
                 .map_err(|e| Stop::Fatal(e.to_string()))?;
+            item.queued = true;
             Msg::Data(item)
         };
         proto::write_msg(&mut send.0, &request).await.map_err(|e| {
@@ -586,37 +589,68 @@ impl Inner {
                 Stop::Fatal(e.to_string())
             }
         })?;
-        let inline = matches!(&request, Msg::Data(data) if data.stream.is_none());
-        if inline {
-            send.0.finish().map_err(|e| Stop::Link(e.into()))?;
-        }
-        let reply = tokio::time::timeout(patience, proto::read_msg(&mut recv))
-            .await
-            .map_err(|_| anyhow!("no answer to the offer"))?
-            .map_err(cancelled_or_link)?;
-        let offsets = match reply {
-            Msg::Ack if inline => return Ok(Delivery::Complete),
-            Msg::Done => {
-                job.moved.store(total, Ordering::Relaxed);
-                return Ok(Delivery::Complete);
+        let inline = matches!(&request, Msg::Data(data) if !data.waits_for_accept());
+        let offsets = if inline && !sources.is_empty() {
+            vec![0]
+        } else {
+            if inline {
+                send.0.finish().map_err(|e| Stop::Link(e.into()))?;
             }
-            Msg::Reject {
-                code: Some(code), ..
-            } if code == proto::CODE_BUSY => {
-                return Ok(Delivery::Busy);
-            }
-            Msg::Reject { reason, .. } => return Err(Stop::Fatal(reason)),
-            Msg::Accept { offsets }
-                if !offered.is_empty()
-                    && offsets.len() == offered.len()
-                    && offsets
+            let reply = tokio::time::timeout(patience, proto::read_msg(&mut recv))
+                .await
+                .map_err(|_| anyhow!("no answer to the offer"))?
+                .map_err(cancelled_or_link)?;
+            match reply {
+                Msg::Ack if inline => return Ok(Delivery::Complete),
+                Msg::Done => {
+                    job.moved.store(total, Ordering::Relaxed);
+                    return Ok(Delivery::Complete);
+                }
+                Msg::Reject {
+                    code: Some(code), ..
+                } if code == proto::CODE_BUSY => {
+                    return Ok(Delivery::Busy);
+                }
+                Msg::Reject { reason, .. } => return Err(Stop::Fatal(reason)),
+                Msg::Accept { offsets } if job.once.is_none() && !inline => {
+                    let [mut offset] = offsets[..] else {
+                        return Err(Stop::Fatal("Invalid resume offset".into()));
+                    };
+                    if sources.is_empty()
+                        && let Msg::Data(data) = &request
+                    {
+                        let bytes = usize::try_from(offset)
+                            .ok()
+                            .and_then(|i| data.body.get(i..))
+                            .ok_or_else(|| Stop::Fatal("Invalid resume offset".into()))?;
+                        send.0.write_all(bytes).await.map_err(anyhow::Error::from)?;
+                        return finish_delivery(&mut send.0, &mut recv).await;
+                    }
+                    if offset > total || offered.is_empty() {
+                        return Err(Stop::Fatal("Invalid resume offset".into()));
+                    }
+                    offered
                         .iter()
-                        .zip(&offered)
-                        .all(|(offset, f)| *offset <= f.size) =>
-            {
-                offsets
+                        .map(|file| {
+                            let skip = offset.min(file.size);
+                            offset -= skip;
+                            skip
+                        })
+                        .collect()
+                }
+                Msg::Accept { offsets }
+                    if job.once.is_some()
+                        && !offered.is_empty()
+                        && offsets.len() == offered.len()
+                        && offsets
+                            .iter()
+                            .zip(&offered)
+                            .all(|(offset, f)| *offset <= f.size) =>
+                {
+                    offsets
+                }
+                _ => return Err(Stop::Fatal("The other device answered unexpectedly".into())),
             }
-            _ => return Err(Stop::Fatal("The other device answered unexpectedly".into())),
         };
         job.moved.store(
             offsets
@@ -665,18 +699,7 @@ impl Inner {
             job.progress(self, len);
             self.refresh_direct(conn, job);
         }
-        send.0.finish().map_err(|e| Stop::Link(e.into()))?;
-        match proto::read_msg(&mut recv)
-            .await
-            .map_err(cancelled_or_link)?
-        {
-            Msg::Done => Ok(Delivery::Complete),
-            Msg::Reject {
-                code: Some(code), ..
-            } if code == proto::CODE_BUSY => Ok(Delivery::Busy),
-            Msg::Reject { reason, .. } => Err(Stop::Fatal(reason)),
-            _ => Err(Stop::Fatal("The other device answered unexpectedly".into())),
-        }
+        finish_delivery(&mut send.0, &mut recv).await
     }
 
     fn refresh_direct(&self, conn: &Connection, job: &Job) {
@@ -686,6 +709,18 @@ impl Inner {
         }
         let direct = is_direct(conn);
         job.info.lock().unwrap().direct = direct;
+    }
+}
+
+async fn finish_delivery(send: &mut SendStream, recv: &mut RecvStream) -> Result<Delivery, Stop> {
+    send.finish().map_err(|e| Stop::Link(e.into()))?;
+    match proto::read_msg(recv).await.map_err(cancelled_or_link)? {
+        Msg::Done | Msg::Ack => Ok(Delivery::Complete),
+        Msg::Reject {
+            code: Some(code), ..
+        } if code == proto::CODE_BUSY => Ok(Delivery::Busy),
+        Msg::Reject { reason, .. } => Err(Stop::Fatal(reason)),
+        _ => Err(Stop::Fatal("The other device answered unexpectedly".into())),
     }
 }
 
@@ -796,7 +831,9 @@ impl Inner {
             if let Some(data) = &data {
                 return self.check_inbox(store, peer, data);
             }
-            (store.state.completed.contains(&receipt) || store.state.completed.contains(&key))
+            store
+                .completed(offer.content())
+                .any(|id| id == &receipt || id == &key)
                 .then_some(Msg::Done)
         };
         let (known, peer_name) = {
@@ -875,7 +912,7 @@ impl Inner {
                     job.discard_partial(self);
                 } else {
                     let mut store = self.store.lock().unwrap();
-                    store.complete(&receipt);
+                    store.complete(offer.content(), &receipt);
                     store.save_logged();
                 }
                 job.update(self, |t| {
@@ -936,13 +973,24 @@ impl Inner {
         builder
             .create(&dir)
             .map_err(|e| Stop::Fatal(format!("Could not receive data: {e}")))?;
+        // A paired body has one contiguous resume point, even when a
+        // typed handler splits the bytes across several local files.
+        let guest = conn.alpn() == proto::ALPN_ONCE;
+        let mut resume = !offer.eager;
         let offsets: Vec<u64> = offer
             .files
             .iter()
             .enumerate()
-            .map(|(i, f)| match std::fs::metadata(dir.join(i.to_string())) {
-                Ok(m) if m.len() <= f.size => m.len(),
-                _ => 0,
+            .map(|(i, f)| {
+                if !resume {
+                    return 0;
+                }
+                let have = match std::fs::metadata(dir.join(i.to_string())) {
+                    Ok(m) if m.len() <= f.size => m.len(),
+                    _ => 0,
+                };
+                resume = guest || have == f.size;
+                have
             })
             .collect();
         let total = offer
@@ -964,13 +1012,15 @@ impl Inner {
             t.error = None;
             t.direct = is_direct(conn);
         });
-        proto::write_msg(
-            send,
-            &Msg::Accept {
-                offsets: offsets.clone(),
-            },
-        )
-        .await?;
+        if !offer.eager {
+            proto::write_msg(
+                send,
+                &Msg::Accept {
+                    offsets: if guest { offsets.clone() } else { vec![have] },
+                },
+            )
+            .await?;
+        }
 
         let (tx, rx) = mpsc::channel::<Vec<Bytes>>(32);
         let sizes: Vec<_> = offer.files.iter().map(|f| f.size).zip(offsets).collect();
@@ -1005,7 +1055,7 @@ impl Inner {
                 job.progress(self, len);
                 self.refresh_direct(conn, job);
             }
-            if inbox {
+            if !guest {
                 // Stay in ordered mode. The last batch can already contain FIN.
                 match tokio::time::timeout(ACCEPT_TIMEOUT, recv.read_chunk(1)).await {
                     Ok(Ok(None)) => {}
@@ -1101,24 +1151,23 @@ fn write_files(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::tests::{paired_engines, raw};
+    use crate::engine::tests::{paired_engines, raw_data};
 
     #[tokio::test(flavor = "multi_thread")]
     async fn concurrent_retries_are_scoped_to_the_capability() {
         let (a, b, _home) = paired_engines(crate::DeviceKind::Laptop).await;
         let conn = a.inner.link(b.id(), false).await.unwrap();
-        let text = Data::new(content::TEXT, "same-id".into(), b"once");
+        let text = Data::new(content::TEXT, "same-id".into(), b"once".to_vec());
         let frame = serde_json::to_value(Msg::Data(text)).unwrap();
-        let replies = tokio::join!(raw(&conn, frame.clone()), raw(&conn, frame));
+        let replies = tokio::join!(
+            raw_data(&conn, frame.clone(), b"once"),
+            raw_data(&conn, frame, b"once")
+        );
         assert!(matches!(replies, (Msg::Done, Msg::Done)));
         assert_eq!(b.transfers().len(), 1);
 
-        let mut file = Data::new(
-            content::FILE,
-            "same-id".into(),
-            br#"[{"path":"empty","size":0}]"#,
-        );
-        file.stream = Some(0);
+        let mut file = Data::stream(content::FILE, "same-id".into(), 0);
+        file.metadata = serde_json::json!([{"path":"empty","size":0}]);
         let (mut send, mut recv) = conn.open_bi().await.unwrap();
         proto::write_msg(&mut send, &Msg::Data(file)).await.unwrap();
         assert!(

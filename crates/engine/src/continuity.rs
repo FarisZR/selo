@@ -39,7 +39,7 @@ const MAX_IMAGE: usize = 16 * 1024 * 1024;
 /// When the user asked for it. Devices hold the whole image in memory.
 pub const MAX_CLIPBOARD_IMAGE: usize = 64 * 1024 * 1024;
 /// An image that takes longer would replace what the user copied since.
-const BODY_TIMEOUT: Duration = Duration::from_secs(120);
+pub(crate) const BODY_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Default)]
 pub(crate) struct Continuity {
@@ -157,34 +157,24 @@ impl Engine {
     }
 
     pub fn set_features(&self, features: Features) {
-        let old = {
+        let changed = self.inner.change_receives(|| {
             let mut store = self.inner.store.lock().unwrap();
-            let old = store.state.features;
-            if old == features {
-                return;
+            if store.state.features == features {
+                return false;
             }
             store.state.features = features;
             store.save_logged();
-            old
-        };
-        self.inner.emit(Event::FeaturesChanged(features));
-        if self
-            .inner
-            .receivable
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|name| old.allow(name) != features.allow(name))
-        {
-            self.inner.greet_linked();
+            true
+        });
+        if changed {
+            self.inner.emit(Event::FeaturesChanged(features));
         }
     }
 
     /// Update the receive list atomically. Peers that are away learn about
     /// the change on their next connection.
     pub fn set_receivable(&self, names: &[&str], on: bool) -> Result<()> {
-        let features = self.features();
-        let changed = {
+        self.inner.change_receives(|| {
             let mut list = self.inner.receivable.lock().unwrap();
             let mut updated = list.clone();
             for &name in names {
@@ -200,16 +190,9 @@ impl Engine {
             if updated.len() > content::MAX_NAMES {
                 bail!("Too many capabilities");
             }
-            let changed = list
-                .symmetric_difference(&updated)
-                .any(|name| features.allow(name));
             *list = updated;
-            changed
-        };
-        if changed {
-            self.inner.greet_linked();
-        }
-        Ok(())
+            Ok(())
+        })
     }
 
     /// What this device shares automatically with `id`.
@@ -429,8 +412,12 @@ impl Engine {
                         size: bytes as u64,
                         timestamp_ms,
                     };
-                    let mut data = Data::json(content::CLIPBOARD_IMAGE, &image);
-                    data.stream = Some(image.size);
+                    let mut data = Data::stream(
+                        content::CLIPBOARD_IMAGE,
+                        crate::engine::new_id(),
+                        image.size,
+                    );
+                    data.metadata = serde_json::to_value(image)?;
                     Msg::Data(data)
                 },
                 push: None,
@@ -639,15 +626,16 @@ impl Inner {
 
     /// What this device takes right now.
     pub fn receives(&self) -> BTreeSet<String> {
-        let features = self.features();
+        let store = self.store.lock().unwrap();
         let mut list = self.receivable.lock().unwrap().clone();
-        list.retain(|content| features.allow(content));
+        list.retain(|content| store.state.features.allow(content));
         list
     }
 
     /// Whether this device takes `content` right now.
     pub fn takes(&self, content: &str) -> bool {
-        self.features().allow(content) && self.receivable.lock().unwrap().contains(content)
+        let store = self.store.lock().unwrap();
+        store.state.features.allow(content) && self.receivable.lock().unwrap().contains(content)
     }
 
     /// Everything gets an answer. Silence looks like a broken link, and the
@@ -828,6 +816,10 @@ impl Inner {
         msg: &Msg,
         body: Option<&[u8]>,
     ) -> Result<()> {
+        let body = body.or_else(|| match msg {
+            Msg::Data(data) if data.waits_for_accept() => Some(data.body.as_slice()),
+            _ => None,
+        });
         let work = async {
             let (mut send, mut recv) = self.open_request(conn, msg).await?;
             if body.is_none() {
@@ -1001,19 +993,20 @@ impl Inner {
         mut send: SendStream,
         mut recv: RecvStream,
         image: ClipboardImage,
+        data: &Data,
     ) -> Result<()> {
         // A phone may otherwise stop the engine in between.
         let _pending = self.pending();
         let started = Instant::now();
-        if image.size == 0
-            || image.size > MAX_CLIPBOARD_IMAGE as u64
-            || extension(&image.mime).is_none()
-        {
+        if image.size == 0 || extension(&image.mime).is_none() {
             return refuse(&mut send).await;
         }
-        proto::write_msg(&mut send, &Msg::Accept { offsets: vec![0] }).await?;
-        let mut bytes = vec![0; image.size as usize];
-        tokio::time::timeout(BODY_TIMEOUT, recv.read_exact(&mut bytes)).await??;
+        let Some(bytes) = self
+            .read_object(from, data, MAX_CLIPBOARD_IMAGE as u64, &mut send, &mut recv)
+            .await?
+        else {
+            return refuse(&mut send).await;
+        };
         let this = self.clone();
         let saved = tokio::task::spawn_blocking(move || {
             this.on_image(from, bytes, image.timestamp_ms, started)
@@ -1156,12 +1149,18 @@ impl Inner {
         from: EndpointId,
         action: NotificationAction,
     ) -> Result<(), String> {
+        if action.id.is_empty() || action.id.len() > 64 {
+            return Err("This notification button is invalid.".into());
+        }
         let key = format!("action-{}-{}", from.fmt_short(), action.id);
         // It can come again over a new connection while we are still at it.
         let _acting = self.continuity.acting.lock().await;
         {
             let store = self.store.lock().unwrap();
-            if store.state.completed.contains(&key) {
+            if store
+                .completed(content::NOTIFICATION_ACTION)
+                .any(|id| id == &key)
+            {
                 return Ok(());
             }
             let shared = |p: &crate::store::PeerRecord| p.share.allow(content::NOTIFICATION);
@@ -1179,7 +1178,7 @@ impl Inner {
         outcome.recv().await.unwrap_or_else(refused)?;
         info!(peer = %from.fmt_short(), "notification button pressed");
         let mut store = self.store.lock().unwrap();
-        store.complete(&key);
+        store.complete(content::NOTIFICATION_ACTION, &key);
         store.save_logged();
         Ok(())
     }
@@ -1221,6 +1220,18 @@ impl Inner {
             .filter(|p| (explicit || p.share.allow(content)) && p.takes(content))
             .map(|p| p.id)
             .collect()
+    }
+
+    /// An explicit delivery can be the first contact since a peer added a
+    /// capability. The sender checks the fresh greeting before writing.
+    pub(crate) fn check_data_target(&self, id: EndpointId, content: &str) -> Result<String> {
+        if !content::is_name(content) {
+            bail!("Invalid capability name");
+        }
+        if self.live(&id).is_some() {
+            self.check_takes(&[id], content)?;
+        }
+        self.peer_name(&id).context("this device is not paired")
     }
 
     pub fn check_takes(&self, ids: &[EndpointId], content: &str) -> Result<()> {

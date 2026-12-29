@@ -198,8 +198,8 @@ silent. It plays on the built-in speaker at full alarm volume until you tap
 the terminal), or five minutes pass, then puts the alarm volume back.
 
 If the phone is asleep, Selo wakes it through push. A wake-up older than two
-minutes is ignored so an offline phone does not ring hours later; clocks on the
-two devices need to stay within two minutes of each other. Do Not Disturb in
+minutes is ignored so an offline phone does not ring hours later. Ringing over
+a live connection works even if the device clocks differ. Do Not Disturb in
 total silence, or with alarms blocked, keeps the phone silent and reports that
 back.
 

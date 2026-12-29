@@ -65,10 +65,11 @@ show a stale choice or miss a new one. A stale choice cannot bypass the
 receiver's check.
 
 Active links still carry the names and parse them. Delivery has its own
-cost. Inline bytes use four Base64 characters per three bytes, rounded
-up to a full group. Above 256 KiB, `send_data` and `send_live` stream raw
-bytes after an offset exchange. Queued bytes need a private copy for
-retries. `send_data_path` reads an existing file in chunks and requires
+cost. All paired bodies follow the JSON header as raw bytes. Any name can
+include JSON metadata. Up to 256 KiB can arrive with the header. Larger
+bodies and path sends wait for a single resume offset, even when the
+receiver splits the body into several files. Queued bytes need a private
+copy for retries. `send_data_path` reads an existing file in chunks and requires
 it to remain unchanged until completion. Opening a link to deliver a
 clipboard copy suppresses replay of that copy to the same peer while
 delivery is in progress.
@@ -94,8 +95,8 @@ particularly expensive.
 - The [CloudEvents identity rule](https://github.com/cloudevents/spec/blob/v1.0.2/cloudevents/spec.md#id)
   and [AWS guidance on safe retries](https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/)
   informed the inbox design. Selo scopes IDs to the authenticated peer and
-  capability. The inbox checks remembered inline payloads by fingerprint
-  and streams by length. A stream retry must use the original bytes because
+  capability. The inbox checks size and metadata on retries, and checks
+  the bytes of inline bodies by fingerprint. A stream retry must use the original bytes because
   equal lengths alone cannot detect a change.
 
 ## Trust and delivery
@@ -109,17 +110,19 @@ particularly expensive.
 - Durable sends keep the same ID across retries. The inbox commits the
   message before sending a receipt. The application gets inline bytes or
   a private file path. Acknowledging the item locally also deletes its file.
-  Across all names, the inbox holds 256 items and up to 16 MiB of encoded
-  inline payloads. Streams require space on disk. A full inbox delays a
+  The inbox holds up to 256 items. Each body has a private file, so a
+  settings change never rewrites those bytes. Startup removes unreferenced
+  inbox files left behind by a crash. A full inbox delays a
   queued send. A live send has one attempt and can have an uncertain
   outcome if its reply disappears.
 - Treat retries as possible. Pending inbox items are deduplicated and
-  the store remembers the last 256 completions across the device. A
+  the store remembers up to 256 receipts per capability and 1,024 total.
+  At capacity, it evicts the oldest receipt from the largest group. A
   receipt cannot promise that an independent application has applied a
   change. Applications own conflict resolution, ordering and side effects.
 - A push can wake a sleeping peer to establish a link. Platforms that
-  handle small events while the engine is stopped may use the same
-  capability envelope in a push. The generic inbox receives its bytes
+  handle small events while the engine is stopped can encode the same
+  name and bytes in a push using Base64. The generic inbox receives its bytes
   over the paired link. Guest codes remain limited to one file or text
   transfer and cannot write to the inbox.
 
@@ -128,7 +131,8 @@ particularly expensive.
 This is a pre-launch wire break. Upgrade both ends of a pairing to the
 new paired protocols. Existing identities, pair records, partial files
 and file or text queues remain readable. A saved declaration can guide
-offline queuing. The current greeting controls what is sent on reconnect.
+pickers and automatic sends. An explicit application send can reconnect
+even if the cached list lacks its name. The fresh greeting controls delivery.
 No future protocol bump is needed just to publish a capability.
 
 Upgrade the Linux daemon and its desktop components together. Each

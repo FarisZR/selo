@@ -254,12 +254,17 @@ fn pairing_details(link: &str) -> (EndpointAddr, [u8; 16]) {
 }
 
 async fn exchange(conn: &Connection, msg: &Value) -> Option<Value> {
+    exchange_with_body(conn, msg, &[]).await
+}
+
+async fn exchange_with_body(conn: &Connection, msg: &Value, bytes: &[u8]) -> Option<Value> {
     let (mut send, mut recv) = conn.open_bi().await.ok()?;
     let body = serde_json::to_vec(msg).unwrap();
     send.write_all(&(body.len() as u32).to_be_bytes())
         .await
         .ok()?;
     send.write_all(&body).await.ok()?;
+    send.write_all(bytes).await.ok()?;
     // Pairing keeps the stream open for mesh sync after the first reply.
     if conn.alpn() == b"selo-link/2" {
         send.finish().ok()?;
@@ -992,11 +997,10 @@ async fn answer(conn: &Connection, response: &Value) -> Value {
         .unwrap()
         .unwrap();
     let frame = recv.read_to_end(8192).await.unwrap();
-    assert_eq!(
-        u32::from_be_bytes(frame[..4].try_into().unwrap()) as usize,
-        frame.len() - 4
-    );
-    let request: Value = serde_json::from_slice(&frame[4..]).unwrap();
+    let n = u32::from_be_bytes(frame[..4].try_into().unwrap()) as usize;
+    let (header, bytes) = frame[4..].split_at(n);
+    let request: Value = serde_json::from_slice(header).unwrap();
+    assert_eq!(request["size"].as_u64().unwrap_or(0), bytes.len() as u64);
     let body = serde_json::to_vec(response).unwrap();
     send.write_all(&(body.len() as u32).to_be_bytes())
         .await
@@ -1079,13 +1083,14 @@ async fn a_reader_exchanges_opaque_bytes_on_the_same_link_as_text() {
     assert!(laptop.engine.set_receivable(&extra, true).is_err());
     assert!(tokio::time::timeout(QUIET, conn.accept_bi()).await.is_err());
 
-    let message = json!({"type":"data","capability":PROGRESS,"id":"page-3","payload":"AP8Q"});
+    let message =
+        json!({"type":"data","capability":PROGRESS,"id":"page-3","size":3,"metadata":{"book":12}});
     for bad in [
         json!({"capability":"org.example.reader.progress.v2"}),
         json!({"capability":"file"}),
-        json!({"stream":3}),
+        json!({"size":-1}),
         json!({"id":"../page"}),
-        json!({"payload":"not base64"}),
+        json!({"size":"large"}),
         json!({"type":"extension"}),
     ] {
         let mut request = message.clone();
@@ -1099,12 +1104,17 @@ async fn a_reader_exchanges_opaque_bytes_on_the_same_link_as_text() {
     }
     assert!(laptop.engine.pending_data().is_empty());
     for _ in 0..2 {
-        assert_eq!(exchange(&conn, &message).await.unwrap()["type"], "ack");
+        assert_eq!(
+            exchange_with_body(&conn, &message, &[0, 255, 16])
+                .await
+                .unwrap()["type"],
+            "ack"
+        );
     }
-    let mut conflicting = message.clone();
-    conflicting["payload"] = "AQ==".into();
     assert_eq!(
-        exchange(&conn, &conflicting).await.unwrap()["code"],
+        exchange_with_body(&conn, &message, &[0, 255, 17])
+            .await
+            .unwrap()["code"],
         "not_taken"
     );
     let items = laptop.engine.pending_data();
@@ -1113,27 +1123,79 @@ async fn a_reader_exchanges_opaque_bytes_on_the_same_link_as_text() {
     assert_eq!(item.peer, reader.id());
     assert_eq!(item.capability, PROGRESS);
     assert_eq!(item.id, "page-3");
+    assert_eq!(item.metadata, json!({"book":12}));
     assert_eq!(item.payload, DataBody::Bytes([0, 255, 16].to_vec()));
     laptop
         .engine
         .acknowledge_data(reader.id(), PROGRESS, &item.id)
         .unwrap();
-    assert_eq!(exchange(&conn, &message).await.unwrap()["type"], "ack");
     assert_eq!(
-        exchange(&conn, &conflicting).await.unwrap()["code"],
+        exchange_with_body(&conn, &message, &[0, 255, 16])
+            .await
+            .unwrap()["type"],
+        "ack"
+    );
+    assert_eq!(
+        exchange_with_body(&conn, &message, &[0, 255, 17])
+            .await
+            .unwrap()["code"],
         "not_taken"
     );
     assert!(laptop.engine.pending_data().is_empty());
     assert!(laptop.engine.transfers().is_empty());
 
+    // A reader can send its own metadata before the first byte of a stream.
+    let header = json!({"type":"data","capability":PROGRESS,"id":"notes","size":3,
+        "resume":true,"metadata":{"title":"Notes"}});
+    let (mut send, mut recv) = conn.open_bi().await.unwrap();
+    let bytes = serde_json::to_vec(&header).unwrap();
+    send.write_all(&(bytes.len() as u32).to_be_bytes())
+        .await
+        .unwrap();
+    send.write_all(&bytes).await.unwrap();
+    let reply = async |recv: &mut iroh::endpoint::RecvStream| {
+        let mut len = [0; 4];
+        recv.read_exact(&mut len).await.unwrap();
+        let mut body = vec![0; u32::from_be_bytes(len) as usize];
+        recv.read_exact(&mut body).await.unwrap();
+        serde_json::from_slice::<Value>(&body).unwrap()
+    };
+    assert_eq!(
+        reply(&mut recv).await,
+        json!({"type":"accept","offsets":[0]})
+    );
+    send.write_all(b"abc").await.unwrap();
+    send.finish().unwrap();
+    assert_eq!(reply(&mut recv).await["type"], "done");
+    let item = laptop.engine.next_data().await.unwrap();
+    assert_eq!(item.metadata, header["metadata"]);
+    let DataBody::File(path) = item.payload else {
+        panic!("expected stream");
+    };
+    assert_eq!(std::fs::read(path).unwrap(), b"abc");
+    laptop
+        .engine
+        .acknowledge_data(reader.id(), PROGRESS, "notes")
+        .unwrap();
+
     // A refusal only affects that stream. The same envelope carries text.
     let text = json!({
         "type":"data", "capability":"text", "id":"note",
-        "payload":data_encoding::BASE64.encode(b"Chapter three")
+        "size":13
     });
-    assert_eq!(exchange(&conn, &text).await.unwrap()["type"], "done");
     assert_eq!(
-        laptop.engine.transfers()[0].text.as_deref(),
+        exchange_with_body(&conn, &text, b"Chapter three")
+            .await
+            .unwrap()["type"],
+        "done"
+    );
+    assert_eq!(
+        laptop
+            .engine
+            .transfers()
+            .into_iter()
+            .find_map(|t| t.text.clone())
+            .as_deref(),
         Some("Chapter three")
     );
     // A real list change needs just one greeting on the existing connection.
@@ -1166,7 +1228,6 @@ async fn a_reader_can_be_the_only_handler_and_survive_restarts() {
     let peer = sender.engine.pair(&link).await.unwrap();
     assert_eq!(peer.receives, [NAME.to_owned()].into());
     assert!(sender.engine.send_text(id, "no".into()).is_err());
-    assert!(sender.engine.send_data(id, "progress.v2", b"").is_err());
     assert!(sender.engine.transfers().is_empty());
     first.shutdown().await;
     let body = b"\x00\xffreader";
@@ -1236,6 +1297,11 @@ async fn the_client_can_choose_the_same_inbox_for_text_battery_and_its_own_name(
         .send_live(b.id(), &names[2], &[0, 255])
         .await
         .unwrap();
+    assert!(
+        a.engine
+            .send_data(b.id(), "org.example.reader.v2", b"")
+            .is_err()
+    );
     let items = b.pending_data();
     assert_eq!(items.len(), 3);
     assert_eq!(items[0].payload, DataBody::Bytes(b"hello".to_vec()));
@@ -1388,14 +1454,15 @@ async fn older_devices_get_no_battery() {
     exchange(&conn, &hello(json!({ "receives": { "battery": {} } }))).await;
     let (_send, mut recv) = conn.accept_bi().await.unwrap();
     let sent = recv.read_to_end(1000).await.unwrap();
-    let sent: Value = serde_json::from_slice(&sent[4..]).unwrap();
+    let n = u32::from_be_bytes(sent[..4].try_into().unwrap()) as usize;
+    let (header, bytes) = sent[4..].split_at(n);
+    let sent: Value = serde_json::from_slice(header).unwrap();
     assert_eq!(sent["type"], "data");
     assert_eq!(sent["capability"], "battery");
-    let bytes = data_encoding::BASE64
-        .decode(sent["payload"].as_str().unwrap().as_bytes())
-        .unwrap();
+    assert_eq!(sent["size"], bytes.len());
+    assert!(sent.get("payload").is_none());
     assert_eq!(
-        serde_json::from_slice::<Value>(&bytes).unwrap(),
+        serde_json::from_slice::<Value>(bytes).unwrap(),
         json!({"percent":85,"charging":true})
     );
 }

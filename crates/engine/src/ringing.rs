@@ -28,7 +28,7 @@ const ANSWER_TIMEOUT: Duration = Duration::from_secs(60);
 const RING_TIMEOUT: Duration = Duration::from_secs(5 * 60 + 30);
 /// How long the outcome stays visible.
 const NOTE_TIMEOUT: Duration = Duration::from_secs(60);
-/// A push service may deliver late. By then nobody is listening for the sound.
+/// A push or queued request may arrive long after the search is over.
 const MAX_AGE_MS: u64 = 2 * 60 * 1000;
 
 const NO_ANSWER: &str = "Could not ring. It may be off or offline.";
@@ -326,8 +326,8 @@ impl Inner {
     }
 }
 
-/// Whether a request to ring is recent enough to follow. Stopping
-/// never does harm.
+/// Only delayed delivery needs a wall-clock check. Two live devices may
+/// disagree on the time, and stopping is never too late.
 pub(crate) fn is_current(on: bool, timestamp_ms: u64) -> bool {
     !on || now_ms().abs_diff(timestamp_ms) <= MAX_AGE_MS
 }
@@ -513,6 +513,49 @@ mod tests {
         inner.on_ringing(id, asked(), false, Some("Do Not Disturb is on".into()));
         assert_eq!(note(&laptop), failed("Do Not Disturb is on"));
 
+        phone.shutdown().await;
+        laptop.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn withdrawing_ring_keeps_the_request_until_the_final_report() {
+        let (phone, laptop, _home) = ringable().await;
+        let mut events = phone.events();
+        laptop.ring(phone.id(), true).unwrap();
+        let ring = next_ring(&mut events).await;
+        phone.report_ring(ring.peer, ring.id.clone(), true, None);
+        until("it rings", || note(&laptop).2 == "Ringing").await;
+
+        phone.set_receivable(&[content::RING], false).unwrap();
+        until("ring was withdrawn", || !lists_ring(&laptop)).await;
+        assert!(laptop.ring(phone.id(), false).is_err());
+        assert_eq!(note(&laptop), (true, false, "Ringing".into()));
+
+        phone.report_ring(ring.peer, ring.id, false, None);
+        until("the final report arrived", || {
+            note(&laptop) == (false, false, "Stopped ringing".into())
+        })
+        .await;
+        phone.shutdown().await;
+        laptop.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn live_ringing_tolerates_clock_skew() {
+        let (phone, laptop, _home) = ringable().await;
+        let mut events = phone.events();
+        let skew = 3 * 60 * 1000;
+        for timestamp_ms in [now_ms() - skew, now_ms() + skew] {
+            let id = new_id();
+            let body = json!({"id": id, "on": true, "timestamp_ms": timestamp_ms});
+            laptop
+                .send_live(phone.id(), content::RING, body.to_string().as_bytes())
+                .await
+                .unwrap();
+            let ring = next_ring(&mut events).await;
+            assert!(ring.on);
+            assert_eq!(ring.id, id);
+        }
         phone.shutdown().await;
         laptop.shutdown().await;
     }

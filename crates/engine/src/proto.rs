@@ -1,6 +1,5 @@
 //! Wire messages. Every exchange is one bidirectional QUIC stream that starts
-//! with a length-prefixed JSON message; the bytes of files and images follow
-//! raw. QUIC already encrypts and authenticates, so there is no second layer
+//! with a length-prefixed JSON message; a data header is followed by raw bytes. QUIC already encrypts and authenticates, so there is no second layer
 //! of hashing.
 
 use std::collections::BTreeSet;
@@ -196,6 +195,9 @@ pub struct OfferFile {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Offer {
+    /// An eager paired body is already in flight. Guests always wait for offsets.
+    #[serde(skip)]
+    pub eager: bool,
     /// Stable across retries, which is what makes resuming safe: the same id
     /// always means the same files.
     pub id: String,
@@ -394,20 +396,26 @@ pub fn clamp(text: &mut String, max_chars: usize) {
     }
 }
 
-/// The same envelope for every capability. Payload schemas belong to clients.
-/// A stream requires an explicit Accept before the sender writes raw bytes.
+/// A short body can travel with its header. A sender can also request
+/// offsets for a short body, e.g. when reading from an existing file.
+pub(crate) const EAGER_LIMIT: u64 = 256 * 1024;
+
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Data {
     pub capability: String,
     pub id: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub payload: String,
-    /// Length of the raw body that follows Accept, including zero.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stream: Option<u64>,
-    /// An earlier state replayed after reconnecting. The ID and bytes stay the same.
+    pub size: u64,
+    #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
+    pub metadata: serde_json::Value,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resume: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub queued: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub replay: bool,
+    /// Only in memory. On a paired link the bytes follow the JSON header.
+    #[serde(skip)]
+    pub body: Vec<u8>,
 }
 
 impl std::fmt::Debug for Data {
@@ -415,26 +423,35 @@ impl std::fmt::Debug for Data {
         f.debug_struct("Data")
             .field("capability", &self.capability)
             .field("id", &self.id)
+            .field("size", &self.size)
             .finish_non_exhaustive()
     }
 }
 
 impl Data {
-    pub fn new(capability: &str, id: String, bytes: &[u8]) -> Self {
+    pub fn new(capability: &str, id: String, body: Vec<u8>) -> Self {
         Self {
             capability: capability.into(),
             id,
-            payload: BASE64.encode(bytes),
-            stream: None,
+            size: body.len() as u64,
+            metadata: serde_json::Value::Null,
+            resume: false,
+            queued: false,
             replay: false,
+            body,
         }
     }
 
     pub fn stream(capability: &str, id: String, size: u64) -> Self {
         Self {
-            stream: Some(size),
-            ..Self::new(capability, id, &[])
+            size,
+            resume: true,
+            ..Self::new(capability, id, vec![])
         }
+    }
+
+    pub fn waits_for_accept(&self) -> bool {
+        self.resume || self.size > EAGER_LIMIT
     }
 
     pub fn json(capability: &str, value: &impl Serialize) -> Self {
@@ -442,8 +459,11 @@ impl Data {
     }
 
     pub fn json_with_id(capability: &str, id: String, value: &impl Serialize) -> Self {
-        let bytes = serde_json::to_vec(value).expect("serializable capability payload");
-        Self::new(capability, id, &bytes)
+        Self::new(
+            capability,
+            id,
+            serde_json::to_vec(value).expect("serializable capability payload"),
+        )
     }
 
     pub fn valid(&self) -> bool {
@@ -453,10 +473,6 @@ impl Data {
                 .id
                 .bytes()
                 .all(|c| c.is_ascii_alphanumeric() || c == b'-')
-    }
-
-    pub fn decode(&self) -> Option<Vec<u8>> {
-        BASE64.decode(self.payload.as_bytes()).ok()
     }
 }
 
@@ -589,14 +605,14 @@ pub enum WakePayload {
     Unknown,
 }
 
-/// A push can carry the same data envelope and a name for display when
-/// the platform handles it without opening the engine's database.
+/// Push services need a self-contained JSON document.
 #[derive(Serialize, Deserialize)]
 struct InlineData {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     from_name: String,
-    #[serde(flatten)]
-    data: Data,
+    capability: String,
+    id: String,
+    payload: String,
 }
 
 impl From<WakePayload> for InlineData {
@@ -634,19 +650,32 @@ impl From<WakePayload> for InlineData {
             ),
             Unknown => (
                 String::new(),
-                Data::new(content::UNKNOWN, String::new(), &[]),
+                Data::new(content::UNKNOWN, String::new(), vec![]),
             ),
         };
-        Self { from_name, data }
+        Self {
+            from_name,
+            capability: data.capability,
+            id: data.id,
+            payload: BASE64.encode(&data.body),
+        }
     }
 }
 
 impl From<InlineData> for WakePayload {
-    fn from(InlineData { from_name, data }: InlineData) -> Self {
-        if data.stream.is_some() || !data.valid() {
+    fn from(
+        InlineData {
+            from_name,
+            capability,
+            id,
+            payload,
+        }: InlineData,
+    ) -> Self {
+        let data = Data::new(&capability, id, vec![]);
+        if !data.valid() {
             return Self::Unknown;
         }
-        let Some(body) = data.decode() else {
+        let Ok(body) = BASE64.decode(payload.as_bytes()) else {
             return Self::Unknown;
         };
         match data.capability.as_str() {
@@ -724,6 +753,11 @@ pub async fn write_msg(send: &mut SendStream, msg: &Msg) -> Result<()> {
         bail!("too many files for one transfer");
     }
     frame[..4].copy_from_slice(&(len as u32).to_be_bytes());
+    if let Msg::Data(data) = msg
+        && !data.waits_for_accept()
+    {
+        frame.extend_from_slice(&data.body);
+    }
     send.write_all(&frame).await?;
     Ok(())
 }

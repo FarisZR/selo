@@ -13,11 +13,49 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Peer,
     mesh::{Revocation, Vouch},
-    proto::{DeviceInfo, DeviceKind, Features, WakeTarget},
+    proto::{DeviceInfo, DeviceKind, Features, WakeTarget, content},
     wake,
 };
 
-const REMEMBER_COMPLETED: usize = 256;
+const RECEIPTS_PER_NAME: usize = 256;
+const MAX_RECEIPTS: usize = 1024;
+type Receipts = BTreeMap<String, VecDeque<String>>;
+
+fn read_receipts<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Receipts, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Saved {
+        ByName(Receipts),
+        Legacy(Vec<String>),
+    }
+
+    let old = match Saved::deserialize(from)? {
+        Saved::ByName(receipts) => return Ok(receipts),
+        Saved::Legacy(ids) => ids,
+    };
+    let mut receipts = Receipts::new();
+    for id in old.into_iter().rev().take(RECEIPTS_PER_NAME).rev() {
+        if let Some(name) = id.strip_prefix("data:").and_then(|s| s.split(':').nth(1)) {
+            receipts.entry(name.into()).or_default().push_back(id);
+        } else if id.starts_with("action-") {
+            receipts
+                .entry(content::NOTIFICATION_ACTION.into())
+                .or_default()
+                .push_back(id);
+        } else {
+            // Older file and text deliveries shared untyped IDs.
+            receipts
+                .entry(content::FILE.into())
+                .or_default()
+                .push_back(id.clone());
+            receipts
+                .entry(content::TEXT.into())
+                .or_default()
+                .push_back(id);
+        }
+    }
+    Ok(receipts)
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PeerVersion {
@@ -202,8 +240,12 @@ pub struct State {
     pub claims: Vec<crate::once::Claim>,
     /// Ids of received transfers, so a sender that missed our confirmation
     /// does not deliver twice.
-    #[serde(default)]
-    pub completed: VecDeque<String>,
+    #[serde(
+        default,
+        deserialize_with = "read_receipts",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    completed: Receipts,
     #[serde(default)]
     pub vapid_pkcs8: Option<String>,
     #[serde(default)]
@@ -315,11 +357,51 @@ impl Store {
             .filter(move |p| wakeable && !p.informed)
     }
 
-    pub fn complete(&mut self, id: &str) {
-        self.state.completed.push_back(id.to_owned());
-        while self.state.completed.len() > REMEMBER_COMPLETED {
-            self.state.completed.pop_front();
-        }
+    pub fn completed(&self, name: &str) -> impl DoubleEndedIterator<Item = &String> {
+        self.state.completed.get(name).into_iter().flatten()
+    }
+
+    /// Keep a busy capability from evicting every receipt for a quieter one.
+    /// Return the one displaced entry in case the inbox save fails.
+    pub fn complete(&mut self, name: &str, id: &str) -> Option<(String, String)> {
+        let all = &mut self.state.completed;
+        let trim = if all
+            .get(name)
+            .is_some_and(|ids| ids.len() >= RECEIPTS_PER_NAME)
+        {
+            Some(name.to_owned())
+        } else if all.values().map(VecDeque::len).sum::<usize>() >= MAX_RECEIPTS {
+            all.iter()
+                .max_by_key(|(_, ids)| ids.len())
+                .map(|(name, _)| name.clone())
+        } else {
+            None
+        };
+        let removed = trim.map(|name| {
+            let ids = all.get_mut(&name).unwrap();
+            let id = ids.pop_front().unwrap();
+            if ids.is_empty() {
+                all.remove(&name);
+            }
+            (name, id)
+        });
+        all.entry(name.into()).or_default().push_back(id.into());
+        removed
+    }
+
+    pub fn complete_and_save(&mut self, name: &str, id: &str) -> Result<()> {
+        let removed = self.complete(name, id);
+        self.save().inspect_err(|_| {
+            let all = &mut self.state.completed;
+            let ids = all.get_mut(name).unwrap();
+            ids.pop_back();
+            if ids.is_empty() {
+                all.remove(name);
+            }
+            if let Some((other, id)) = removed {
+                all.entry(other).or_default().push_front(id);
+            }
+        })
     }
 
     pub fn vapid(&mut self) -> Result<String> {
@@ -364,4 +446,111 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
     file.sync_all()?;
     std::fs::rename(&tmp, path)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frequent_updates_only_rotate_their_own_receipts() {
+        let home = tempfile::tempdir().unwrap();
+        let mut store = Store::open(home.path()).unwrap();
+        let quiet = [
+            content::FILE,
+            content::TEXT,
+            content::NOTIFICATION_ACTION,
+            "notes",
+        ];
+        for name in quiet {
+            store.complete(name, "first");
+        }
+        for i in 0..=RECEIPTS_PER_NAME {
+            store.complete("progress", &i.to_string());
+        }
+        store.save().unwrap();
+        let reopened = Store::open(home.path()).unwrap();
+        assert_eq!(reopened.state.completed, store.state.completed);
+        for name in quiet {
+            assert!(reopened.completed(name).eq(["first"]));
+        }
+        assert_eq!(reopened.completed("progress").count(), RECEIPTS_PER_NAME);
+        assert!(
+            reopened
+                .completed("progress")
+                .next()
+                .is_some_and(|id| id == "1")
+        );
+    }
+
+    #[test]
+    fn changing_names_still_bounds_the_total_and_discards_empty_buckets() {
+        let home = tempfile::tempdir().unwrap();
+        let mut store = Store::open(home.path()).unwrap();
+        for i in 0..RECEIPTS_PER_NAME {
+            store.complete("progress", &i.to_string());
+        }
+        for i in RECEIPTS_PER_NAME..=MAX_RECEIPTS {
+            store.complete(&format!("reader-{i}"), "first");
+        }
+        assert!(
+            store
+                .completed("progress")
+                .next()
+                .is_some_and(|id| id == "1")
+        );
+        for i in 0..MAX_RECEIPTS {
+            store.complete(&format!("other-{i}"), "first");
+        }
+        let all = &store.state.completed;
+        assert_eq!(all.values().map(VecDeque::len).sum::<usize>(), MAX_RECEIPTS);
+        assert!(all.values().all(|ids| !ids.is_empty()));
+    }
+
+    #[test]
+    fn a_failed_save_restores_any_receipt_it_displaced() {
+        let home = tempfile::tempdir().unwrap();
+        let mut store = Store::open(home.path()).unwrap();
+        for i in 0..MAX_RECEIPTS {
+            store.complete(&format!("group-{}", i / RECEIPTS_PER_NAME), &i.to_string());
+        }
+        let before = store.state.completed.clone();
+        store.path = home.path().join("missing/state.json");
+        for name in ["group-0", "new"] {
+            assert!(store.complete_and_save(name, "next").is_err());
+            assert_eq!(store.state.completed, before);
+        }
+    }
+
+    #[test]
+    fn old_receipts_survive_the_first_save_and_restart() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(
+            home.path().join("state.json"),
+            br#"{"completed":["peer-id","once:peer:id","action-peer-button","data:peer:file:id","data:peer:progress:id:hash"]}"#,
+        ).unwrap();
+        let store = Store::open(home.path()).unwrap();
+        store.save().unwrap();
+        let store = Store::open(home.path()).unwrap();
+        assert!(store.completed(content::FILE).eq([
+            "peer-id",
+            "once:peer:id",
+            "data:peer:file:id"
+        ]));
+        assert!(
+            store
+                .completed(content::TEXT)
+                .eq(["peer-id", "once:peer:id"])
+        );
+        assert!(
+            store
+                .completed(content::NOTIFICATION_ACTION)
+                .eq(["action-peer-button"])
+        );
+        assert!(
+            store
+                .completed("progress")
+                .eq(["data:peer:progress:id:hash"])
+        );
+    }
 }

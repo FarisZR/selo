@@ -1,5 +1,5 @@
 //! Paired content has one envelope. Native clients use typed adapters for
-//! familiar schemas. Any inline schema can instead go to the client's inbox.
+//! familiar schemas. Other declared schemas go to the client's inbox.
 
 use std::{
     fs,
@@ -13,26 +13,26 @@ use iroh::{
     endpoint::{Connection, RecvStream, SendStream},
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::{
     Engine, Source,
     continuity::refuse,
-    engine::{Inner, REPLY_TIMEOUT, new_id},
+    engine::{Inner, new_id},
     files,
     proto::{self, Data, Msg, Offer, OfferFile, RingReport, RingRequest, content},
     transfer::reply,
 };
 
-// Short messages avoid a round trip. Larger ones stay out of JSON and state.json.
-const INLINE_THRESHOLD: usize = 256 * 1024;
-const MAX_INLINE: usize = 4 * 1024 * 1024;
-const MAX_INBOX_BYTES: usize = 16 * 1024 * 1024;
+const MAX_OBJECT: u64 = 4 * 1024 * 1024;
+const MAX_METADATA: usize = 16 * 1024;
 const MAX_ITEMS: usize = 256;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct StoredData {
     peer: EndpointId,
     data: Data,
+    digest: String,
 }
 
 /// A streamed body belongs to the engine until acknowledgement.
@@ -50,6 +50,7 @@ pub struct ReceivedData {
     pub id: String,
     pub capability: String,
     pub payload: DataBody,
+    pub metadata: Value,
     pub replay: bool,
 }
 
@@ -59,14 +60,39 @@ impl StoredData {
             peer: self.peer,
             id: self.data.id.clone(),
             capability: self.data.capability.clone(),
-            payload: match self.data.stream {
-                Some(_) => {
-                    DataBody::File(inner.inbox_dir().join(stream_key(self.peer, &self.data)))
+            metadata: self.data.metadata.clone(),
+            payload: {
+                let path = inner.inbox_dir().join(stream_key(self.peer, &self.data));
+                if self.data.waits_for_accept() {
+                    DataBody::File(path)
+                } else {
+                    DataBody::Bytes(fs::read(path).ok()?)
                 }
-                None => DataBody::Bytes(self.data.decode()?),
             },
             replay: self.data.replay,
         })
+    }
+}
+
+// Recovery can find a body committed before a crash, or left behind
+// after an acknowledgement. Only sweep names owned by the inbox.
+pub(crate) fn clean_inbox(root: &Path, items: &[StoredData]) {
+    let dir = root.join("inbox");
+    let Ok(files) = fs::read_dir(&dir) else {
+        return;
+    };
+    files::clean_partials(&dir);
+    let kept: std::collections::HashSet<_> = items
+        .iter()
+        .map(|item| stream_key(item.peer, &item.data))
+        .collect();
+    for file in files.flatten() {
+        let name = file.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let key = name.strip_suffix(".tmp").unwrap_or(name);
+        if key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit()) && !kept.contains(name) {
+            let _ = fs::remove_file(file.path());
+        }
     }
 }
 
@@ -78,7 +104,7 @@ pub(crate) fn receipt(peer: EndpointId, capability: &str, id: &str) -> String {
 // offer cannot resume into an earlier partial body.
 fn stream_key(peer: EndpointId, data: &Data) -> String {
     let key = receipt(peer, &data.capability, &data.id);
-    let key = format!("{key}:{}", data.stream.unwrap());
+    let key = format!("{key}:{}:{}", data.size, data.metadata);
     data_encoding::HEXLOWER
         .encode(ring::digest::digest(&ring::digest::SHA256, key.as_bytes()).as_ref())
 }
@@ -86,67 +112,81 @@ fn stream_key(peer: EndpointId, data: &Data) -> String {
 // Retain a fingerprint instead of keeping application data after processing.
 fn fingerprint(data: &Data) -> String {
     // As with file transfers, the sender must keep the bytes stable across retries.
-    if let Some(size) = data.stream {
-        return format!("stream-{size}");
-    }
-    let digest = ring::digest::digest(&ring::digest::SHA256, data.payload.as_bytes());
-    data_encoding::HEXLOWER.encode(digest.as_ref())
+    let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
+    hash.update(&data.size.to_be_bytes());
+    hash.update(data.metadata.to_string().as_bytes());
+    hash.update(&data.body);
+    data_encoding::HEXLOWER.encode(hash.finish().as_ref())
 }
 
 // A retry may arrive after the client switched between typed and byte handlers.
 fn previous(store: &crate::store::Store, peer: EndpointId, data: &Data) -> Option<Msg> {
-    if !store.state.completed.is_empty() {
-        let key = receipt(peer, &data.capability, &data.id);
-        for done in store.state.completed.iter().rev() {
-            if done == &key {
-                return Some(Msg::Done);
-            }
-            if let Some(hash) = done.strip_prefix(&key).and_then(|s| s.strip_prefix(':')) {
-                return Some(if hash == fingerprint(data) {
-                    received(data)
-                } else {
-                    Msg::not_taken()
-                });
-            }
+    let mut receipts = store.completed(&data.capability).rev().peekable();
+    if receipts.peek().is_none() && store.state.inbox.is_empty() {
+        return None;
+    }
+    let key = receipt(peer, &data.capability, &data.id);
+    for done in receipts {
+        if done == &key {
+            return Some(Msg::Done);
+        }
+        if let Some(hash) = done.strip_prefix(&key).and_then(|s| s.strip_prefix(':')) {
+            return Some(if hash == fingerprint(data) {
+                received(data)
+            } else {
+                Msg::not_taken()
+            });
         }
     }
     let old = store.state.inbox.iter().find(|item| {
         item.peer == peer && item.data.id == data.id && item.data.capability == data.capability
     })?;
-    Some(
-        if old.data.stream == data.stream && old.data.payload == data.payload {
-            received(data)
-        } else {
-            Msg::not_taken()
-        },
-    )
+    Some(if old.digest == fingerprint(data) {
+        received(data)
+    } else {
+        Msg::not_taken()
+    })
 }
 
 fn received(data: &Data) -> Msg {
-    if data.stream.is_some() {
+    if data.waits_for_accept() {
         Msg::Done
     } else {
         Msg::Ack
     }
 }
 
+fn check_metadata(metadata: &Value) -> Result<()> {
+    ensure!(
+        metadata.is_null() || serde_json::to_vec(metadata)?.len() <= MAX_METADATA,
+        "Metadata too large"
+    );
+    Ok(())
+}
+
 impl Engine {
     /// Queue bytes for one paired device. The client owns the payload schema.
     /// Use a fresh name for an incompatible revision.
     pub fn send_data(&self, peer: EndpointId, capability: &str, payload: &[u8]) -> Result<String> {
-        ensure!(content::is_name(capability), "Invalid capability name");
+        self.send_data_with_metadata(peer, capability, payload, Value::Null)
+    }
+
+    pub fn send_data_with_metadata(
+        &self,
+        peer: EndpointId,
+        capability: &str,
+        payload: &[u8],
+        metadata: Value,
+    ) -> Result<String> {
+        self.inner.check_data_target(peer, capability)?;
+        check_metadata(&metadata)?;
         let id = new_id();
-        if payload.len() <= INLINE_THRESHOLD {
-            let data = Data::new(capability, id.clone(), payload);
-            return self.inner.enqueue(peer, id, vec![], None, None, Some(data));
-        }
-        self.inner.check_takes(&[peer], capability)?;
         let dir = self.spool_dir().join(&id);
         let path = dir.join("body");
         let queue = || {
             fs::create_dir_all(&dir)?;
             crate::store::write_private(&path, payload)?;
-            self.queue_stream(peer, capability, id, &path)
+            self.queue_data(peer, capability, id, &path, metadata, false)
         };
         queue().inspect_err(|_| {
             let _ = fs::remove_dir_all(dir);
@@ -161,20 +201,41 @@ impl Engine {
         capability: &str,
         path: &Path,
     ) -> Result<String> {
-        ensure!(content::is_name(capability), "Invalid capability name");
-        self.inner.check_takes(&[peer], capability)?;
-        self.queue_stream(peer, capability, new_id(), &path.canonicalize()?)
+        self.send_data_path_with_metadata(peer, capability, path, Value::Null)
     }
 
-    fn queue_stream(
+    pub fn send_data_path_with_metadata(
+        &self,
+        peer: EndpointId,
+        capability: &str,
+        path: &Path,
+        metadata: Value,
+    ) -> Result<String> {
+        self.inner.check_data_target(peer, capability)?;
+        check_metadata(&metadata)?;
+        self.queue_data(
+            peer,
+            capability,
+            new_id(),
+            &path.canonicalize()?,
+            metadata,
+            true,
+        )
+    }
+
+    fn queue_data(
         &self,
         peer: EndpointId,
         capability: &str,
         id: String,
         path: &Path,
+        metadata: Value,
+        resume: bool,
     ) -> Result<String> {
         let source = Source::open(path, "body".into())?;
-        let data = Data::stream(capability, id.clone(), source.size);
+        let mut data = Data::stream(capability, id.clone(), source.size);
+        data.resume = resume;
+        data.metadata = metadata;
         self.inner
             .enqueue(peer, id, vec![source], None, None, Some(data))
     }
@@ -186,27 +247,38 @@ impl Engine {
         capability: &str,
         payload: &[u8],
     ) -> Result<()> {
-        ensure!(content::is_name(capability), "Invalid capability name");
-        self.inner.check_takes(&[peer], capability)?;
+        self.send_live_with_metadata(peer, capability, payload, Value::Null)
+            .await
+    }
+
+    pub async fn send_live_with_metadata(
+        &self,
+        peer: EndpointId,
+        capability: &str,
+        payload: &[u8],
+        metadata: Value,
+    ) -> Result<()> {
+        self.inner.check_data_target(peer, capability)?;
+        check_metadata(&metadata)?;
         let _pending = self.inner.pending();
         let conn = self.inner.link(peer, false).await?;
-        if payload.len() <= INLINE_THRESHOLD {
-            let msg = Msg::Data(Data::new(capability, new_id(), payload));
-            self.inner.request(&conn, &msg).await
-        } else {
-            let msg = Msg::Data(Data::stream(capability, new_id(), payload.len() as u64));
+        let mut data = Data::new(capability, new_id(), vec![]);
+        data.size = payload.len() as u64;
+        data.metadata = metadata;
+        if data.waits_for_accept() {
             self.inner
-                .request_with_body(&conn, &msg, Some(payload))
+                .request_with_body(&conn, &Msg::Data(data), Some(payload))
                 .await
+        } else {
+            data.body = payload.to_vec();
+            self.inner.request(&conn, &Msg::Data(data)).await
         }
     }
 
     /// Peek without removing anything. A single consumer should drain the inbox.
     pub fn pending_data(&self) -> Vec<ReceivedData> {
-        let store = self.inner.store.lock().unwrap();
-        store
-            .state
-            .inbox
+        let items = self.inner.store.lock().unwrap().state.inbox.clone();
+        items
             .iter()
             .filter_map(|item| item.read(&self.inner))
             .collect()
@@ -216,7 +288,16 @@ impl Engine {
     pub async fn next_data(&self) -> Option<ReceivedData> {
         loop {
             let changed = self.inner.inbox_changed.notified();
-            if let Some(item) = self.inner.store.lock().unwrap().state.inbox.first() {
+            let item = self
+                .inner
+                .store
+                .lock()
+                .unwrap()
+                .state
+                .inbox
+                .first()
+                .cloned();
+            if let Some(item) = item {
                 return item.read(&self.inner);
             }
             self.inner.shutdown.run_until_cancelled(changed).await?;
@@ -231,17 +312,17 @@ impl Engine {
         }) else {
             return Ok(());
         };
-        let old = store.state.completed.clone();
         let item = store.state.inbox.remove(index);
         let key = receipt(peer, capability, id);
-        store.complete(&format!("{key}:{}", fingerprint(&item.data)));
-        if let Err(e) = store.save() {
+        if let Err(e) = store.complete_and_save(capability, &format!("{key}:{}", item.digest)) {
             store.state.inbox.insert(index, item);
-            store.state.completed = old;
             return Err(e);
         }
-        if item.data.stream.is_some() {
-            fs::remove_file(self.inner.inbox_dir().join(stream_key(peer, &item.data)))?;
+        let path = self.inner.inbox_dir().join(stream_key(peer, &item.data));
+        if let Err(e) = fs::remove_file(path)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(%e, "will retry inbox cleanup on startup");
         }
         Ok(())
     }
@@ -271,9 +352,7 @@ impl Inner {
         if let Some(response) = previous(store, peer, data) {
             return Some(response);
         }
-        let inbox = &store.state.inbox;
-        let used: usize = inbox.iter().map(|item| item.data.payload.len()).sum();
-        if inbox.len() >= MAX_ITEMS || used + data.payload.len() > MAX_INBOX_BYTES {
+        if store.state.inbox.len() >= MAX_ITEMS {
             return Some(Msg::Reject {
                 reason: "The inbox is full.".into(),
                 code: Some(crate::proto::CODE_BUSY.into()),
@@ -288,20 +367,29 @@ impl Inner {
             return Ok(response);
         }
         let reply = received(&data);
-        let mut moved = None;
-        if data.stream.is_some() {
-            let key = stream_key(peer, &data);
-            let dir = self.inbox_dir();
-            let from = files::partial_dir(&dir, &key).join("0");
-            let to = dir.join(key);
+        let dir = self.inbox_dir();
+        let key = stream_key(peer, &data);
+        let from = files::partial_dir(&dir, &key).join("0");
+        let to = dir.join(key);
+        let streamed = data.waits_for_accept();
+        if streamed {
             fs::rename(&from, &to)?;
-            moved = Some((from, to));
+        } else {
+            fs::create_dir_all(&dir)?;
+            crate::store::write_private(&to, &data.body)?;
         }
-        store.state.inbox.push(StoredData { peer, data });
+        let digest = fingerprint(&data);
+        let data = Data {
+            body: vec![],
+            ..data
+        };
+        store.state.inbox.push(StoredData { peer, data, digest });
         if let Err(e) = store.save() {
             store.state.inbox.pop();
-            if let Some((from, to)) = moved {
+            if streamed {
                 let _ = fs::rename(to, from);
+            } else {
+                let _ = fs::remove_file(to);
             }
             return Err(e);
         }
@@ -314,73 +402,29 @@ impl Inner {
         conn: &Connection,
         mut send: SendStream,
         mut recv: RecvStream,
-        data: Data,
+        mut data: Data,
     ) -> Result<()> {
         let peer = conn.remote_id();
         let _pending = self.pending();
-        if !data.valid() || !self.takes(&data.capability) {
-            return refuse(&mut send).await;
-        }
-        if data.stream.is_none()
-            && !matches!(
-                tokio::time::timeout(REPLY_TIMEOUT, recv.read_chunk(1)).await,
-                Ok(Ok(None))
-            )
-        {
-            return refuse(&mut send).await;
-        }
-        if data.stream.is_none()
-            && data.payload.len() > data_encoding::BASE64.encode_len(MAX_INLINE)
-        {
-            return refuse(&mut send).await;
-        }
-        let Some(body) = data.decode() else {
-            return refuse(&mut send).await;
-        };
-        if data.stream.is_none() && body.len() > MAX_INLINE {
-            return refuse(&mut send).await;
-        }
-
-        if !self.accepts_data(&self.store.lock().unwrap(), peer, &data.capability) {
-            return refuse(&mut send).await;
-        }
-
-        macro_rules! decode {
-            ($bytes:expr) => {
-                match serde_json::from_slice(&$bytes) {
-                    Ok(value) => value,
-                    Err(_) => return refuse(&mut send).await,
-                }
-            };
-        }
         let name = data.capability.as_str();
+        if !data.valid() || !self.accepts_data(&self.store.lock().unwrap(), peer, name) {
+            return refuse(&mut send).await;
+        }
+        let deferred = data.waits_for_accept();
         let raw = self.inbox_names.contains(name);
-        if let Some(size) = data.stream {
-            match name {
-                content::FILE => {
-                    let offer = Offer {
-                        id: data.id,
-                        files: decode!(body),
-                        text: None,
-                    };
-                    let total = offer
-                        .files
-                        .iter()
-                        .try_fold(0u64, |sum, f| sum.checked_add(f.size));
-                    if offer.files.is_empty() || total != Some(size) {
-                        return refuse(&mut send).await;
-                    }
-                    return self.receive(conn, send, recv, offer, None).await;
-                }
-                content::CLIPBOARD_IMAGE => {
-                    let image: proto::ClipboardImage = decode!(body);
-                    if image.size != size {
-                        return refuse(&mut send).await;
-                    }
-                    return self.receive_image(peer, send, recv, image).await;
-                }
-                _ if !body.is_empty() => return refuse(&mut send).await,
-                _ => {}
+        let stream_handler = !raw && matches!(name, content::FILE | content::CLIPBOARD_IMAGE);
+        if !stream_handler {
+            if check_metadata(&data.metadata).is_err() {
+                return refuse(&mut send).await;
+            }
+            if !deferred {
+                let Some(bytes) = self
+                    .read_object(peer, &data, MAX_OBJECT, &mut send, &mut recv)
+                    .await?
+                else {
+                    return refuse(&mut send).await;
+                };
+                data.body = bytes;
             }
         }
         if raw {
@@ -390,42 +434,66 @@ impl Inner {
         if let Some(response) = prior {
             return reply(&mut send, &response).await;
         }
-        // A typed handler may need the whole object. Only buffer a stream
-        // when that handler actually runs. Inbox bodies go straight to disk.
-        let object = async |send: &mut SendStream, recv: &mut RecvStream| {
-            let Some(size) = data.stream else {
-                return anyhow::Ok(Some(body));
+        // Only a typed handler needs a whole object. Inbox streams stay on disk.
+        macro_rules! object {
+            () => {
+                if deferred {
+                    let Some(bytes) = self
+                        .read_object(peer, &data, MAX_OBJECT, &mut send, &mut recv)
+                        .await?
+                    else {
+                        return refuse(&mut send).await;
+                    };
+                    bytes
+                } else {
+                    std::mem::take(&mut data.body)
+                }
             };
-            if size > MAX_INLINE as u64 {
-                return Ok(None);
-            }
-            proto::write_msg(send, &Msg::Accept { offsets: vec![0] }).await?;
-            let read = recv.read_to_end(size as usize);
-            let Ok(Ok(bytes)) = tokio::time::timeout(REPLY_TIMEOUT, read).await else {
-                return Ok(None);
-            };
-            let valid = bytes.len() as u64 == size
-                && self.accepts_data(&self.store.lock().unwrap(), peer, name);
-            Ok(valid.then_some(bytes))
-        };
+        }
         macro_rules! typed {
             () => {
-                match object(&mut send, &mut recv).await? {
-                    Some(bytes) => decode!(bytes),
-                    None => return refuse(&mut send).await,
+                match serde_json::from_slice(&object!()) {
+                    Ok(value) => value,
+                    Err(_) => return refuse(&mut send).await,
                 }
             };
         }
         match name {
-            content::FILE | content::CLIPBOARD_IMAGE => return refuse(&mut send).await,
+            content::FILE => {
+                let Ok(files) = serde_json::from_value::<Vec<OfferFile>>(data.metadata) else {
+                    return refuse(&mut send).await;
+                };
+                let total = files
+                    .iter()
+                    .try_fold(0u64, |sum, f| sum.checked_add(f.size));
+                if files.is_empty() || total != Some(data.size) {
+                    return refuse(&mut send).await;
+                }
+                let offer = Offer {
+                    eager: !deferred,
+                    id: data.id,
+                    files,
+                    text: None,
+                };
+                return self.receive(conn, send, recv, offer, None).await;
+            }
+            content::CLIPBOARD_IMAGE => {
+                let Ok(image) = serde_json::from_value::<proto::ClipboardImage>(std::mem::take(
+                    &mut data.metadata,
+                )) else {
+                    return refuse(&mut send).await;
+                };
+                if image.size != data.size {
+                    return refuse(&mut send).await;
+                }
+                return self.receive_image(peer, send, recv, image, &data).await;
+            }
             content::TEXT => {
-                let Some(text) = object(&mut send, &mut recv)
-                    .await?
-                    .and_then(|b| String::from_utf8(b).ok())
-                else {
+                let Ok(text) = String::from_utf8(object!()) else {
                     return refuse(&mut send).await;
                 };
                 let offer = Offer {
+                    eager: !deferred,
                     id: data.id,
                     files: vec![],
                     text: Some(text),
@@ -448,7 +516,7 @@ impl Inner {
                     on,
                     timestamp_ms,
                 } = typed!();
-                if !crate::ringing::is_current(on, timestamp_ms) {
+                if (data.queued || data.replay) && !crate::ringing::is_current(on, timestamp_ms) {
                     return refuse(&mut send).await;
                 }
                 self.on_ring(peer, id, on);
@@ -462,6 +530,34 @@ impl Inner {
         reply(&mut send, &received(&data)).await
     }
 
+    pub(crate) async fn read_object(
+        &self,
+        peer: EndpointId,
+        data: &Data,
+        limit: u64,
+        send: &mut SendStream,
+        recv: &mut RecvStream,
+    ) -> Result<Option<Vec<u8>>> {
+        if data.size > limit {
+            return Ok(None);
+        }
+        if data.waits_for_accept() {
+            proto::write_msg(send, &Msg::Accept { offsets: vec![0] }).await?;
+        }
+        // A timeout or reset must be retryable. Only malformed bodies get a refusal.
+        let read = async {
+            let mut bytes = vec![0; data.size as usize];
+            recv.read_exact(&mut bytes).await?;
+            let end = recv.read_chunk(1).await?.is_none();
+            anyhow::Ok(end.then_some(bytes))
+        };
+        let bytes = tokio::time::timeout(crate::continuity::BODY_TIMEOUT, read).await??;
+        Ok(
+            bytes
+                .filter(|_| self.accepts_data(&self.store.lock().unwrap(), peer, &data.capability)),
+        )
+    }
+
     async fn receive_inbox(
         self: &Arc<Self>,
         conn: &Connection,
@@ -470,14 +566,15 @@ impl Inner {
         data: Data,
     ) -> Result<()> {
         let peer = conn.remote_id();
-        let Some(size) = data.stream else {
+        if !data.waits_for_accept() {
             return reply(&mut send, &self.store_data(peer, data)?).await;
         };
         let offer = Offer {
+            eager: false,
             id: stream_key(peer, &data),
             files: vec![OfferFile {
                 path: "body".into(),
-                size,
+                size: data.size,
                 mtime: None,
             }],
             text: None,
@@ -509,7 +606,7 @@ mod tests {
             .unwrap();
         a.pair(&b.start_pairing().await.unwrap()).await.unwrap();
         let link = a.inner.link(b.id(), false).await.unwrap();
-        let msg = Msg::Data(Data::new("text", "one".into(), b"once"));
+        let msg = Msg::Data(Data::new("text", "one".into(), b"once".to_vec()));
         a.inner.request(&link, &msg).await.unwrap();
 
         // A live update and a reconnect replay race with the same delivery ID.
@@ -540,12 +637,37 @@ mod tests {
     #[tokio::test]
     async fn a_typed_handler_accepts_the_same_schema_inline_and_streamed() {
         let (a, b, _home) = crate::engine::tests::paired_engines(DeviceKind::Laptop).await;
-        for size in [INLINE_THRESHOLD, INLINE_THRESHOLD + 1] {
+        for size in [proto::EAGER_LIMIT as usize, proto::EAGER_LIMIT as usize + 1] {
             let text = "a".repeat(size);
             a.send_live(b.id(), "text", text.as_bytes()).await.unwrap();
             assert!(b.transfers().iter().any(|t| t.text.as_ref() == Some(&text)));
         }
         assert!(b.pending_data().is_empty());
+        a.shutdown().await;
+        b.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn an_interrupted_text_body_can_retry_on_the_same_link() {
+        let (a, b, _home) = crate::engine::tests::paired_engines(DeviceKind::Laptop).await;
+        let conn = a.inner.link(b.id(), false).await.unwrap();
+        let msg = Msg::Data(Data::stream("text", "partial".into(), 5));
+        let (mut send, mut recv) = conn.open_bi().await.unwrap();
+        proto::write_msg(&mut send, &msg).await.unwrap();
+        assert!(matches!(
+            proto::read_msg(&mut recv).await,
+            Ok(Msg::Accept { .. })
+        ));
+        send.write_all(b"he").await.unwrap();
+        send.finish().unwrap();
+        // A refusal would cause the sender to delete the queued copy.
+        assert!(proto::read_msg(&mut recv).await.is_err());
+        assert!(b.transfers().is_empty());
+        a.inner
+            .request_with_body(&conn, &msg, Some(b"hello"))
+            .await
+            .unwrap();
+        assert_eq!(b.transfers()[0].text.as_deref(), Some("hello"));
         a.shutdown().await;
         b.shutdown().await;
     }
@@ -583,7 +705,7 @@ mod tests {
         let (a, b, _home) = crate::engine::tests::paired_engines(DeviceKind::Laptop).await;
         b.set_receivable(&["progress"], true).unwrap();
         let conn = a.inner.link(b.id(), false).await.unwrap();
-        let data = Msg::Data(Data::new("progress", "p1".into(), b""));
+        let data = Msg::Data(Data::new("progress", "p1".into(), vec![]));
         for trailing in [true, false] {
             let (mut send, mut recv) = conn.open_bi().await.unwrap();
             proto::write_msg(&mut send, &data).await.unwrap();

@@ -308,6 +308,9 @@ pub struct ReceivedData {
     pub capability: String,
     pub payload: DataBody,
     pub replay: bool,
+    /// Application metadata, absent when the sender supplied no value or JSON null.
+    #[uniffi(default = None)]
+    pub metadata_json: Option<String>,
 }
 
 impl From<engine::ReceivedData> for ReceivedData {
@@ -323,6 +326,7 @@ impl From<engine::ReceivedData> for ReceivedData {
                 },
             },
             replay: data.replay,
+            metadata_json: (!data.metadata.is_null()).then(|| data.metadata.to_string()),
         }
     }
 }
@@ -558,38 +562,62 @@ impl Selo {
         Ok(())
     }
 
+    /// Optional metadata is a JSON value defined by the capability.
+    #[uniffi::method(default(metadata_json = None))]
     pub fn send_data(
         &self,
         device: String,
         capability: String,
         payload: Vec<u8>,
+        metadata_json: Option<String>,
     ) -> Result<String> {
         let _guard = self.runtime.enter();
         self.engine
-            .send_data(parse_id(&device)?, &capability, &payload)
+            .send_data_with_metadata(
+                parse_id(&device)?,
+                &capability,
+                &payload,
+                parse_metadata(metadata_json)?,
+            )
             .map_err(delivery_error)
     }
 
     /// Queue a stream from a borrowed file. Keep the source available and
     /// unchanged until the transfer finishes, including across restarts.
+    #[uniffi::method(default(metadata_json = None))]
     pub fn send_data_path(
         &self,
         device: String,
         capability: String,
         path: String,
+        metadata_json: Option<String>,
     ) -> Result<String> {
         let _guard = self.runtime.enter();
         self.engine
-            .send_data_path(parse_id(&device)?, &capability, path.as_ref())
+            .send_data_path_with_metadata(
+                parse_id(&device)?,
+                &capability,
+                path.as_ref(),
+                parse_metadata(metadata_json)?,
+            )
             .map_err(delivery_error)
     }
 
-    pub fn send_live(&self, device: String, capability: String, payload: Vec<u8>) -> Result<()> {
+    #[uniffi::method(default(metadata_json = None))]
+    pub fn send_live(
+        &self,
+        device: String,
+        capability: String,
+        payload: Vec<u8>,
+        metadata_json: Option<String>,
+    ) -> Result<()> {
         self.runtime
-            .block_on(
-                self.engine
-                    .send_live(parse_id(&device)?, &capability, &payload),
-            )
+            .block_on(self.engine.send_live_with_metadata(
+                parse_id(&device)?,
+                &capability,
+                &payload,
+                parse_metadata(metadata_json)?,
+            ))
             .map_err(delivery_error)
     }
 
@@ -959,6 +987,13 @@ fn parse_ids(ids: &[String]) -> Result<Vec<EndpointId>> {
 fn parse_id(id: &str) -> Result<EndpointId> {
     id.parse()
         .map_err(|_| SeloError::Message("Unknown device".into()))
+}
+
+fn parse_metadata(json: Option<String>) -> Result<serde_json::Value> {
+    let Some(json) = json else {
+        return Ok(serde_json::Value::Null);
+    };
+    serde_json::from_str(&json).map_err(|_| SeloError::Message("Invalid metadata JSON".into()))
 }
 
 impl From<engine::Peer> for Device {

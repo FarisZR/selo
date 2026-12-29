@@ -180,9 +180,6 @@ impl Engine {
                 .iter()
                 .chain(inbox)
                 .any(|name| !content::is_name(name))
-            || inbox
-                .iter()
-                .any(|name| matches!(name.as_str(), content::FILE | content::CLIPBOARD_IMAGE))
         {
             bail!("Invalid receive list");
         }
@@ -196,7 +193,7 @@ impl Engine {
         std::fs::create_dir_all(&config.download_dir)
             .with_context(|| format!("cannot use {}", config.download_dir.display()))?;
         files::clean_partials(&config.download_dir);
-        files::clean_partials(&config.data_dir.join("inbox"));
+        crate::data::clean_inbox(&config.data_dir, &store.state.inbox);
 
         let transport = QuicTransportConfig::builder()
             .stream_receive_window(VarInt::from_u32(STREAM_WINDOW))
@@ -1365,12 +1362,19 @@ impl Inner {
     }
 
     /// Serves a connection to a paired device until it closes.
-    fn adopt(self: &Arc<Self>, conn: Connection, direct: Option<Endpoint>) {
+    fn adopt(self: &Arc<Self>, conn: Connection, direct: Option<Endpoint>, told: BTreeSet<String>) {
         let id = conn.remote_id();
         let expire_idle = self.expire_idle(id);
         debug!(peer = %id.fmt_short(), "linked");
         self.batteries.forget(&id);
-        self.links.lock().unwrap().insert(id, conn.clone());
+        {
+            let mut links = self.links.lock().unwrap();
+            links.insert(id, conn.clone());
+            // A change during the handshake reached only the older links.
+            if self.receives() != told {
+                self.greet_link(&conn);
+            }
+        }
         self.catch_up_clipboard(&conn);
         self.wakes.lock().unwrap().remove(&id);
         self.touch();
@@ -1453,6 +1457,7 @@ impl Inner {
                 let changed = theirs.as_ref().is_some_and(|m| self.merge(m));
                 let me = self.device_info_now();
                 let sent = me.wake.clone();
+                let told = me.receives.clone().unwrap_or_default();
                 let ours = if new_link || theirs.is_some() {
                     self.mesh_for(&id)
                 } else {
@@ -1466,7 +1471,7 @@ impl Inner {
                 send.finish()?;
                 self.update_peer(&id, device, &sent);
                 if new_link {
-                    self.adopt(conn.clone(), None);
+                    self.adopt(conn.clone(), None, told);
                 }
                 if let Some(ours) = ours
                     && let Ok(Ok(None)) = tokio::time::timeout(REPLY_TIMEOUT, send.stopped()).await
@@ -1810,14 +1815,10 @@ impl Inner {
         conn: &Connection,
         direct: &mut Option<Endpoint>,
     ) -> Result<()> {
-        let told = self.receives();
-        self.greet(conn, true).await?;
-        self.adopt(conn.clone(), direct.take());
-        // A change is told to every link, and this was not one until now.
-        // Not awaited, because the dial is dropped as soon as there is a link.
-        if self.receives() != told {
-            self.greet_linked();
-        }
+        let me = self.device_info_now();
+        let told = me.receives.clone().unwrap_or_default();
+        self.greet(conn, true, me).await?;
+        self.adopt(conn.clone(), direct.take(), told);
         Ok(())
     }
 
@@ -1862,10 +1863,14 @@ impl Inner {
     }
 
     /// Swaps names, addresses, wake targets, and news that one side missed.
-    async fn greet(self: &Arc<Self>, conn: &Connection, new_link: bool) -> Result<()> {
+    async fn greet(
+        self: &Arc<Self>,
+        conn: &Connection,
+        new_link: bool,
+        me: DeviceInfo,
+    ) -> Result<()> {
         let id = conn.remote_id();
         let work = async {
-            let me = self.device_info_now();
             let sent = me.wake.clone();
             let ours = if new_link { self.mesh_for(&id) } else { None };
             let hello = Msg::Hello {
@@ -1899,14 +1904,34 @@ impl Inner {
         tokio::time::timeout(REPLY_TIMEOUT, work).await?
     }
 
-    /// Only contact peers already connected. A change to the receive list
-    /// must never start a connection or send a wake-up.
+    /// Serialize changes to the list and the feature switches with link
+    /// adoption. Either this change or adoption tells a new link, never both.
+    pub(crate) fn change_receives<T>(self: &Arc<Self>, change: impl FnOnce() -> T) -> T {
+        let links = self.links.lock().unwrap();
+        if links.is_empty() {
+            return change();
+        }
+        let before = self.receives();
+        let result = change();
+        if self.receives() != before {
+            for conn in links.values() {
+                self.greet_link(conn);
+            }
+        }
+        result
+    }
+
+    fn greet_link(self: &Arc<Self>, conn: &Connection) {
+        let (this, conn) = (self.clone(), conn.clone());
+        tokio::spawn(async move {
+            let _ = this.greet(&conn, false, this.device_info_now()).await;
+        });
+    }
+
+    /// Only contact peers already connected, without a dial or a wake-up.
     pub(crate) fn greet_linked(self: &Arc<Self>) {
         for conn in self.links.lock().unwrap().values() {
-            let (this, conn) = (self.clone(), conn.clone());
-            tokio::spawn(async move {
-                let _ = this.greet(&conn, false).await;
-            });
+            self.greet_link(conn);
         }
     }
 
@@ -2047,11 +2072,10 @@ impl Inner {
     ) -> Result<String> {
         let name = if once.is_some() {
             "Guest".to_owned()
+        } else if let Some(item) = &data {
+            self.check_data_target(peer, &item.capability)?
         } else {
             let content = text.as_ref().map_or(content::FILE, |_| content::TEXT);
-            let content = data
-                .as_ref()
-                .map_or(content, |item| item.capability.as_str());
             self.check_takes(&[peer], content)?;
             self.peer_name(&peer).context("this device is not paired")?
         };
@@ -2667,6 +2691,50 @@ pub(crate) mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn a_link_learns_about_a_change_during_its_greeting() {
+        let (a, b, _home) = paired_engines(crate::DeviceKind::Laptop).await;
+        let conn = connect(&a.inner.endpoint, &b.inner.endpoint.addr(), ALPN_LINK)
+            .await
+            .unwrap();
+        let me = a.inner.device_info_now();
+        let told = me.receives.clone().unwrap();
+        a.inner.greet(&conn, true, me).await.unwrap();
+
+        // A has already sent its list, but the link is still invisible to
+        // receive-list changes. Both sides of a handshake adopt this way.
+        a.set_receivable(&[content::CLIPBOARD], false).unwrap();
+        a.set_features(crate::Features {
+            clipboard: false,
+            ..a.features()
+        });
+        let mut events = b.events();
+        let mut learns = async |on: bool| {
+            tokio::time::timeout(REPLY_TIMEOUT, async {
+                while b.peers()[0].receives.contains(content::CLIPBOARD) != on {
+                    events.recv().await.unwrap();
+                }
+            })
+            .await
+            .unwrap();
+        };
+        a.inner.adopt(conn, None, told);
+        learns(false).await;
+
+        // Whichever writer goes last must tell the link it can now send.
+        let features = a.clone();
+        let list = a.clone();
+        let (first, second) = tokio::join!(
+            tokio::spawn(async move { features.set_features(crate::Features::default()) }),
+            tokio::spawn(async move { list.set_receivable(&[content::CLIPBOARD], true).unwrap() }),
+        );
+        first.unwrap();
+        second.unwrap();
+        learns(true).await;
+        a.shutdown().await;
+        b.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn mobile_peer_can_sleep_and_reconnect_after_a_network_change() {
         let (phone, tablet, _home) = paired_engines(crate::DeviceKind::Tablet).await;
         let watch = tokio::spawn({
@@ -2964,11 +3032,16 @@ pub(crate) mod tests {
 
     /// Sends a message as another version or client would.
     pub(crate) async fn raw(conn: &Connection, msg: serde_json::Value) -> Msg {
+        raw_data(conn, msg, &[]).await
+    }
+
+    pub(crate) async fn raw_data(conn: &Connection, msg: serde_json::Value, bytes: &[u8]) -> Msg {
         let (mut send, mut recv) = conn.open_bi().await.unwrap();
         let body = msg.to_string().into_bytes();
         let len = (body.len() as u32).to_be_bytes();
         send.write_all(&len).await.unwrap();
         send.write_all(&body).await.unwrap();
+        send.write_all(bytes).await.unwrap();
         send.finish().unwrap();
         let reply = tokio::time::timeout(Duration::from_secs(5), proto::read_msg(&mut recv));
         reply.await.expect("no answer").unwrap()
@@ -2982,18 +3055,19 @@ pub(crate) mod tests {
             serde_json::json!({"type": "media", "title": "Song"}),
             // Known message, but nothing in it that we could show or save.
             serde_json::json!({"type": "offer", "id": "new-1", "contact": {"name": "Dana"}}),
-            // Known message with a value that did not exist yet.
-            serde_json::to_value(Msg::data(
-                content::CALL,
-                &serde_json::json!({
-                "id": "1", "caller": "Dana", "app": "Phone",
-                "phase": "on_hold", "timestamp_ms": 1}),
-            ))
-            .unwrap(),
         ] {
             let reply = raw(&conn, msg).await;
             assert!(is_refusal(&reply), "{reply:?}");
         }
+        // An unknown value in an otherwise valid schema.
+        let data = Data::json(
+            content::CALL,
+            &serde_json::json!({
+                "id": "1", "caller": "Dana", "app": "Phone", "phase": "on_hold", "timestamp_ms": 1
+            }),
+        );
+        let header = serde_json::to_value(Msg::Data(data.clone())).unwrap();
+        assert!(is_refusal(&raw_data(&conn, header, &data.body).await));
         assert!(b.transfers().is_empty(), "nothing arrived");
         assert!(conn.close_reason().is_none(), "the link still works");
 
@@ -3115,13 +3189,8 @@ pub(crate) mod tests {
         let conn = a.inner.link(b.id(), false).await.unwrap();
         let image = b"\x89PNG\r\n\x1a\n and so on";
         let header = |mime: &str| {
-            let mut data = Data::json(
-                content::CLIPBOARD_IMAGE,
-                &serde_json::json!({
-                    "mime": mime, "size": image.len(), "timestamp_ms": 1,
-                }),
-            );
-            data.stream = Some(image.len() as u64);
+            let mut data = Data::stream(content::CLIPBOARD_IMAGE, new_id(), image.len() as u64);
+            data.metadata = serde_json::json!({"mime":mime,"size":image.len(),"timestamp_ms":1});
             Msg::Data(data)
         };
         let offer = async |mime| {
@@ -3140,6 +3209,7 @@ pub(crate) mod tests {
             1
         );
         send.write_all(image).await.unwrap();
+        send.finish().unwrap();
         // The text has the later timestamp, unlike one that came with it.
         assert!(matches!(proto::read_msg(&mut recv).await, Ok(Msg::Ack)));
         while let Ok(event) = events.try_recv() {
@@ -3153,6 +3223,7 @@ pub(crate) mod tests {
         assert!(matches!(answer, Msg::Reject { .. }), "{answer:?}");
         let (mut send, mut recv, _) = offer("image/png").await;
         send.write_all(&vec![0; image.len()]).await.unwrap();
+        send.finish().unwrap();
         let answer = proto::read_msg(&mut recv).await.unwrap();
         assert!(matches!(answer, Msg::Reject { .. }), "{answer:?}");
         assert!(conn.close_reason().is_none());

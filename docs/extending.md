@@ -37,7 +37,7 @@ A laptop that also takes files and battery readings advertises this
   letters, digits, `.`, `_` and `-`. Leave no empty parts between dots or at
   either end. A reverse domain helps avoid collisions. No central registry
   or engine change is required.
-- Match names exactly. Check `Peer.receives` before offering a send. For
+- Match names exactly. Use `Peer.receives` for pickers and automatic sends. For
   example, a device listing `clipboard` may have no use for
   `clipboard_image`. The receiver checks again on arrival.
 - Use `set_receivable` to change one or more names together. A bad name or
@@ -46,6 +46,10 @@ A laptop that also takes files and battery readings advertises this
 - The greeting carries the whole list in one exchange. A change updates
   connected peers only. An offline peer may have stale information until
   its next ordinary connection. Never wake a device to refresh its list.
+  An explicit `send_data`, `send_data_path` or `send_live` can be the first
+  contact after a change. If there is no live link, the engine checks the
+  fresh greeting before sending the header or body. An offline queued
+  send can therefore fail later if the peer declines that name.
 
 Pairing identifies the device. A receive list tells you what it understands.
 The sender decides what to share and with whom. Check the authenticated
@@ -72,10 +76,11 @@ resolve changes made on two offline devices.
 The engine routes declared names with no typed handler to the inbox.
 To handle `battery` there too, include it in `config.receives` and call
 `Engine::start_with_inbox(config, &["battery".into()])`. Choosing a handler
-leaves the declaration unchanged. The `file` and `clipboard_image` handlers
-use their own metadata and limits.
+leaves the declaration unchanged. Any name can use the inbox, including
+`file` and `clipboard_image`. The app then handles their metadata and bytes
+itself.
 
-A Kotlin or Swift client using only the inbox can pass an empty list of
+A Kotlin or Swift client using only new names can pass an empty list of
 overrides and a null listener to `Selo.startWithInbox`. The
 [Swift smoke test](../macos/Tests/EngineSmoke.swift) pairs such a reader.
 
@@ -87,10 +92,19 @@ reader can send one annotation with `send_data` or a whole notebook with
 
 ```rust
 let name = "org.example.reader.annotations.v1";
-let id = reader.send_data_path(peer.id, name, std::path::Path::new("notes.json"))?;
+let metadata = serde_json::json!({"title":"Notes"});
+let id = reader.send_data_path_with_metadata(
+    peer.id, name, std::path::Path::new("notes.json"), metadata,
+)?;
 ```
 
-`send_data` and `send_live` switch to a raw stream above 256 KiB.
+All three methods have a `_with_metadata` variant. The receiver gets
+the JSON value in `ReceivedData.metadata`, or null if omitted. In Kotlin
+and Swift, pass an optional `metadataJson` string and read the same field
+on the received item. Keep metadata small. The inbox accepts up to
+16 KiB of compact JSON per item.
+
+All bodies use raw bytes. Above 256 KiB, the receiver sends a resume offset first.
 `send_data` saves a private copy for retries. `send_live` streams once
 from memory. `send_data_path` (`sendDataPath` in Kotlin and Swift) reads
 the original file in chunks, so the whole file never needs to fit in memory.
@@ -129,11 +143,12 @@ receipt under a name the reader accepts.
 Make processing safe to repeat. A crash can happen between saving progress
 and acknowledging it. A lost reply can also leave the sender unsure about
 delivery. The inbox recognizes repeats by peer, capability and message ID
-while an item is pending and for a bounded history after removal. Independent
-streams can arrive out of order.
+while an item is pending. After removal it keeps up to 256 receipts per
+capability and 1,024 in total. At capacity, it evicts the oldest receipt
+from the largest group. Independent streams can arrive out of order.
 
-The inbox holds up to 256 items total. Inline items share a 16 MiB budget
-for their Base64 payloads. Streams need enough free disk space. When the
+The inbox holds up to 256 items total. Bodies live in private files
+outside the settings database. Streams need enough free disk space. When the
 inbox is full, a queued send waits and retries. A live send returns an
 error. Keep the engine's data directory private. It contains the identity
 key, queued sends and pending messages.
@@ -158,42 +173,44 @@ versions alone.
 After pairing, exchange `hello` messages on the authenticated link. For each
 delivery, open a bidirectional QUIC stream. Write a four-byte unsigned
 big-endian length and that many bytes of UTF-8 JSON. Frames are limited to
-8 MiB. For an inline message, finish the sending side after the frame.
-The wire accepts up to 4 MiB of decoded inline bytes, including an empty
-payload. The engine's 256 KiB threshold only guides its choice of transport.
+8 MiB for the JSON header. Its length excludes all body bytes. The
+`size` field gives the raw body length as an unsigned integer, including
+zero. Any capability may include optional JSON `metadata`.
 
 ```json
-{"type":"data","capability":"org.example.reader.progress.v1","id":"page-3","payload":"eyJib29rIjoiVGhlIE9keXNzZXkiLCJjaGFwdGVyIjozfQ=="}
+{"type":"data","capability":"org.example.reader.progress.v1","id":"page-3","size":3,"metadata":{"book":12}}
 ```
 
-The example above is 136 bytes without a trailing newline. Its length
-prefix is `00 00 00 88`. Encode the payload with standard Base64 and
-include padding when needed. Choose a fresh ID of 1–64 ASCII letters,
-digits or hyphens. Reuse it only to retry the same bytes. A sender
-repeating previously shared state on reconnect may set `"replay":true`.
-The original message ID and payload stay the same.
-
-For a stream to an inbox, omit `payload` and set `stream` to the total
-byte count as an unsigned integer. Keep the sending side open.
+With this header, send exactly three raw bytes after the JSON. Finish
+the sending side and wait for a receipt. A body of up to 256 KiB follows
+immediately unless the sender sets `"resume":true`. For larger bodies or
+when `resume` is true, keep the sending side open and wait for `accept`.
 
 ```json
-{"type":"data","capability":"org.example.reader.annotations.v1","id":"notes-7","stream":524288}
+{"type":"data","capability":"org.example.reader.annotations.v1","id":"notes-7","size":524288,"metadata":{"title":"Notes"}}
 ```
 
-Wait for `accept` before writing any raw bytes. The single offset is how
-many bytes the receiver already has, usually zero. For example, after
+The single offset is how many bytes the receiver already has. After
 `{"type":"accept","offsets":[131072]}`, send the remaining 393,216 bytes
 starting at offset 131,072, finish the sending side and wait for
-`{"type":"done"}`. A retry can receive `done` immediately. Keep the same
-ID, length and contents on every attempt. The inbox compares stream
-lengths on retries. It cannot detect different contents of the same length.
+`{"type":"done"}`. A retry can receive `done` immediately. Choose a fresh
+ID of 1–64 ASCII letters, digits or hyphens. Keep the ID, size, metadata,
+framing and contents stable on retries. The inbox cannot detect changed
+stream contents of the same length.
 
-Typed handlers define their own schemas. Handlers that load the whole
-object into memory accept up to 4 MiB, inline or streamed. For `text`,
-the decoded payload is UTF-8 text. For `battery`, it is JSON such as
-`{"percent":85,"charging":true}`. The `file` and `clipboard_image` frames
-include both a numeric `stream` length and Base64 `payload` metadata.
-For files, `accept` supplies one offset per file.
+Set `"queued":true` for durable sends and `"replay":true` when repeating
+state on reconnect. These flags let handlers discard stale actions. A
+live ring request works without synchronized device clocks.
+
+Typed handlers define their own schemas and limits. Text and JSON
+handlers decode up to 4 MiB in memory. The inbox can stream larger
+bodies under those same names. For `text`, the body is UTF-8 text.
+For `battery`, it is JSON such as `{"percent":85,"charging":true}`.
+The `clipboard_image` handler expects an image description in `metadata`.
+The `file` handler expects an array such as
+`[{"path":"one","size":3},{"path":"two","size":2}]`. Concatenate the
+file contents in that order. The resume offset counts bytes from the
+beginning of the whole body, including across file boundaries.
 
 Replies use the same length prefix. The inbox returns `{"type":"ack"}`
 after accepting an inline item. The file and text handlers return
