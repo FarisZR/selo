@@ -22,6 +22,9 @@ esac
 
 cargo test --locked -p selo-engine
 macos/build.sh
+swiftc macos/XPC.swift macos/Tests/CheckHandshake.swift -o macos/build/CheckHandshake
+codesign -fs - -i io.github.fariszr.Selo.CheckHandshake macos/build/CheckHandshake
+macos/build/CheckHandshake
 export SELO_NATIVE_BUILT=1
 macos/test.sh
 
