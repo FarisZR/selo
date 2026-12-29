@@ -10,11 +10,11 @@ covers the API and wire format.
 
 | What blocked independent clients | Resolution |
 | --- | --- |
-| The old engine could advertise a new name but had no way to deliver its bytes. The message enum determined what could arrive. | Every paired delivery uses a [data frame](../crates/engine/src/proto.rs) with a name, ID and payload. The [inbox](../crates/engine/src/data.rs) accepts declared application schemas the engine has never seen. |
+| The old engine could advertise a new name but had no way to deliver its bytes. The message enum determined what could arrive. | Every paired delivery uses a [data frame](../crates/engine/src/proto.rs) with a name and ID. Any declared [inbox](../crates/engine/src/data.rs) capability can carry inline bytes or a resumable stream. |
 | A missing list implied support for files, text, clipboard, notifications and calls. The parser favored certain names when space ran out. | Only explicit entries count. Invalid entries are skipped. A missing or unreadable list is empty. All names share one limit and grammar. Invalid local updates fail as a unit. |
 | Some content traveled as part of the greeting or as an implied reply. A targeted copy required a second compatibility flag. | A [greeting](../crates/engine/src/engine.rs) establishes the current declaration before a link is used. Clipboard replay travels separately. Notification dismissals and ring status have their own names. Targeted copies stay with their intended recipients. |
 | A phone or desktop could present a reader as a destination for an unsupported action. | Clients list their own handlers and use the advertised names to filter destinations. The engine rechecks before writing and on receipt, including after reconnects. |
-| An application using the native bindings would have to modify the engine to receive a new event type. | [Rust](../crates/engine/src/data.rs) and [UniFFI](../crates/ffi/src/lib.rs) expose queued sends, live sends and a persistent inbox. A byte-only client can start without implementing a typed listener. |
+| An application using the native bindings would have to modify the engine to receive a new event type. | [Rust](../crates/engine/src/data.rs) and [UniFFI](../crates/ffi/src/lib.rs) expose queued sends, live sends and a persistent inbox. A client using only the inbox can start without implementing a typed listener. |
 
 ## Where the boundary belongs
 
@@ -25,11 +25,11 @@ with an empty receive list can use them and can send to others.
 A capability names a contract between clients. A JSON battery reading,
 a UTF-8 note and an arbitrary binary reading position all use the same
 declaration. No prefix, publisher, platform or version string grants a
-capability. Clients can implement an inline contract with a local typed
-handler or take responsibility for its bytes. Large file and image
-contracts have streaming handlers that agree on sizes and offsets before
-moving the bytes. A new streaming contract still needs compatible stream
-handlers at both ends.
+capability. Clients can use a typed handler or interpret inbox data
+themselves. Both small and large messages work under one name. The engine
+handles stream lengths, resume offsets and storage. Clients still agree
+on the schema. For example, the file and clipboard image handlers each
+expect specific metadata alongside the stream.
 
 The earlier extension proposal would have added a separate marker and message
 for third-party content. That would have left two ways to introduce a
@@ -66,9 +66,12 @@ receiver's check.
 
 Active links still carry the names and parse them. Delivery has its own
 cost. Inline bytes use four Base64 characters per three bytes, rounded
-up to a full group. File and image contents stream raw. Opening a link
-to deliver a clipboard copy suppresses replay of that copy to the same
-peer while delivery is in progress.
+up to a full group. Above 256 KiB, `send_data` and `send_live` stream raw
+bytes after an offset exchange. Queued bytes need a private copy for
+retries. `send_data_path` reads an existing file in chunks and requires
+it to remain unchanged until completion. Opening a link to deliver a
+clipboard copy suppresses replay of that copy to the same peer while
+delivery is in progress.
 
 No hardware power measurement is implied. Android's
 [network access guidance](https://developer.android.com/develop/connectivity/network-ops/network-access-optimization)
@@ -91,8 +94,9 @@ particularly expensive.
 - The [CloudEvents identity rule](https://github.com/cloudevents/spec/blob/v1.0.2/cloudevents/spec.md#id)
   and [AWS guidance on safe retries](https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/)
   informed the inbox design. Selo scopes IDs to the authenticated peer and
-  capability. A retry reuses the same bytes. The inbox rejects conflicting
-  bytes for a remembered ID.
+  capability. The inbox checks remembered inline payloads by fingerprint
+  and streams by length. A stream retry must use the original bytes because
+  equal lengths alone cannot detect a change.
 
 ## Trust and delivery
 
@@ -103,10 +107,12 @@ particularly expensive.
   access must check the authenticated peer and validate their payloads
   before taking action. Incoming names cannot install code.
 - Durable sends keep the same ID across retries. The inbox commits the
-  message before sending a receipt. A local acknowledgement removes it
-  after the application has processed it. A full inbox delays a queued
-  send. A live send has one attempt and can have an uncertain outcome
-  if its reply disappears.
+  message before sending a receipt. The application gets inline bytes or
+  a private file path. Acknowledging the item locally also deletes its file.
+  Across all names, the inbox holds 256 items and up to 16 MiB of encoded
+  inline payloads. Streams require space on disk. A full inbox delays a
+  queued send. A live send has one attempt and can have an uncertain
+  outcome if its reply disappears.
 - Treat retries as possible. Pending inbox items are deduplicated and
   the store remembers the last 256 completions across the device. A
   receipt cannot promise that an independent application has applied a

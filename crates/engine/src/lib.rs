@@ -32,7 +32,7 @@ pub use continuity::{
     MAX_CLIPBOARD_IMAGE, Refused, decode_wake_payload, dispatch_inline, read_clipboard_image,
     wake_sender,
 };
-pub use data::{MAX_DATA, ReceivedData};
+pub use data::{DataBody, ReceivedData};
 pub use engine::{Engine, needs_sync, queued_for_anyone, wake_is_ready_notice};
 pub use files::{Source, spool};
 pub use iroh::{EndpointId, RelayUrl};

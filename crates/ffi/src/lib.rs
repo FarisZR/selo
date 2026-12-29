@@ -290,12 +290,23 @@ fn dispatch(listener: &dyn Listener, event: Event) {
     }
 }
 
+#[derive(uniffi::Enum)]
+pub enum DataBody {
+    Bytes {
+        bytes: Vec<u8>,
+    },
+    /// The engine owns this file until the client acknowledges the delivery.
+    File {
+        path: String,
+    },
+}
+
 #[derive(uniffi::Record)]
 pub struct ReceivedData {
     pub device_id: String,
     pub id: String,
     pub capability: String,
-    pub payload: Vec<u8>,
+    pub payload: DataBody,
     pub replay: bool,
 }
 
@@ -305,7 +316,12 @@ impl From<engine::ReceivedData> for ReceivedData {
             device_id: data.peer.to_string(),
             id: data.id,
             capability: data.capability,
-            payload: data.payload,
+            payload: match data.payload {
+                engine::DataBody::Bytes(bytes) => DataBody::Bytes { bytes },
+                engine::DataBody::File(path) => DataBody::File {
+                    path: path.to_string_lossy().into_owned(),
+                },
+            },
             replay: data.replay,
         }
     }
@@ -354,7 +370,7 @@ impl Selo {
         )
     }
 
-    /// Choose which typed events this client wants to handle as bytes instead.
+    /// Choose which typed events this client wants to handle in its inbox.
     #[uniffi::constructor]
     pub fn start_with_inbox(
         data_dir: String,
@@ -554,6 +570,20 @@ impl Selo {
             .map_err(delivery_error)
     }
 
+    /// Queue a stream from a borrowed file. Keep the source available and
+    /// unchanged until the transfer finishes, including across restarts.
+    pub fn send_data_path(
+        &self,
+        device: String,
+        capability: String,
+        path: String,
+    ) -> Result<String> {
+        let _guard = self.runtime.enter();
+        self.engine
+            .send_data_path(parse_id(&device)?, &capability, path.as_ref())
+            .map_err(delivery_error)
+    }
+
     pub fn send_live(&self, device: String, capability: String, payload: Vec<u8>) -> Result<()> {
         self.runtime
             .block_on(
@@ -578,6 +608,7 @@ impl Selo {
             .map(Into::into)
     }
 
+    /// Removes the delivery and its file. Read or copy the payload first.
     pub fn acknowledge_data(&self, device: String, capability: String, id: String) -> Result<()> {
         Ok(self
             .engine

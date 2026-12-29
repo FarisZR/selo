@@ -39,7 +39,7 @@ const MAX_IMAGE: usize = 16 * 1024 * 1024;
 /// When the user asked for it. Devices hold the whole image in memory.
 pub const MAX_CLIPBOARD_IMAGE: usize = 64 * 1024 * 1024;
 /// An image that takes longer would replace what the user copied since.
-const IMAGE_TIMEOUT: Duration = Duration::from_secs(120);
+const BODY_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Default)]
 pub(crate) struct Continuity {
@@ -430,7 +430,7 @@ impl Engine {
                         timestamp_ms,
                     };
                     let mut data = Data::json(content::CLIPBOARD_IMAGE, &image);
-                    data.stream = true;
+                    data.stream = Some(image.size);
                     Msg::Data(data)
                 },
                 push: None,
@@ -744,7 +744,11 @@ impl Inner {
         };
         if let Some(conn) = conn {
             match self
-                .request_with_image(&conn, &parcel.msg, parcel.image.as_ref())
+                .request_with_body(
+                    &conn,
+                    &parcel.msg,
+                    parcel.image.as_ref().map(|(_, b)| b.as_ref()),
+                )
                 .await
             {
                 Ok(()) => return Ok(()),
@@ -791,8 +795,12 @@ impl Inner {
         {
             bail!("something newer was copied");
         }
-        self.request_with_image(&fresh, &parcel.msg, parcel.image.as_ref())
-            .await
+        self.request_with_body(
+            &fresh,
+            &parcel.msg,
+            parcel.image.as_ref().map(|(_, b)| b.as_ref()),
+        )
+        .await
     }
 
     /// Stream credit can take time. Recheck after it arrives.
@@ -811,33 +819,43 @@ impl Inner {
 
     /// Sends one message and waits until the peer has handled it.
     pub async fn request(&self, conn: &Connection, msg: &Msg) -> Result<()> {
-        self.request_with_image(conn, msg, None).await
+        self.request_with_body(conn, msg, None).await
     }
 
-    async fn request_with_image(
+    pub(crate) async fn request_with_body(
         &self,
         conn: &Connection,
         msg: &Msg,
-        image: Option<&(u64, Bytes)>,
+        body: Option<&[u8]>,
     ) -> Result<()> {
         let work = async {
             let (mut send, mut recv) = self.open_request(conn, msg).await?;
-            if image.is_none() {
+            if body.is_none() {
                 send.finish()?;
             }
             let answer = proto::read_msg(&mut recv).await?;
             anyhow::Ok((send, recv, answer))
         };
         let answer = match tokio::time::timeout(REPLY_TIMEOUT, work).await {
-            Ok(result) => match (result?, image) {
-                ((send, recv, Msg::Accept { .. }), Some((_, bytes))) => {
-                    let sent = send_image(send, recv, bytes.clone());
+            Ok(result) => match (result?, body) {
+                ((mut send, mut recv, Msg::Accept { offsets }), Some(bytes)) => {
+                    let [offset] = offsets.as_slice() else {
+                        bail!("invalid stream offsets")
+                    };
+                    let bytes = bytes
+                        .get(usize::try_from(*offset)?..)
+                        .context("invalid offset")?;
+                    let sent = async {
+                        send.write_all(bytes).await?;
+                        send.finish()?;
+                        proto::read_msg(&mut recv).await
+                    };
                     // Too late to be of use, so not worth another attempt.
                     let late = || Refused {
                         reason: "the connection is too slow".into(),
                         code: None,
                     };
-                    tokio::time::timeout(IMAGE_TIMEOUT, sent)
+                    tokio::time::timeout(BODY_TIMEOUT, sent)
                         .await
                         .map_err(|_| late())??
                 }
@@ -995,7 +1013,7 @@ impl Inner {
         }
         proto::write_msg(&mut send, &Msg::Accept { offsets: vec![0] }).await?;
         let mut bytes = vec![0; image.size as usize];
-        tokio::time::timeout(IMAGE_TIMEOUT, recv.read_exact(&mut bytes)).await??;
+        tokio::time::timeout(BODY_TIMEOUT, recv.read_exact(&mut bytes)).await??;
         let this = self.clone();
         let saved = tokio::task::spawn_blocking(move || {
             this.on_image(from, bytes, image.timestamp_ms, started)
@@ -1232,12 +1250,6 @@ impl Inner {
         }
         Ok(())
     }
-}
-
-async fn send_image(mut send: SendStream, mut recv: RecvStream, bytes: Bytes) -> Result<Msg> {
-    send.write_chunk(bytes).await?;
-    send.finish()?;
-    proto::read_msg(&mut recv).await
 }
 
 pub(crate) async fn refuse(send: &mut SendStream) -> Result<()> {

@@ -6,7 +6,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use selo_engine::{Config, DeviceKind, Direction, Engine, Event, Network, Phase, Transfer};
+use selo_engine::{
+    Config, DataBody, DeviceKind, Direction, Engine, Event, Network, Phase, Transfer,
+};
 use tempfile::TempDir;
 
 struct Device {
@@ -57,6 +59,10 @@ impl Device {
 }
 
 async fn start(name: &str, home: &Path) -> Engine {
+    start_with(name, home, &["file", "text"]).await
+}
+
+async fn start_with(name: &str, home: &Path, receives: &[&str]) -> Engine {
     let _ = tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .with_test_writer()
@@ -66,7 +72,7 @@ async fn start(name: &str, home: &Path) -> Engine {
         download_dir: home.join("in"),
         default_name: name.into(),
         kind: DeviceKind::Laptop,
-        receives: ["file", "text"].map(Into::into).into(),
+        receives: receives.iter().map(|name| (*name).into()).collect(),
         network: Network::Local,
         resident: true,
     })
@@ -298,9 +304,117 @@ async fn a_full_inbox_holds_the_send_until_there_is_room() {
     let items = b.engine.pending_data();
     assert_eq!(items.len(), 256);
     assert_eq!(items.last().unwrap().id, id);
-    assert_eq!(items.last().unwrap().payload, b"latest");
+    assert_eq!(
+        items.last().unwrap().payload,
+        DataBody::Bytes(b"latest".to_vec())
+    );
     a.engine.shutdown().await;
     b.engine.shutdown().await;
+}
+
+const BOOK: &str = "org.example.reader.book.v1";
+
+async fn reader(home: &Path) -> Engine {
+    start_with("Reader", home, &[BOOK]).await
+}
+
+async fn paired_reader() -> (Device, TempDir, Engine) {
+    let laptop = Device::new("Laptop").await;
+    let home = tempfile::tempdir().unwrap();
+    let reader = reader(home.path()).await;
+    let link = reader.start_pairing().await.unwrap();
+    laptop.engine.pair(&link).await.unwrap();
+    (laptop, home, reader)
+}
+
+fn take_book(reader: &Engine, home: &Path, bytes: &[u8]) -> String {
+    let items = reader.pending_data();
+    assert_eq!(items.len(), 1);
+    let item = &items[0];
+    assert_eq!(item.capability, BOOK);
+    assert_eq!(item.peer, reader.peers()[0].id);
+    let DataBody::File(path) = &item.payload else {
+        panic!("expected a streamed book");
+    };
+    assert!(path.starts_with(home.join("data")));
+    assert!(std::fs::read(path).unwrap() == bytes);
+    let state = std::fs::metadata(home.join("data/state.json")).unwrap();
+    assert!(state.len() < bytes.len() as u64);
+    assert_eq!(walk_size(reader.download_dir()), 0);
+    reader.acknowledge_data(item.peer, BOOK, &item.id).unwrap();
+    assert!(!path.exists());
+    assert!(reader.pending_data().is_empty());
+    item.id.clone()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_private_stream_resumes_and_stays_until_acknowledged() {
+    let (a, home, first) = paired_reader().await;
+    let bytes = noise(64 * 1024 * 1024 + 19);
+    let path = a.file("private.epub", &bytes);
+    let id = a.engine.send_data_path(first.id(), BOOK, &path).unwrap();
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while a.engine.transfers()[0].bytes_done < 16 * 1024 * 1024 {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    })
+    .await
+    .unwrap();
+    first.shutdown().await;
+    assert!(first.pending_data().is_empty());
+
+    // The first active update after reconnect reports the retained offset.
+    let mut events = a.engine.events();
+    let second = reader(home.path()).await;
+    second.probe();
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            if let Event::Transfer(t) = events.recv().await.unwrap()
+                && t.id == id
+                && t.phase == Phase::Active
+            {
+                assert!(t.bytes_done > 0 && t.bytes_done < t.bytes_total);
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    a.until("stream delivered", |t| t.id == id && t.phase == Phase::Done)
+        .await;
+    second.shutdown().await;
+    let last = reader(home.path()).await;
+    assert_eq!(take_book(&last, home.path(), &bytes), id);
+    assert!(path.exists(), "sending borrowed the source");
+    last.shutdown().await;
+    a.engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn queued_and_live_bytes_stream_to_a_reader_without_file_support() {
+    let (mut a, home, first) = paired_reader().await;
+    let peer = first.id();
+    first.shutdown().await;
+    let bytes = noise(5_000_000);
+    let id = a.engine.send_data(peer, BOOK, &bytes).unwrap();
+    let spool = a.engine.spool_dir().join(&id);
+    assert_eq!(walk_size(&spool), bytes.len() as u64);
+    let state = std::fs::metadata(a.home.path().join("data/state.json")).unwrap();
+    assert!(state.len() < bytes.len() as u64);
+    a.restart("Laptop").await;
+    let second = reader(home.path()).await;
+    a.engine
+        .pair(&second.start_pairing().await.unwrap())
+        .await
+        .unwrap();
+    a.until("stream delivered", |t| t.id == id && t.phase == Phase::Done)
+        .await;
+    assert_eq!(take_book(&second, home.path(), &bytes), id);
+    a.engine.send_live(peer, BOOK, &bytes).await.unwrap();
+    take_book(&second, home.path(), &bytes);
+    assert!(!spool.exists());
+    second.shutdown().await;
+    a.engine.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

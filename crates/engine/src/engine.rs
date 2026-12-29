@@ -196,6 +196,7 @@ impl Engine {
         std::fs::create_dir_all(&config.download_dir)
             .with_context(|| format!("cannot use {}", config.download_dir.display()))?;
         files::clean_partials(&config.download_dir);
+        files::clean_partials(&config.data_dir.join("inbox"));
 
         let transport = QuicTransportConfig::builder()
             .stream_receive_window(VarInt::from_u32(STREAM_WINDOW))
@@ -580,14 +581,7 @@ impl Engine {
             if job.id == transfer {
                 job.cancel.cancel();
                 if job.try_cancel_idle(&self.inner) {
-                    let key = format!("{}-{}", job.peer.fmt_short(), job.id);
-                    let _ = std::fs::remove_dir_all(files::partial_dir(
-                        &self.inner.config.download_dir,
-                        &key,
-                    ));
-                    let _ = std::fs::remove_dir(
-                        self.inner.config.download_dir.join(files::PARTIAL_DIR),
-                    );
+                    job.discard_partial(&self.inner);
                 }
             }
         }
@@ -3127,7 +3121,7 @@ pub(crate) mod tests {
                     "mime": mime, "size": image.len(), "timestamp_ms": 1,
                 }),
             );
-            data.stream = true;
+            data.stream = Some(image.len() as u64);
             Msg::Data(data)
         };
         let offer = async |mime| {

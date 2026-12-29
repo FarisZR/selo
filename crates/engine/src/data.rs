@@ -1,7 +1,11 @@
 //! Paired content has one envelope. Native clients use typed adapters for
 //! familiar schemas. Any inline schema can instead go to the client's inbox.
 
-use std::sync::Arc;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use anyhow::{Result, ensure};
 use iroh::{
@@ -11,15 +15,17 @@ use iroh::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Engine,
+    Engine, Source,
     continuity::refuse,
     engine::{Inner, REPLY_TIMEOUT, new_id},
-    proto::{Data, Msg, Offer, RingReport, RingRequest, content},
+    files,
+    proto::{self, Data, Msg, Offer, OfferFile, RingReport, RingRequest, content},
     transfer::reply,
 };
 
-/// Inline data fits in a single frame, even after Base64 encoding.
-pub const MAX_DATA: usize = 4 * 1024 * 1024;
+// Short messages avoid a round trip. Larger ones stay out of JSON and state.json.
+const INLINE_THRESHOLD: usize = 256 * 1024;
+const MAX_INLINE: usize = 4 * 1024 * 1024;
 const MAX_INBOX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_ITEMS: usize = 256;
 
@@ -29,6 +35,13 @@ pub(crate) struct StoredData {
     data: Data,
 }
 
+/// A streamed body belongs to the engine until acknowledgement.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DataBody {
+    Bytes(Vec<u8>),
+    File(PathBuf),
+}
+
 /// Stays in the inbox until the client has saved it and calls
 /// [`Engine::acknowledge_data`]. The peer comes from the authenticated link.
 #[derive(Clone, PartialEq, Eq)]
@@ -36,17 +49,22 @@ pub struct ReceivedData {
     pub peer: EndpointId,
     pub id: String,
     pub capability: String,
-    pub payload: Vec<u8>,
+    pub payload: DataBody,
     pub replay: bool,
 }
 
 impl StoredData {
-    fn read(&self) -> Option<ReceivedData> {
+    fn read(&self, inner: &Inner) -> Option<ReceivedData> {
         Some(ReceivedData {
             peer: self.peer,
             id: self.data.id.clone(),
             capability: self.data.capability.clone(),
-            payload: self.data.decode()?,
+            payload: match self.data.stream {
+                Some(_) => {
+                    DataBody::File(inner.inbox_dir().join(stream_key(self.peer, &self.data)))
+                }
+                None => DataBody::Bytes(self.data.decode()?),
+            },
             replay: self.data.replay,
         })
     }
@@ -56,8 +74,21 @@ pub(crate) fn receipt(peer: EndpointId, capability: &str, id: &str) -> String {
     format!("data:{peer}:{capability}:{id}")
 }
 
+// Only local names ever reach the filesystem. Include the size so a different
+// offer cannot resume into an earlier partial body.
+fn stream_key(peer: EndpointId, data: &Data) -> String {
+    let key = receipt(peer, &data.capability, &data.id);
+    let key = format!("{key}:{}", data.stream.unwrap());
+    data_encoding::HEXLOWER
+        .encode(ring::digest::digest(&ring::digest::SHA256, key.as_bytes()).as_ref())
+}
+
 // Retain a fingerprint instead of keeping application data after processing.
 fn fingerprint(data: &Data) -> String {
+    // As with file transfers, the sender must keep the bytes stable across retries.
+    if let Some(size) = data.stream {
+        return format!("stream-{size}");
+    }
     let digest = ring::digest::digest(&ring::digest::SHA256, data.payload.as_bytes());
     data_encoding::HEXLOWER.encode(digest.as_ref())
 }
@@ -72,7 +103,7 @@ fn previous(store: &crate::store::Store, peer: EndpointId, data: &Data) -> Optio
             }
             if let Some(hash) = done.strip_prefix(&key).and_then(|s| s.strip_prefix(':')) {
                 return Some(if hash == fingerprint(data) {
-                    Msg::Ack
+                    received(data)
                 } else {
                     Msg::not_taken()
                 });
@@ -82,11 +113,21 @@ fn previous(store: &crate::store::Store, peer: EndpointId, data: &Data) -> Optio
     let old = store.state.inbox.iter().find(|item| {
         item.peer == peer && item.data.id == data.id && item.data.capability == data.capability
     })?;
-    Some(if old.data.payload == data.payload {
-        Msg::Ack
+    Some(
+        if old.data.stream == data.stream && old.data.payload == data.payload {
+            received(data)
+        } else {
+            Msg::not_taken()
+        },
+    )
+}
+
+fn received(data: &Data) -> Msg {
+    if data.stream.is_some() {
+        Msg::Done
     } else {
-        Msg::not_taken()
-    })
+        Msg::Ack
+    }
 }
 
 impl Engine {
@@ -94,10 +135,48 @@ impl Engine {
     /// Use a fresh name for an incompatible revision.
     pub fn send_data(&self, peer: EndpointId, capability: &str, payload: &[u8]) -> Result<String> {
         ensure!(content::is_name(capability), "Invalid capability name");
-        ensure!(payload.len() <= MAX_DATA, "Send up to 4 MB at a time");
         let id = new_id();
-        let data = Data::new(capability, id.clone(), payload);
-        self.inner.enqueue(peer, id, vec![], None, None, Some(data))
+        if payload.len() <= INLINE_THRESHOLD {
+            let data = Data::new(capability, id.clone(), payload);
+            return self.inner.enqueue(peer, id, vec![], None, None, Some(data));
+        }
+        self.inner.check_takes(&[peer], capability)?;
+        let dir = self.spool_dir().join(&id);
+        let path = dir.join("body");
+        let queue = || {
+            fs::create_dir_all(&dir)?;
+            crate::store::write_private(&path, payload)?;
+            self.queue_stream(peer, capability, id, &path)
+        };
+        queue().inspect_err(|_| {
+            let _ = fs::remove_dir_all(dir);
+        })
+    }
+
+    /// Keep the file unchanged and readable until delivery. Neither its
+    /// path nor its filename is sent.
+    pub fn send_data_path(
+        &self,
+        peer: EndpointId,
+        capability: &str,
+        path: &Path,
+    ) -> Result<String> {
+        ensure!(content::is_name(capability), "Invalid capability name");
+        self.inner.check_takes(&[peer], capability)?;
+        self.queue_stream(peer, capability, new_id(), &path.canonicalize()?)
+    }
+
+    fn queue_stream(
+        &self,
+        peer: EndpointId,
+        capability: &str,
+        id: String,
+        path: &Path,
+    ) -> Result<String> {
+        let source = Source::open(path, "body".into())?;
+        let data = Data::stream(capability, id.clone(), source.size);
+        self.inner
+            .enqueue(peer, id, vec![source], None, None, Some(data))
     }
 
     /// Send once, without queuing, waking a phone or replaying a lost reply.
@@ -108,12 +187,18 @@ impl Engine {
         payload: &[u8],
     ) -> Result<()> {
         ensure!(content::is_name(capability), "Invalid capability name");
-        ensure!(payload.len() <= MAX_DATA, "Send up to 4 MB at a time");
         self.inner.check_takes(&[peer], capability)?;
         let _pending = self.inner.pending();
         let conn = self.inner.link(peer, false).await?;
-        let msg = Msg::Data(Data::new(capability, new_id(), payload));
-        self.inner.request(&conn, &msg).await
+        if payload.len() <= INLINE_THRESHOLD {
+            let msg = Msg::Data(Data::new(capability, new_id(), payload));
+            self.inner.request(&conn, &msg).await
+        } else {
+            let msg = Msg::Data(Data::stream(capability, new_id(), payload.len() as u64));
+            self.inner
+                .request_with_body(&conn, &msg, Some(payload))
+                .await
+        }
     }
 
     /// Peek without removing anything. A single consumer should drain the inbox.
@@ -123,7 +208,7 @@ impl Engine {
             .state
             .inbox
             .iter()
-            .filter_map(StoredData::read)
+            .filter_map(|item| item.read(&self.inner))
             .collect()
     }
 
@@ -132,7 +217,7 @@ impl Engine {
         loop {
             let changed = self.inner.inbox_changed.notified();
             if let Some(item) = self.inner.store.lock().unwrap().state.inbox.first() {
-                return item.read();
+                return item.read(&self.inner);
             }
             self.inner.shutdown.run_until_cancelled(changed).await?;
         }
@@ -155,39 +240,71 @@ impl Engine {
             store.state.completed = old;
             return Err(e);
         }
+        if item.data.stream.is_some() {
+            fs::remove_file(self.inner.inbox_dir().join(stream_key(peer, &item.data)))?;
+        }
         Ok(())
     }
 }
 
 impl Inner {
-    fn store_data(&self, peer: EndpointId, data: Data) -> Result<Msg> {
-        let mut store = self.store.lock().unwrap();
+    pub(crate) fn inbox_dir(&self) -> PathBuf {
+        self.config.data_dir.join("inbox")
+    }
+
+    pub(crate) fn check_inbox(
+        &self,
+        store: &crate::store::Store,
+        peer: EndpointId,
+        data: &Data,
+    ) -> Option<Msg> {
         let names = self.receivable.lock().unwrap();
         // Withdrawal and unpairing must win even if decoding already started.
         if store.peer(&peer).is_none()
             || !names.contains(&data.capability)
             || !store.state.features.allow(&data.capability)
         {
-            return Ok(Msg::not_taken());
+            return Some(Msg::not_taken());
         }
-        if let Some(response) = previous(&store, peer, &data) {
-            return Ok(response);
+        if let Some(response) = previous(store, peer, data) {
+            return Some(response);
         }
-        let inbox = &mut store.state.inbox;
+        let inbox = &store.state.inbox;
         let used: usize = inbox.iter().map(|item| item.data.payload.len()).sum();
         if inbox.len() >= MAX_ITEMS || used + data.payload.len() > MAX_INBOX_BYTES {
-            return Ok(Msg::Reject {
+            return Some(Msg::Reject {
                 reason: "The inbox is full.".into(),
                 code: Some(crate::proto::CODE_BUSY.into()),
             });
         }
-        inbox.push(StoredData { peer, data });
+        None
+    }
+
+    pub(crate) fn store_data(&self, peer: EndpointId, data: Data) -> Result<Msg> {
+        let mut store = self.store.lock().unwrap();
+        if let Some(response) = self.check_inbox(&store, peer, &data) {
+            return Ok(response);
+        }
+        let reply = received(&data);
+        let mut moved = None;
+        if data.stream.is_some() {
+            let key = stream_key(peer, &data);
+            let dir = self.inbox_dir();
+            let from = files::partial_dir(&dir, &key).join("0");
+            let to = dir.join(key);
+            fs::rename(&from, &to)?;
+            moved = Some((from, to));
+        }
+        store.state.inbox.push(StoredData { peer, data });
         if let Err(e) = store.save() {
             store.state.inbox.pop();
+            if let Some((from, to)) = moved {
+                let _ = fs::rename(to, from);
+            }
             return Err(e);
         }
         self.inbox_changed.notify_one();
-        Ok(Msg::Ack)
+        Ok(reply)
     }
 
     pub async fn receive_data(
@@ -202,21 +319,23 @@ impl Inner {
         if !data.valid() || !self.takes(&data.capability) {
             return refuse(&mut send).await;
         }
-        if !data.stream
+        if data.stream.is_none()
             && !matches!(
-                tokio::time::timeout(REPLY_TIMEOUT, recv.read_to_end(0)).await,
-                Ok(Ok(_))
+                tokio::time::timeout(REPLY_TIMEOUT, recv.read_chunk(1)).await,
+                Ok(Ok(None))
             )
         {
             return refuse(&mut send).await;
         }
-        if !data.stream && data.payload.len() > data_encoding::BASE64.encode_len(MAX_DATA) {
+        if data.stream.is_none()
+            && data.payload.len() > data_encoding::BASE64.encode_len(MAX_INLINE)
+        {
             return refuse(&mut send).await;
         }
         let Some(body) = data.decode() else {
             return refuse(&mut send).await;
         };
-        if !data.stream && body.len() > MAX_DATA {
+        if data.stream.is_none() && body.len() > MAX_INLINE {
             return refuse(&mut send).await;
         }
 
@@ -236,28 +355,36 @@ impl Inner {
         }
         let name = data.capability.as_str();
         let raw = self.inbox_names.contains(name);
-        if data.stream {
+        if let Some(size) = data.stream {
             match name {
-                content::FILE if !raw => {
+                content::FILE => {
                     let offer = Offer {
                         id: data.id,
                         files: decode!(),
                         text: None,
                     };
-                    if offer.files.is_empty() {
+                    let total = offer
+                        .files
+                        .iter()
+                        .try_fold(0u64, |sum, f| sum.checked_add(f.size));
+                    if offer.files.is_empty() || total != Some(size) {
                         return refuse(&mut send).await;
                     }
-                    return self.receive(conn, send, recv, offer).await;
+                    return self.receive(conn, send, recv, offer, None).await;
                 }
-                content::CLIPBOARD_IMAGE if !raw => {
-                    let image = decode!();
+                content::CLIPBOARD_IMAGE => {
+                    let image: proto::ClipboardImage = decode!();
+                    if image.size != size {
+                        return refuse(&mut send).await;
+                    }
                     return self.receive_image(peer, send, recv, image).await;
                 }
-                _ => return refuse(&mut send).await,
+                _ if !body.is_empty() => return refuse(&mut send).await,
+                _ => {}
             }
         }
         if raw {
-            return reply(&mut send, &self.store_data(peer, data)?).await;
+            return self.receive_inbox(conn, send, recv, data).await;
         }
         let prior = previous(&self.store.lock().unwrap(), peer, &data);
         if let Some(response) = prior {
@@ -266,6 +393,9 @@ impl Inner {
         match name {
             content::FILE | content::CLIPBOARD_IMAGE => return refuse(&mut send).await,
             content::TEXT => {
+                if data.stream.is_some() {
+                    return refuse(&mut send).await;
+                }
                 let Ok(text) = String::from_utf8(body) else {
                     return refuse(&mut send).await;
                 };
@@ -274,7 +404,7 @@ impl Inner {
                     files: vec![],
                     text: Some(text),
                 };
-                return self.receive(conn, send, recv, offer).await;
+                return self.receive(conn, send, recv, offer, None).await;
             }
             content::CLIPBOARD => self.on_clipboard(peer, decode!(), data.replay),
             content::NOTIFICATION => self.on_notification(peer, decode!()),
@@ -301,9 +431,32 @@ impl Inner {
                 let RingReport { id, on, problem } = decode!();
                 self.on_ringing(peer, id, on, problem);
             }
-            _ => return reply(&mut send, &self.store_data(peer, data)?).await,
+            _ => return self.receive_inbox(conn, send, recv, data).await,
         }
         reply(&mut send, &Msg::Ack).await
+    }
+
+    async fn receive_inbox(
+        self: &Arc<Self>,
+        conn: &Connection,
+        mut send: SendStream,
+        recv: RecvStream,
+        data: Data,
+    ) -> Result<()> {
+        let peer = conn.remote_id();
+        let Some(size) = data.stream else {
+            return reply(&mut send, &self.store_data(peer, data)?).await;
+        };
+        let offer = Offer {
+            id: stream_key(peer, &data),
+            files: vec![OfferFile {
+                path: "body".into(),
+                size,
+                mtime: None,
+            }],
+            text: None,
+        };
+        self.receive(conn, send, recv, offer, Some(data)).await
     }
 }
 

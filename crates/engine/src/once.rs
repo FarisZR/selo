@@ -204,6 +204,6 @@ impl Inner {
             return reply(&mut send, &Msg::reject(INVALID)).await;
         }
         offer.id = id;
-        self.receive(conn, send, recv, offer).await
+        self.receive(conn, send, recv, offer, None).await
     }
 }

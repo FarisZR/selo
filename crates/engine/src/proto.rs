@@ -400,9 +400,11 @@ pub fn clamp(text: &mut String, max_chars: usize) {
 pub(crate) struct Data {
     pub capability: String,
     pub id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub payload: String,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub stream: bool,
+    /// Length of the raw body that follows Accept, including zero.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream: Option<u64>,
     /// An earlier state replayed after reconnecting. The ID and bytes stay the same.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub replay: bool,
@@ -423,8 +425,15 @@ impl Data {
             capability: capability.into(),
             id,
             payload: BASE64.encode(bytes),
-            stream: false,
+            stream: None,
             replay: false,
+        }
+    }
+
+    pub fn stream(capability: &str, id: String, size: u64) -> Self {
+        Self {
+            stream: Some(size),
+            ..Self::new(capability, id, &[])
         }
     }
 
@@ -634,7 +643,7 @@ impl From<WakePayload> for InlineData {
 
 impl From<InlineData> for WakePayload {
     fn from(InlineData { from_name, data }: InlineData) -> Self {
-        if data.stream || !data.valid() {
+        if data.stream.is_some() || !data.valid() {
             return Self::Unknown;
         }
         let Some(body) = data.decode() else {
@@ -707,13 +716,14 @@ pub const TOPIC_RING: &str = "selo-ring";
 pub const TOPIC_RING_STOP: &str = "selo-ring-stop";
 
 pub async fn write_msg(send: &mut SendStream, msg: &Msg) -> Result<()> {
-    let body = serde_json::to_vec(msg)?;
-    if body.len() > MAX_MESSAGE {
+    let mut frame = Vec::with_capacity(256);
+    frame.extend_from_slice(&[0; 4]);
+    serde_json::to_writer(&mut frame, msg)?;
+    let len = frame.len() - 4;
+    if len > MAX_MESSAGE {
         bail!("too many files for one transfer");
     }
-    let mut frame = Vec::with_capacity(4 + body.len());
-    frame.extend_from_slice(&(body.len() as u32).to_be_bytes());
-    frame.extend_from_slice(&body);
+    frame[..4].copy_from_slice(&(len as u32).to_be_bytes());
     send.write_all(&frame).await?;
     Ok(())
 }

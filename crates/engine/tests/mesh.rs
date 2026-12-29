@@ -11,10 +11,10 @@ use iroh::{
     endpoint::{Connection, ConnectionError, presets},
 };
 use selo_engine::{
-    ActionEvent, Battery, CallAlert, CallPhase, Clipboard, ClipboardImageEvent, Config, DeviceKind,
-    EndpointId, Engine, Event, Features, Network, NotificationAction, NotificationButton, Phase,
-    RemoteNotification, Transfer, WakePayload, content, decode_wake_payload, dispatch_inline,
-    needs_sync, wake_is_ready_notice, wake_sender,
+    ActionEvent, Battery, CallAlert, CallPhase, Clipboard, ClipboardImageEvent, Config, DataBody,
+    DeviceKind, EndpointId, Engine, Event, Features, Network, NotificationAction,
+    NotificationButton, Phase, RemoteNotification, Transfer, WakePayload, content,
+    decode_wake_payload, dispatch_inline, needs_sync, wake_is_ready_notice, wake_sender,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -1083,7 +1083,7 @@ async fn a_reader_exchanges_opaque_bytes_on_the_same_link_as_text() {
     for bad in [
         json!({"capability":"org.example.reader.progress.v2"}),
         json!({"capability":"file"}),
-        json!({"stream":true}),
+        json!({"stream":3}),
         json!({"id":"../page"}),
         json!({"payload":"not base64"}),
         json!({"type":"extension"}),
@@ -1113,7 +1113,7 @@ async fn a_reader_exchanges_opaque_bytes_on_the_same_link_as_text() {
     assert_eq!(item.peer, reader.id());
     assert_eq!(item.capability, PROGRESS);
     assert_eq!(item.id, "page-3");
-    assert_eq!(item.payload, [0, 255, 16]);
+    assert_eq!(item.payload, DataBody::Bytes([0, 255, 16].to_vec()));
     laptop
         .engine
         .acknowledge_data(reader.id(), PROGRESS, &item.id)
@@ -1167,12 +1167,6 @@ async fn a_reader_can_be_the_only_handler_and_survive_restarts() {
     assert_eq!(peer.receives, [NAME.to_owned()].into());
     assert!(sender.engine.send_text(id, "no".into()).is_err());
     assert!(sender.engine.send_data(id, "progress.v2", b"").is_err());
-    assert!(
-        sender
-            .engine
-            .send_data(id, NAME, &vec![0; selo_engine::MAX_DATA + 1])
-            .is_err()
-    );
     assert!(sender.engine.transfers().is_empty());
     first.shutdown().await;
     let body = b"\x00\xffreader";
@@ -1194,7 +1188,7 @@ async fn a_reader_can_be_the_only_handler_and_survive_restarts() {
     assert_eq!(item.peer, send);
     assert_eq!(item.capability, NAME);
     assert_eq!(item.id, job);
-    assert_eq!(item.payload, body);
+    assert_eq!(item.payload, DataBody::Bytes(body.to_vec()));
     sender
         .until_transfer(|t| t.id == job && t.phase == Phase::Done)
         .await;
@@ -1244,13 +1238,16 @@ async fn the_client_can_choose_the_same_inbox_for_text_battery_and_its_own_name(
         .unwrap();
     let items = b.pending_data();
     assert_eq!(items.len(), 3);
-    assert_eq!(items[0].payload, b"hello");
+    assert_eq!(items[0].payload, DataBody::Bytes(b"hello".to_vec()));
     assert_eq!(items[1].capability, "battery");
+    let DataBody::Bytes(bytes) = &items[1].payload else {
+        panic!("expected inline battery")
+    };
     assert_eq!(
-        serde_json::from_slice::<Value>(&items[1].payload).unwrap()["percent"],
+        serde_json::from_slice::<Value>(bytes).unwrap()["percent"],
         55
     );
-    assert_eq!(items[2].payload, [0, 255]);
+    assert_eq!(items[2].payload, DataBody::Bytes([0, 255].to_vec()));
     assert!(b.peers()[0].battery.is_none());
     assert!(b.transfers().is_empty());
     b.set_receivable(&[&names[2]], false).unwrap();

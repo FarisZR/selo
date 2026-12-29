@@ -62,32 +62,56 @@ resolve changes made on two offline devices.
 
 | Operation | When to use it |
 | --- | --- |
-| `send_data(peer, name, bytes)` | Queue an update that should survive a restart. The returned ID tracks the outgoing transfer. Observe `Event::Transfer` or `transfers()` for the result. |
+| `send_data(peer, name, bytes)` | Queue bytes for delivery, even across restarts. Track the returned ID in `Event::Transfer` or `transfers()`. |
+| `send_data_path(peer, name, path)` | Queue a file's contents under that name. Keep the file readable and unchanged until the transfer finishes, including across restarts. |
 | `send_live(peer, name, bytes)` | Send once and wait for a reply. This can dial the peer. It skips the queue, wake-up push and automatic retry. |
 | `next_data()` | Wait for the first pending inbox item. Use one consumer. In Kotlin and Swift, call this on a background thread. |
 | `pending_data()` | Inspect the inbox without waiting or removing anything. |
 | `acknowledge_data(peer, name, id)` | Remove that item locally after saving the result. Use the peer, capability and ID from the received item. |
 
 The engine routes declared names with no typed handler to the inbox.
-For a name with an inline handler, such as `battery`, you can choose the
-same inbox with `Engine::start_with_inbox(config, &["battery".into()])`.
-Include `battery` in `config.receives` too. Choosing a handler leaves the
-declaration unchanged. File and clipboard image streams use their own
-streaming handlers. A Kotlin or Swift client using only the inbox can pass
-an empty list of overrides and a null listener to `Selo.startWithInbox`.
-The [Swift smoke test](../macos/Tests/EngineSmoke.swift) pairs a reader
-that does exactly this.
+To handle `battery` there too, include it in `config.receives` and call
+`Engine::start_with_inbox(config, &["battery".into()])`. Choosing a handler
+leaves the declaration unchanged. The `file` and `clipboard_image` handlers
+use their own metadata and limits.
+
+A Kotlin or Swift client using only the inbox can pass an empty list of
+overrides and a null listener to `Selo.startWithInbox`. The
+[Swift smoke test](../macos/Tests/EngineSmoke.swift) pairs such a reader.
+
+### Small updates and large transfers
+
+Every inbox capability accepts inline bytes and streams. For example, a
+reader can send one annotation with `send_data` or a whole notebook with
+`send_data_path` under the same name if both use the same schema.
+
+```rust
+let name = "org.example.reader.annotations.v1";
+let id = reader.send_data_path(peer.id, name, std::path::Path::new("notes.json"))?;
+```
+
+`send_data` and `send_live` switch to a raw stream above 256 KiB.
+`send_data` saves a private copy for retries. `send_live` streams once
+from memory. `send_data_path` (`sendDataPath` in Kotlin and Swift) reads
+the original file in chunks, so the whole file never needs to fit in memory.
+
+On receipt, `ReceivedData.payload` is either `DataBody::Bytes(Vec<u8>)` or
+`DataBody::File(PathBuf)` in Rust. Treat the inbox path as read-only.
+**Acknowledging the item deletes its file.** Read or copy it to your
+own storage first.
 
 On a device that sleeps between transfers, drain the inbox while the
-engine is already running. A pending item survives shutdown. There is
-no reason to poll or keep a service alive to wait for the next update.
-For example, a Kotlin reader with just the progress capability can use
-this in its normal wake or foreground handling.
+engine is already running. A Kotlin reader can handle either form when
+it wakes or comes to the foreground.
 
 ```kotlin
 for (item in selo.pendingData()) {
     if (item.capability != "org.example.reader.progress.v1") continue
-    saveReadingProgress(item.deviceId, item.payload)
+    val input = when (val body = item.payload) {
+        is DataBody.Bytes -> body.bytes.inputStream()
+        is DataBody.File -> java.io.File(body.path).inputStream()
+    }
+    input.use { saveReadingProgress(item.deviceId, it) }
     selo.acknowledgeData(item.deviceId, item.capability, item.id)
 }
 ```
@@ -95,11 +119,12 @@ for (item in selo.pendingData()) {
 Here `saveReadingProgress` is the application's own function. It should
 validate the sender and data and return only after saving successfully.
 
-**Delivery and processing happen separately.** The inbox writes the bytes
-to disk before replying to the sender. They stay there across restarts
-until the receiving app acknowledges them locally. To tell the reader
-that the laptop applied the update, send a separate receipt under a name
-the reader accepts.
+### Delivery and processing
+
+The inbox saves the data before confirming delivery to the sender.
+The data survives restarts until the receiving app acknowledges it locally.
+To tell the reader that the laptop applied the update, send a separate
+receipt under a name the reader accepts.
 
 Make processing safe to repeat. A crash can happen between saving progress
 and acknowledging it. A lost reply can also leave the sender unsure about
@@ -107,8 +132,8 @@ delivery. The inbox recognizes repeats by peer, capability and message ID
 while an item is pending and for a bounded history after removal. Independent
 streams can arrive out of order.
 
-Inline payloads can contain zero to 4 MiB of arbitrary bytes. The shared
-inbox holds up to 256 messages and 16 MiB of Base64 payloads. When the
+The inbox holds up to 256 items total. Inline items share a 16 MiB budget
+for their Base64 payloads. Streams need enough free disk space. When the
 inbox is full, a queued send waits and retries. A live send returns an
 error. Keep the engine's data directory private. It contains the identity
 key, queued sends and pending messages.
@@ -134,6 +159,8 @@ After pairing, exchange `hello` messages on the authenticated link. For each
 delivery, open a bidirectional QUIC stream. Write a four-byte unsigned
 big-endian length and that many bytes of UTF-8 JSON. Frames are limited to
 8 MiB. For an inline message, finish the sending side after the frame.
+The wire accepts up to 4 MiB of decoded inline bytes, including an empty
+payload. The engine's 256 KiB threshold only guides its choice of transport.
 
 ```json
 {"type":"data","capability":"org.example.reader.progress.v1","id":"page-3","payload":"eyJib29rIjoiVGhlIE9keXNzZXkiLCJjaGFwdGVyIjozfQ=="}
@@ -146,14 +173,29 @@ digits or hyphens. Reuse it only to retry the same bytes. A sender
 repeating previously shared state on reconnect may set `"replay":true`.
 The original message ID and payload stay the same.
 
-Every capability uses the same frame. For `text`, the decoded payload is
-UTF-8 text. For `battery`, it is JSON such as
-`{"percent":85,"charging":true}`. For `file` and `clipboard_image`, set
-`"stream":true`. The payload describes the files or image. Keep the stream
-open and wait for `accept` with byte offsets before sending raw bytes.
+For a stream to an inbox, omit `payload` and set `stream` to the total
+byte count as an unsigned integer. Keep the sending side open.
+
+```json
+{"type":"data","capability":"org.example.reader.annotations.v1","id":"notes-7","stream":524288}
+```
+
+Wait for `accept` before writing any raw bytes. The single offset is how
+many bytes the receiver already has, usually zero. For example, after
+`{"type":"accept","offsets":[131072]}`, send the remaining 393,216 bytes
+starting at offset 131,072, finish the sending side and wait for
+`{"type":"done"}`. A retry can receive `done` immediately. Keep the same
+ID, length and contents on every attempt. The inbox compares stream
+lengths on retries. It cannot detect different contents of the same length.
+
+Typed handlers define their own schemas. For `text`, the decoded payload
+is UTF-8 text. For `battery`, it is JSON such as
+`{"percent":85,"charging":true}`. The `file` and `clipboard_image` frames
+include both a numeric `stream` length and Base64 `payload` metadata.
+For files, `accept` supplies one offset per file.
 
 Replies use the same length prefix. The inbox returns `{"type":"ack"}`
-after accepting an item. The file and text handlers return
+after accepting an inline item. The file and text handlers return
 `{"type":"done"}` on completion. A refusal ends that request and leaves
 the link usable. Read `code` in software and show `reason` to the user.
 
