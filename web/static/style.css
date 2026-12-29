@@ -131,10 +131,13 @@ header .button svg { width: 17px; }
 
 /* A single clock drives the file, clipboard, progress and arrival notices. */
 #welcome[hidden] ~ :is(.exchange, .pause) { display: none; }
-/* The opening clips the two outside edges of this overhead view. */
+/* A table seen from straight above. --pt is one point on the Mac's screen and
+   --dp one on the phone's, so everything on a screen keeps its native size. */
 .exchange {
     --cycle: 10s;
-    --crop: 25%;
+    --mac: 27.5cqw;
+    --pt: min(.038cqw, .064cqh);
+    --dp: min(.0415cqw, .067cqh);
     position: absolute;
     inset: 0;
     overflow: hidden;
@@ -143,7 +146,7 @@ header .button svg { width: 17px; }
 }
 .orbit {
     position: absolute;
-    inset: 19% calc(var(--crop) - 4%) 13%;
+    inset: 16% 23% 12%;
     animation: enter .6s ease-out;
 }
 .track {
@@ -180,140 +183,221 @@ header .button svg { width: 17px; }
 }
 .demo-phone, .demo-mac {
     position: absolute;
-    width: var(--crop);
-    top: 33%;
-    bottom: 0;
-    container-type: inline-size;
     animation: slide-in .85s cubic-bezier(.2,.92,.25,1.07) backwards;
 }
-@keyframes slide-in { from { translate: var(--from) 12%; } }
-.demo-phone {
-    --from: 110%;
-    right: 0;
-    top: 36%;
-    animation-delay: .1s;
-}
-.demo-mac { --from: -110%; left: 0; }
-.demo-phone > img {
-    width: max(154cqw, 46svh);
-    border-radius: 16% / 7.4%;
-    border: max(4px, 2.5cqw) solid #080808;
-    box-shadow:
-        0 0 0 1px #333, 0 0 0 2px #aaa,
-        0 0 0 4px #e7e6e4, 0 0 0 5px #807f7b,
-        -2px 3px 4px 4px #221e1933,
-        -7px 12px 20px #221e1933, -18px 32px 54px #221e1926;
-}
-.demo-phone::after {
-    content: "";
-    position: absolute;
-    top: max(4px, 2.5cqw);
-    left: max(77cqw, 23svh);
-    translate: -50% 82%;
-    width: max(6cqw, 2svh);
-    aspect-ratio: 1;
-    border-radius: 50%;
-    background: radial-gradient(circle at 60% 36%, #313340, #101118 18%, #010103 35%);
-    box-shadow: 0 0 0 1px #222;
+@keyframes slide-in { from { translate: var(--from); } }
+.demo-mac {
+    --from: -60% 0;
+    /* The far side always stays off the table's edge. */
+    right: calc(100% - min(var(--mac), 1480 * var(--pt)));
+    top: 25%;
+    width: calc(1536 * var(--pt));
+    filter: drop-shadow(0 calc(4 * var(--pt)) calc(5 * var(--pt)) #1b1f2838)
+            drop-shadow(calc(8 * var(--pt)) calc(34 * var(--pt)) calc(46 * var(--pt)) #1b1f2830);
 }
 .desktop {
-    height: 81%;
-    min-height: max(83cqw, 100% - 33cqw);
-    border: max(5px, 3.3cqw) solid #101012;
-    border-bottom-width: 6cqw;
-    border-left: none;
-    border-top-right-radius: 6cqw;
+    position: relative;
+    height: calc(1022 * var(--pt));
+    border: calc(12 * var(--pt)) solid #0b0b0c;
+    border-bottom-width: calc(28 * var(--pt));
+    border-radius: calc(32 * var(--pt)) calc(32 * var(--pt)) calc(8 * var(--pt)) calc(8 * var(--pt));
     background:
-        radial-gradient(ellipse 130% 72% at 0 104%, #978a78 44%, #eee6d7 69%, transparent 69.5%),
-        radial-gradient(ellipse 110% 88% at 106% 125%, #c6bbaa 57%, #f5eee4 85%, transparent 85.5%),
-        linear-gradient(130deg, #eeeae5, #b4ada3);
-    box-shadow: 0 0 0 1px #383838, 0 0 0 2px #ddd, 0 0 0 3px #777,
-                2px 4px 6px 3px #221e1921, 8px 22px 46px #221e193d;
+        radial-gradient(ellipse 90% 80% at 12% 112%, #f0b183 30%, #d9806a 62%, transparent 62.4%),
+        radial-gradient(ellipse 95% 95% at 100% 118%, #7f5a86 40%, #b4738b 76%, transparent 76.4%),
+        linear-gradient(200deg, #35507f, #8d86ac 55%, #e6b7a2);
+    background-origin: padding-box;
+    box-shadow: 0 0 0 calc(2 * var(--pt)) #a5a6a9, 0 0 0 calc(3 * var(--pt)) #6d6e72;
     overflow: hidden;
+    font: 400 calc(13 * var(--pt))/1.25 -apple-system, BlinkMacSystemFont, Figtree, sans-serif;
 }
 .menu-bar {
     display: flex;
     align-items: center;
     justify-content: end;
-    height: 5.8cqw;
-    gap: 1.5cqw;
-    padding-right: 3.5cqw;
-    color: #211f1d;
-    background: #ffffff47;
-    font: 550 3cqw system-ui, sans-serif;
+    height: calc(33 * var(--pt));
+    gap: calc(14 * var(--pt));
+    padding-right: calc(18 * var(--pt));
+    color: white;
+    font-weight: 550;
 }
-.menu-bar svg { width: 25cqw; height: auto; stroke-width: 1.5; }
+.menu-bar svg { width: calc(118 * var(--pt)); height: auto; stroke-width: 1.5; }
+/* The notch */
+.desktop::before {
+    content: "";
+    position: absolute;
+    left: 50%;
+    translate: -50% 0;
+    width: calc(186 * var(--pt));
+    height: calc(32 * var(--pt));
+    border-radius: 0 0 calc(10 * var(--pt)) calc(10 * var(--pt));
+    background: #0b0b0c;
+}
 .mac-window {
-    position: relative;
-    width: 118cqw;
-    margin: 6cqw 0 0 -28cqw;
-    border-radius: 3.5cqw;
-    box-shadow: 0 1px 3px #211c1626, 0 4cqw 9cqw #211c1638;
+    position: absolute;
+    top: calc(150 * var(--pt));
+    right: calc(66 * var(--pt));
+    width: calc(920 * var(--pt));
+    border-radius: calc(20 * var(--pt));
+    background: white;
+    box-shadow: 0 0 0 1px #0000001a, 0 calc(18 * var(--pt)) calc(50 * var(--pt)) #150f2459;
 }
 .mac-window img { width: 100%; }
-.keys {
-    position: relative;
-    width: 100%;
-    box-shadow: 0 0 0 1px #bbb, 0 0 0 2px #888, 7px 10px 16px #17161430;
+.mac-window::before {
+    content: "";
+    position: absolute;
+    left: calc(19 * var(--pt));
+    top: calc(19 * var(--pt));
+    width: calc(60 * var(--pt));
+    height: calc(14 * var(--pt));
+    background:
+        radial-gradient(circle closest-side, #ff5f57 94%, transparent) 0 / calc(14 * var(--pt)) 100% no-repeat,
+        radial-gradient(circle closest-side, #febc2e 94%, transparent) 50% / calc(14 * var(--pt)) 100% no-repeat,
+        radial-gradient(circle closest-side, #28c840 94%, transparent) 100% / calc(14 * var(--pt)) 100% no-repeat;
 }
+.keys { width: 100%; }
+/* Covers the transfer in the capture with the one this scene tells. */
 .sending {
     position: absolute;
-    inset: 13% 5% 71% 26%;
-    padding: 1cqw 0 0 7cqw;
+    left: calc(248 * var(--pt));
+    top: calc(98 * var(--pt));
+    width: calc(612 * var(--pt));
+    height: calc(66 * var(--pt));
+    padding: calc(4 * var(--pt)) 0 0 calc(48 * var(--pt));
     background: white;
-    font: 3.5cqw/1.45 system-ui, sans-serif;
-    color: #666;
+    color: #6e6e73;
+    line-height: calc(20 * var(--pt));
 }
-.sending b { display: block; color: #232427; }
+.sending b { display: block; font-weight: 600; color: #232427; }
 .sending::before {
-    content: "PDF";
+    content: "";
     position: absolute;
     left: 0;
-    top: 14%;
-    background: #fff0ef;
-    color: #e13340;
-    font-size: 2.1cqw;
-    font-weight: 750;
-    padding: .9cqw;
-    border-radius: 1.2cqw;
+    top: calc(16 * var(--pt));
+    width: calc(36 * var(--pt));
+    height: calc(38 * var(--pt));
+    background: url("./mac-transfers.png") calc(-248 * var(--pt)) calc(-235 * var(--pt)) / calc(920 * var(--pt));
 }
 .sending::after {
     content: "";
     display: block;
-    height: .95cqw;
-    margin-top: 1cqw;
+    height: calc(8 * var(--pt));
+    margin-top: calc(6 * var(--pt));
     border-radius: 1em;
-    background: linear-gradient(to right, var(--blue) 50%, #eee 50%) 35% / 200%;
+    background: linear-gradient(to right, #0a7aff 50%, #ececee 50%) 100% / 200%;
     animation: progress var(--cycle) -2.5s linear infinite;
 }
 @keyframes progress {
     0%, 100% { background-position: 100%; }
     47%, 94% { background-position: 0; }
 }
+.demo-phone {
+    --from: 190% 0;
+    left: 83.5%;
+    top: 54%;
+    margin: calc(-469 * var(--dp)) 0 0 calc(-213.5 * var(--dp));
+    width: calc(427 * var(--dp));
+    padding: calc(8 * var(--dp));
+    rotate: -9deg;
+    border-radius: calc(54 * var(--dp));
+    background: #060607;
+    animation-delay: .1s;
+    box-shadow:
+        0 0 0 calc(1 * var(--dp)) #2c2d30, 0 0 0 calc(4 * var(--dp)) #b9babd, 0 0 0 calc(5 * var(--dp)) #77787c,
+        calc(3 * var(--dp)) calc(7 * var(--dp)) calc(9 * var(--dp)) calc(4 * var(--dp)) #1b1f2840,
+        calc(10 * var(--dp)) calc(34 * var(--dp)) calc(54 * var(--dp)) #1b1f2838;
+}
+/* Power and volume */
+.demo-phone::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    right: calc(-8 * var(--dp));
+    top: 25%;
+    width: calc(8 * var(--dp));
+    height: 21%;
+    border-radius: calc(2 * var(--dp));
+    background: linear-gradient(#8e8f93 34%, transparent 34% 46%, #8e8f93 46%);
+}
+.demo-phone .screen {
+    position: relative;
+    overflow: hidden;
+    border-radius: calc(46 * var(--dp));
+    background: #0e0f13;
+}
+.screen > img { width: 100%; }
+/* The camera */
+.screen::after {
+    content: "";
+    position: absolute;
+    top: calc(14 * var(--dp));
+    left: 50%;
+    translate: -50% 0;
+    width: calc(26 * var(--dp));
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: radial-gradient(circle at 60% 36%, #26283a, #08090d 24%, black 40%);
+}
 .notice {
     position: absolute;
-    display: flex;
-    align-items: center;
-    gap: .65em;
-    padding: .8em 1em;
-    font: 500 clamp(10px, 4.1cqw, 20px)/1.35 Figtree, sans-serif;
-    white-space: nowrap;
-    background: #fffffff7;
-    border: 1px solid #0001;
-    border-radius: 1.1em;
-    box-shadow: 0 2px 6px #1312140d, 0 12px 26px #15141524;
     animation: arrive var(--cycle) -2.5s infinite;
 }
-.notice img { width: 2.3em; }
-.notice b { display: block; }
-.demo-phone .notice { top: max(18cqw, 6svh); left: 8%; }
-.demo-mac .notice { top: 56%; right: 7%; animation-delay: -7.5s; }
 @keyframes arrive {
-    0%, 42%, 72%, 100% { opacity: 0; translate: 0 -8px; }
-    47%, 68% { opacity: 1; translate: 0; }
+    0%, 43%, 74%, 100% { opacity: 0; translate: var(--away); }
+    47%, 70% { opacity: 1; translate: 0; }
 }
-@media (min-width: 1250px) and (min-aspect-ratio: 2/1) {
-    .exchange { --crop: min(32vw, 54svh, 50vw - 300px); }
+.demo-mac .notice {
+    --away: 60% 0;
+    top: calc(44 * var(--pt));
+    right: calc(12 * var(--pt));
+    display: flex;
+    align-items: center;
+    gap: calc(11 * var(--pt));
+    width: calc(356 * var(--pt));
+    padding: calc(13 * var(--pt)) calc(15 * var(--pt));
+    border-radius: calc(24 * var(--pt));
+    color: #1d1d1f;
+    background: #f5f4f7f2;
+    box-shadow: 0 0 0 1px #0000000f, 0 calc(8 * var(--pt)) calc(28 * var(--pt)) #150f2440;
+    animation-delay: -7.5s;
+}
+.demo-mac .notice img { width: calc(38 * var(--pt)); }
+.demo-mac .notice b { display: block; font-weight: 600; }
+.demo-mac .notice time { margin-left: auto; align-self: start; font-size: .85em; color: #77777c; }
+/* Measurements from Android's own notification template. */
+.demo-phone .notice {
+    --away: 0 -110%;
+    top: calc(56 * var(--dp));
+    inset-inline: calc(12 * var(--dp));
+    padding: calc(15 * var(--dp)) calc(16 * var(--dp)) calc(4 * var(--dp)) calc(52 * var(--dp));
+    border-radius: calc(28 * var(--dp));
+    background: #2b2c35;
+    color: #c5c6d0;
+    font: 400 calc(14 * var(--dp))/1.43 Roboto, sans-serif;
+    text-align: left;
+    white-space: nowrap;
+    box-shadow: 0 calc(6 * var(--dp)) calc(18 * var(--dp)) #0009;
+}
+.demo-phone .notice > svg {
+    position: absolute;
+    left: calc(16 * var(--dp));
+    top: calc(15 * var(--dp));
+    width: calc(24 * var(--dp));
+    height: calc(24 * var(--dp));
+    padding: calc(5 * var(--dp));
+    border-radius: 50%;
+    background: #b9c5ff;
+    fill: #222c52;
+    stroke: none;
+}
+.demo-phone .notice b { font-weight: 500; color: #e4e4ee; }
+#welcome ~ .exchange p { margin: 0; font: inherit; color: inherit; }
+.replies {
+    display: flex;
+    align-items: center;
+    gap: calc(28 * var(--dp));
+    height: calc(46 * var(--dp));
+    font-weight: 500;
+    color: #b9c5ff;
 }
 .pause {
     position: absolute;
@@ -973,28 +1057,20 @@ footer .brand { margin-right: auto; font-size: 1.5rem; }
     #welcome { padding-inline: var(--gutter); align-self: center; }
     #welcome h1 { font-size: clamp(2.2rem, 9.5vw, min(8svh, 4.6rem)); }
     #welcome p { max-width: 45ch; margin-block: 16px 22px; }
-    .exchange { --crop: 33%; position: relative; grid-area: 2 / 1; width: 100%; height: 100%; }
-    .orbit { inset: 12% 25% max(25%, 76px); }
-    .demo-mac, .demo-phone { top: 24%; }
-    .demo-phone > img { width: max(154cqw, 17svh); }
-    .demo-phone::after { left: max(77cqw, 8.5svh); width: 6.5cqw; }
+    .exchange {
+        --mac: 48cqw;
+        --pt: min(.078cqw, .092cqh);
+        --dp: min(.084cqw, .098cqh);
+        position: relative;
+        grid-area: 2 / 1;
+        width: 100%;
+        height: 100%;
+    }
+    .orbit { inset: max(5%, 30px) 26% 8% 30%; }
+    .demo-mac { top: 14%; }
+    .demo-phone { left: 76%; top: 56%; }
     .parcel { width: clamp(24px, 7.5cqw, 44px); }
-    .notice { font-size: clamp(10px, 4.9cqw, 14px); padding: .55em .7em; gap: .4em; }
-    .demo-mac .notice div { white-space: normal; width: 11em; }
-    .demo-mac .notice { top: 46%; right: 3%; }
-    .demo-phone .notice { top: 17cqw; left: 3%; }
-    .pause { bottom: 1svh; }
-}
-@media (max-width: 550px) {
-    .demo-mac .notice div { width: 8.5em; }
-    .demo-mac .notice span, .demo-mac .notice img { display: none; }
-    .demo-phone .notice img { width: 1.8em; }
-    .orbit { inset-block: 11% max(26%, 62px); }
-    .demo-phone .notice { left: -10%; top: min(100% - 44px, max(45%, 72cqw)); }
-    .demo-mac .notice { right: -10%; top: min(100% - 44px, max(44%, 55cqw)); }
-    .sending { font-size: 5.3cqw; inset: 12% 4% 70% 26%; }
-    .sending::after { margin-top: 0; }
-    .sending::before { top: 30%; }
+    .pause { left: 55%; bottom: 1svh; }
 }
 @media (max-width: 760px) {
     #welcome p { font-size: 1.06rem; max-width: 36ch; }
@@ -1016,14 +1092,12 @@ footer .brand { margin-right: auto; font-size: 1.5rem; }
 @media (max-height: 550px) and (min-width: 761px) {
     .stage:has(#welcome:not([hidden])) { padding-block: 16px 34px; }
     .parcel { width: 26px; }
+    .orbit { inset-block: 21% 5%; }
     #welcome h1 { font-size: 2rem; }
     #welcome p { font-size: .89rem; max-width: min(39vw, 41ch); margin: 8px auto 10px; }
     .choices { font-size: .83rem; gap: 6px; }
     #install, #alternatives { min-height: 44px; padding-inline: .8em; }
     #availability { font-size: .8rem; }
-    .notice { font-size: 10px; padding: .5em; }
-    .demo-mac .notice span { display: none; }
-    .orbit { inset-block: 22% 10%; }
     .pause { left: 68%; bottom: 2px; }
 }
 @media (prefers-reduced-motion: reduce) {

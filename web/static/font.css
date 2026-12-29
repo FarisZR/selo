@@ -5,3 +5,9 @@
   font-display: swap;
   src: url("./figtree.woff2") format("woff2");
 }
+/* Only the letters in the hero's Android notification. */
+@font-face {
+  font-family: "Roboto";
+  font-weight: 400 500;
+  src: url("./roboto.woff2") format("woff2");
+}

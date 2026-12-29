@@ -54,7 +54,10 @@ before removing the preview notice.
 `static/lake.svg` is a five-colour vector trace of the original lake
 illustration. The mesh shows it as a sample document on the iPad.
 The hero uses the Android and Mac captures with a sample PDF transfer,
-clipboard message and notifications drawn over them. The animation runs
+message and notifications drawn over them. Everything on a screen is
+sized in that device's own points (`--pt` for the Mac, `--dp` for the phone),
+so it stays in proportion. The notifications use the apps' real wording.
+`roboto.woff2` only has the letters of the Android one. The animation runs
 entirely in CSS. It never reads the clipboard or starts a transfer. Pause
 it with the control between the devices, or use reduced motion for a still view.
 
