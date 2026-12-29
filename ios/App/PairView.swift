@@ -16,7 +16,7 @@ struct PairView: View {
                 VStack(spacing: 22) {
                     Text("Scan this code with Selo on your other device. Keep this screen open until it connects.")
                         .foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    LinkCode(code: client.code, label: "Pairing code for \(client.state.name)", lifetime: 300)
+                    LinkCode(code: client.code, label: localized("Pairing code for {0}", client.state.name), lifetime: 300)
                     if client.pairing { ProgressView("Pairing") }
                     else {
                         VStack(spacing: 12) {
@@ -75,7 +75,7 @@ struct LinkCode: View {
             .frame(maxWidth: 290)
             .background(.white, in: .rect(cornerRadius: 30))
             .shadow(color: .black.opacity(0.08), radius: 18, y: 8)
-            Button(copied ? "Link copied" : "Copy link", systemImage: copied ? "checkmark" : "link") {
+            Button(copied ? localized("Link copied") : localized("Copy link"), systemImage: copied ? "checkmark" : "link") {
                 if let code {
                     UIPasteboard.general.setItems([["public.utf8-plain-text": code]],
                                                   options: [.expirationDate: Date().addingTimeInterval(lifetime)])

@@ -34,12 +34,12 @@ private const val IMAGE = "clipboard_image"
 internal const val EXTRA_IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"
 
 object ClipboardSync {
-    enum class ReadStatus(val message: String) {
-        Sent("Sending clipboard..."),
-        Empty("Clipboard is empty"),
-        Sensitive("Private clipboard not sent"),
-        TooLarge("Clipboard text is too long"),
-        ImageNotTaken("Can’t send a copied image there right now"),
+    enum class ReadStatus(val message: Int) {
+        Sent(R.string.sending_clipboard),
+        Empty(R.string.clipboard_is_empty),
+        Sensitive(R.string.private_clipboard_not_sent),
+        TooLarge(R.string.clipboard_text_is_too_long),
+        ImageNotTaken(R.string.cant_send_a_copied_image_there),
     }
 
     private class Last(val hash: String?, val timestampMs: Long)

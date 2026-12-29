@@ -103,7 +103,7 @@ struct Preferences: View {
             if link.resolvingSymlinksInPath() != command.resolvingSymlinksInPath() {
                 try files.createSymbolicLink(at: link, withDestinationURL: command)
             }
-            installation = "Installed ~/.local/bin/selo. Add ~/.local/bin to your PATH if needed."
+            installation = localized("Installed ~/.local/bin/selo. Add ~/.local/bin to your PATH if needed.")
         } catch { installation = error.localizedDescription }
     }
 
@@ -149,9 +149,9 @@ struct FeatureToggles: View {
     var save: (Features) -> Void
 
     var body: some View {
-        Toggle(isOn: toggle(\.clipboard)) { label("Shared clipboard", "doc.on.clipboard", "clipboard") }
-        Toggle(isOn: toggle(\.notifications)) { label("Mirrored notifications", "bell", "notification") }
-        Toggle(isOn: toggle(\.calls)) { label("Call alerts", "phone", "call") }
+        Toggle(isOn: toggle(\.clipboard)) { label(localized("Shared clipboard"), "doc.on.clipboard", "clipboard") }
+        Toggle(isOn: toggle(\.notifications)) { label(localized("Mirrored notifications"), "bell", "notification") }
+        Toggle(isOn: toggle(\.calls)) { label(localized("Call alerts"), "phone", "call") }
     }
 
     private func label(_ title: String, _ image: String, _ content: String) -> some View {
@@ -159,7 +159,7 @@ struct FeatureToggles: View {
             VStack(alignment: .leading) {
                 Text(title)
                 if let device, !device.receives.contains(content) {
-                    Text("\(device.name) doesn’t accept this right now").font(.caption).foregroundStyle(.secondary)
+                    Text(localized("{0} doesn’t accept this right now", device.name)).font(.caption).foregroundStyle(.secondary)
                 }
             }
         } icon: { Image(systemName: image) }
@@ -199,7 +199,7 @@ struct Sharing: View {
                         Button("Allow all") { set(nil, true) }
                         Button("Block all") { set(nil, false) }
                         Spacer()
-                        Text(filter.blockNew ? "New apps blocked" : "New apps allowed").foregroundStyle(.secondary)
+                        Text(filter.blockNew ? localized("New apps blocked") : localized("New apps allowed")).foregroundStyle(.secondary)
                     }
                     if filter.apps.isEmpty {
                         Text("Apps appear here when they send a notification.").foregroundStyle(.secondary)
@@ -211,7 +211,7 @@ struct Sharing: View {
                                 .help(app.id)
                         }
                     }
-                } header: { Text("Notifications from \(device.name)") }
+                } header: { Text(localized("Notifications from {0}", device.name)) }
             }.formStyle(.grouped)
             HStack {
                 Button("Remove device…", role: .destructive) { confirm = true }
@@ -221,7 +221,7 @@ struct Sharing: View {
         }
         .frame(width: 460, height: 460)
         .onAppear { load() }
-        .alert("Remove \(device.name)?", isPresented: $confirm) {
+        .alert(localized("Remove {0}?", device.name), isPresented: $confirm) {
             Button("Cancel", role: .cancel) {}
             Button("Remove", role: .destructive) {
                 client.run({ try $0.perform(.unpair(device.id)) }, then: { client.panel = nil })

@@ -1,0 +1,41 @@
+# Translating Selo
+
+The apps follow the system language. Android 13 and later also offer a language
+picker in the app’s system settings. English is the fallback for missing strings.
+
+Edit the [catalogs](../locales) to change a translation. Each JSON file uses
+a language tag as its name and the English wording as its keys. The same entry
+can appear on several platforms.
+
+- Keep the numbered placeholders. You can move them to suit the sentence.
+  In `Send to {0}`, the app supplies the device name.
+- Leave Selo, URLs, paths and command names intact.
+- Use short, sentence-case labels. Check narrow screens and right-to-left
+  layouts with long device names.
+- When a count needs different endings, a label followed by the number often
+  works for every count. Preserve separate singular and plural keys where used.
+
+Run `python3 locales/build.py check` from the repository root. This checks the
+Android defaults and Apple permission strings, compares the catalogs, and
+validates duplicate keys, empty values and placeholders.
+
+## Adding a language
+
+Copy an existing catalog to a new language tag, translate the values and
+register the file in [the Linux daemon](../crates/selo/src/i18n.rs). For a tag
+with a region or script, check the resource qualifiers in
+[build.py](../locales/build.py) and the locale selection in
+[Windows](../windows/app/Strings.cs) and the daemon.
+
+Android, iOS and macOS builds use Python 3 to generate native resources.
+Android uses the English strings in `res/values/strings.xml`. Its first
+formatted argument, such as `%1$s` or `%1$d`, corresponds to `{0}` in JSON.
+SwiftUI looks up literal labels directly. Use `localized` for computed labels
+and notifications. Windows embeds the catalogs and uses `Tr` in C# and
+`local:Translate` in XAML.
+
+Linux builds use Python 3 and gettext’s `msgfmt` to install the desktop and
+extension catalogs. Use `tr` in JavaScript, gettext in Nautilus and `i18n` in
+Plasma. To try a language on an installed desktop app, quit the app and run
+`LANGUAGE=de selo-app` in a UTF-8 desktop session. The host daemon selects its
+language when it starts.

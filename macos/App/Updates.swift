@@ -29,7 +29,7 @@ final class Updates: NSObject, ObservableObject, SPUUpdaterDelegate {
     func resumeIfIdle() {
         guard deferred != nil, let client, client.ready else { return }
         if client.transfers.contains(where: { $0.inProgress }) {
-            client.flash("Selo will update when transfers finish.")
+            client.flash(localized("Selo will update when transfers finish."))
             return
         }
         // A CLI transfer can already be running before its event reaches this window.

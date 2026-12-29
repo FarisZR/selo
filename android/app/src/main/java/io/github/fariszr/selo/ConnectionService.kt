@@ -19,18 +19,18 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
-enum class ConnectionMode(val label: String, val description: String) {
+enum class ConnectionMode(val label: Int, val description: Int) {
     AUTO(
-        "Auto",
-        "Keep connections open on Wi-Fi. On mobile data, use push for incoming transfers.",
+        R.string.auto,
+        R.string.keep_connections_open_on_wi_fi,
     ),
     ALWAYS(
-        "Always connected",
-        "Keep connections open on Wi-Fi and mobile data for faster delivery. May use more battery.",
+        R.string.always_connected,
+        R.string.keep_connections_open_on_wi_fi_description,
     ),
     SAVER(
-        "Battery saver",
-        "Disconnect when idle. Reconnect when you open Selo, send something or get a push.",
+        R.string.battery_saver,
+        R.string.disconnect_when_idle_reconnect_when_you,
     );
 
     fun save(context: Context) {
@@ -88,7 +88,7 @@ class ConnectionService : Service() {
         }
         if (!watching) {
             try {
-                showStatus("Checking connection")
+                showStatus(getString(R.string.checking_connection))
                 connectivity.registerDefaultNetworkCallback(callback, Handler(mainLooper))
             } catch (e: RuntimeException) {
                 Log.w(TAG, "Could not keep connections open", e)
@@ -116,11 +116,11 @@ class ConnectionService : Service() {
         seloCore.setPersistent(active)
         val connected = devices.filter { it.connected }
         showStatus(when {
-            network == null -> "Waiting for a network"
-            !active -> "Waiting for Wi-Fi"
-            connected.isEmpty() -> "Waiting for paired devices"
-            connected.size == 1 -> "Connected to ${connected.first().name}"
-            else -> "Connected to ${connected.size} devices"
+            network == null -> getString(R.string.waiting_for_a_network)
+            !active -> getString(R.string.waiting_for_wi_fi)
+            connected.isEmpty() -> getString(R.string.waiting_for_paired_devices)
+            connected.size == 1 -> getString(R.string.connected_to, connected.first().name)
+            else -> getString(R.string.connected_count, connected.size)
         })
     }
 

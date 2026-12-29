@@ -23,7 +23,7 @@ enum Storage {
         if base == nil { base = .applicationSupportDirectory }
         #endif
         guard var root = base?.appendingPathComponent("Selo") else {
-            throw Problem("Check the Selo App Group in Xcode.")
+            throw Problem(localized("Check the Selo App Group in Xcode."))
         }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         var values = URLResourceValues()

@@ -20,7 +20,11 @@ targets:
   Selo:
     type: application
     platform: iOS
-    sources: [App, Shared, Generated/SeloEngine.swift]
+    sources: [App, Shared, ../locales/Strings.swift, Generated/SeloEngine.swift]
+    postBuildScripts: &translations
+      - name: Compile translations
+        script: python3 "$SRCROOT/../locales/build.py" apple "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
+        basedOnDependencyAnalysis: false
     info:
       path: build/Info.plist
       properties:
@@ -58,7 +62,8 @@ targets:
   SeloShare:
     type: app-extension
     platform: iOS
-    sources: [Share, Shared, Generated/SeloEngine.swift]
+    sources: [Share, Shared, ../locales/Strings.swift, Generated/SeloEngine.swift]
+    postBuildScripts: *translations
     info:
       path: build/ShareInfo.plist
       properties:

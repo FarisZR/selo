@@ -8,9 +8,9 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
 
     @MainActor func install() {
         Self.center.delegate = self
-        let cancel = UNNotificationAction(identifier: "cancel", title: "Cancel transfer", options: .destructive)
-        let retry = UNNotificationAction(identifier: "retry", title: "Try again")
-        let copy = UNNotificationAction(identifier: "copy", title: "Copy text", options: .foreground)
+        let cancel = UNNotificationAction(identifier: "cancel", title: localized("Cancel transfer"), options: .destructive)
+        let retry = UNNotificationAction(identifier: "retry", title: localized("Try again"))
+        let copy = UNNotificationAction(identifier: "copy", title: localized("Copy text"), options: .foreground)
         for category in [
             UNNotificationCategory(identifier: "mirror", actions: [], intentIdentifiers: [], options: .customDismissAction),
             UNNotificationCategory(identifier: "waiting", actions: [cancel], intentIdentifiers: []),
@@ -64,7 +64,7 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
                 let id = "button/\($0.id)"
                 return $0.reply
                     ? UNTextInputNotificationAction(identifier: id, title: $0.title, options: .authenticationRequired,
-                                                    textInputButtonTitle: "Send", textInputPlaceholder: "")
+                                                    textInputButtonTitle: localized("Send"), textInputPlaceholder: "")
                     : UNNotificationAction(identifier: id, title: $0.title, options: .authenticationRequired)
             }
             categories[category] = UNNotificationCategory(identifier: category, actions: actions, intentIdentifiers: [],
@@ -85,18 +85,18 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
                     "attempt": action.id, "text": text]
         // Shown right away, because iOS may suspend Selo before there is an answer.
         if !text.isEmpty {
-            show(id, title: "Replying to \(title)", body: text, category: "reply", info: info, silent: true)
+            show(id, title: localized("Replying to {0}", title), body: text, category: "reply", info: info, silent: true)
         }
         do {
             let engine = try await Client.shared.session.run { $0 }
             // Waking the other device can take a minute. The session stays free meanwhile.
             try await Task.detached { try engine.actOnNotification(device: peer, action: action) }.value
-            if !text.isEmpty { show(id, title: "Reply to \(title) sent", body: text, silent: true) }
+            if !text.isEmpty { show(id, title: localized("Reply to {0} sent", title), body: text, silent: true) }
             else { remove(id) }
         } catch {
             var problem = error.localizedDescription
             if case let SeloError.Message(reason) = error { problem = reason }
-            show(id, title: text.isEmpty ? title : "Reply to \(title)",
+            show(id, title: text.isEmpty ? title : localized("Reply to {0}", title),
                  body: [problem, text].filter { !$0.isEmpty }.joined(separator: "\n"),
                  category: text.isEmpty ? "button" : "reply", info: info)
         }
@@ -105,7 +105,7 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
     static func call(_ event: CallEvent) {
         let id = "call:\(event.deviceId):\(event.call.id)"
         if event.call.phase == .ringing {
-            show(id, title: "Incoming call on \(event.deviceName)", body: event.call.caller)
+            show(id, title: localized("Incoming call on {0}", event.deviceName), body: event.call.caller)
         } else { remove(id) }
     }
 
@@ -116,9 +116,9 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
             guard UIApplication.shared.applicationState != .active else { return }
             show(id, title: item.detail, body: item.title, category: "waiting", info: ["id": item.id])
         } else if item.phase == .failed {
-            show(id, title: "Transfer failed", body: item.detail)
+            show(id, title: localized("Transfer failed"), body: item.detail)
         } else if item.phase == .done {
-            let title = item.incoming ? "Received from \(item.deviceName)" : "Sent to \(item.deviceName)"
+            let title = item.incoming ? localized("Received from {0}", item.deviceName) : localized("Sent to {0}", item.deviceName)
             show(id, title: title, body: item.title, info: ["transfer": item.id])
         }
     }

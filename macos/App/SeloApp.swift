@@ -104,7 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else if let text = board.string(forType: .string) {
             present(.send([], text))
         } else {
-            error.pointee = "Choose files or text to send."
+            error.pointee = localized("Choose files or text to send.") as NSString
         }
     }
 }

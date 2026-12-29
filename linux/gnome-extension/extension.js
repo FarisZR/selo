@@ -5,10 +5,14 @@ import GObject from 'gi://GObject';
 import Meta from 'gi://Meta';
 import St from 'gi://St';
 
-import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+import {Extension, gettext} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import * as QuickSettings from 'resource:///org/gnome/shell/ui/quickSettings.js';
+
+function tr(key, ...args) {
+    return gettext(key).replace(/\{(\d+)\}/g, (_, i) => args[i]);
+}
 
 const BUS_NAME = 'io.github.fariszr.Selo';
 const OBJECT_PATH = '/io/github/fariszr/Selo';
@@ -96,20 +100,20 @@ function transferPercent(t) {
 
 function formatTransferSubtitle(t) {
     if (t.phase === 'connecting')
-        return `Connecting to ${t.deviceName}`;
+        return tr('Connecting to {0}', t.deviceName);
     if (t.phase === 'waiting')
-        return `Waiting for ${t.deviceName}`;
+        return tr('Waiting for {0}', t.deviceName);
     if (t.total > 0)
         return `${t.title} · ${transferPercent(t)}%`;
-    return t.incoming ? `From ${t.deviceName}` : `To ${t.deviceName}`;
+    return t.incoming ? tr('From {0}', t.deviceName) : tr('To {0}', t.deviceName);
 }
 
 function formatTransferMeta(t) {
     if (t.phase === 'connecting')
-        return `Connecting to ${t.deviceName}`;
+        return tr('Connecting to {0}', t.deviceName);
     if (t.phase === 'waiting')
-        return `Waiting for ${t.deviceName}`;
-    const dir = t.incoming ? `From ${t.deviceName}` : `To ${t.deviceName}`;
+        return tr('Waiting for {0}', t.deviceName);
+    const dir = t.incoming ? tr('From {0}', t.deviceName) : tr('To {0}', t.deviceName);
     if (t.total > 0)
         return `${dir} · ${transferPercent(t)}%`;
     return dir;
@@ -164,7 +168,7 @@ class SeloTransferItem extends PopupMenu.PopupBaseMenuItem {
             style_class: 'selo-row-button icon-button',
             can_focus: true,
             y_align: Clutter.ActorAlign.CENTER,
-            accessible_name: `Cancel ${transfer.title || 'transfer'}`,
+            accessible_name: tr('Cancel {0}', transfer.title || tr('transfer')),
             child: new St.Icon({
                 icon_name: 'process-stop-symbolic',
                 icon_size: 16,
@@ -182,7 +186,7 @@ class SeloTransferItem extends PopupMenu.PopupBaseMenuItem {
     }
 
     update(transfer) {
-        this._titleLabel.text = transfer.title || 'Transfer';
+        this._titleLabel.text = transfer.title || tr('Transfer');
         this._metaLabel.text = formatTransferMeta(transfer);
 
         const showBar = transfer.phase === 'active' && transfer.total > 0;
@@ -248,7 +252,7 @@ class SeloQuickToggle extends QuickSettings.QuickMenuToggle {
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
 
         this._clipboardItem = new PopupMenu.PopupImageMenuItem(
-            'Send clipboard',
+            tr('Send clipboard'),
             'edit-paste-symbolic'
         );
         this._clipboardItem.visible = false;
@@ -258,7 +262,7 @@ class SeloQuickToggle extends QuickSettings.QuickMenuToggle {
         });
         this.menu.addMenuItem(this._clipboardItem);
 
-        const addItem = new PopupMenu.PopupImageMenuItem('Add device', 'list-add-symbolic');
+        const addItem = new PopupMenu.PopupImageMenuItem(tr('Add device'), 'list-add-symbolic');
         addItem.connect('activate', () => {
             Main.panel.statusArea.quickSettings?.menu.close();
             this._callbacks.onAddDevice();
@@ -301,14 +305,14 @@ class SeloQuickToggle extends QuickSettings.QuickMenuToggle {
         for (const {device, item, icon, level} of this._connectedRows) {
             const battery = batteries[device.id];
             icon.visible = level.visible = Boolean(battery);
-            const status = [device.name, device.connected && 'connected', device.ring?.[2]].filter(Boolean);
+            const status = [device.name, device.connected && tr('Connected'), device.ring?.[2]].filter(Boolean);
             if (battery) {
                 const [percent, charging] = battery;
                 icon.icon_name = batteryIconName(percent, charging);
                 level.text = `${percent}%`;
-                status.push(`battery ${percent}%`);
+                status.push(tr('battery {0}%', percent));
                 if (charging)
-                    status.push('charging');
+                    status.push(tr('charging'));
             }
             item.accessible_name = status.join(', ');
         }
@@ -329,11 +333,11 @@ class SeloQuickToggle extends QuickSettings.QuickMenuToggle {
         if (running) {
             this.subtitle = formatTransferSubtitle(running);
         } else if (this._devices.length === 0) {
-            this.subtitle = 'No devices';
+            this.subtitle = tr('No devices');
         } else if (this._devices.length === 1) {
             this.subtitle = this._devices[0].name;
         } else {
-            this.subtitle = `${this._devices.length} devices`;
+            this.subtitle = tr('{0} devices', this._devices.length);
         }
     }
 
@@ -342,7 +346,7 @@ class SeloQuickToggle extends QuickSettings.QuickMenuToggle {
         this._connectedRows = [];
 
         if (devices.length === 0) {
-            const empty = new PopupMenu.PopupMenuItem('No devices paired', {
+            const empty = new PopupMenu.PopupMenuItem(tr('No devices paired'), {
                 reactive: false,
                 can_focus: false,
             });
@@ -359,7 +363,7 @@ class SeloQuickToggle extends QuickSettings.QuickMenuToggle {
             const [ringing, , ringNote] = device.ring ?? [];
             if (ringNote || device.connected) {
                 const status = new St.Label({
-                    text: ringNote || 'Connected',
+                    text: ringNote || tr('Connected'),
                     style_class: 'selo-device-status',
                     y_align: Clutter.ActorAlign.CENTER,
                 });
@@ -380,7 +384,7 @@ class SeloQuickToggle extends QuickSettings.QuickMenuToggle {
                     style_class: 'selo-row-button icon-button',
                     can_focus: true,
                     y_align: Clutter.ActorAlign.CENTER,
-                    accessible_name: ringing ? `Stop ringing ${device.name}` : `Ring ${device.name}`,
+                    accessible_name: ringing ? tr('Stop ringing {0}', device.name) : tr('Ring {0}', device.name),
                     child: new St.Icon({
                         icon_name: ringing ? 'media-playback-stop-symbolic' : 'alarm-symbolic',
                         icon_size: 16,
@@ -1069,7 +1073,7 @@ export default class SeloExtension extends Extension {
         const options = {
             handle_token: new GLib.Variant('s', token),
             multiple: new GLib.Variant('b', true),
-            accept_label: new GLib.Variant('s', 'Send'),
+            accept_label: new GLib.Variant('s', tr('Send')),
         };
 
         const cancellable = this._portalCancellable;
@@ -1078,7 +1082,7 @@ export default class SeloExtension extends Extension {
             PORTAL_PATH,
             PORTAL_FILE_CHOOSER,
             'OpenFile',
-            new GLib.Variant('(ssa{sv})', ['', `Send to ${device.name}`, options]),
+            new GLib.Variant('(ssa{sv})', ['', tr('Send to {0}', device.name), options]),
             new GLib.VariantType('(o)'),
             Gio.DBusCallFlags.NONE,
             -1,

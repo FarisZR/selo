@@ -60,9 +60,11 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -92,6 +94,7 @@ internal fun OneTimeTab(
     onFinish: () -> Unit,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val core = context.seloCore
     val scope = rememberCoroutineScope()
     val pager = rememberPagerState { 2 }
@@ -134,10 +137,10 @@ internal fun OneTimeTab(
                 code = session
             }
             delay(CODE_LIFETIME)
-            receiveError = "This code has expired."
+            receiveError = resources.getString(R.string.this_code_has_expired)
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
-            receiveError = Core.readableError(e)
+            receiveError = Core.readableError(context, e)
         } finally {
             session?.let { ticket ->
                 withContext(NonCancellable) {
@@ -152,7 +155,7 @@ internal fun OneTimeTab(
     LaunchedEffect(claimed) { if (claimed) onFinish() }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         scanning = granted
-        error = if (granted) null else "Allow camera access to scan, or paste a link."
+        error = if (granted) null else resources.getString(R.string.allow_camera_access_to_scan_or)
     }
     val files = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { selected ->
         if (selected.isEmpty()) return@rememberLauncherForActivityResult
@@ -176,11 +179,11 @@ internal fun OneTimeTab(
                     val opened = Core.openFilesFromUris(context, selected)
                     if (opened.size != selected.size) {
                         Core.closeOpenFiles(opened)
-                        throw IOException("Could not open all selected files")
+                        throw IOException(resources.getString(R.string.could_not_open_all_selected_files))
                     }
                     core.sendOnce(target, opened, null)
                 }
-            }.onSuccess { onFinish() }.onFailure { error = Core.readableError(it) }
+            }.onSuccess { onFinish() }.onFailure { error = Core.readableError(context, it) }
             preparing = false
         }
     }
@@ -229,7 +232,7 @@ internal fun OneTimeTab(
                 )
                 if (compactHeight) {
                     IconButton(onClick = onOpenSettings, modifier = Modifier.align(Alignment.CenterEnd)) {
-                        Icon(painterResource(R.drawable.ic_settings), "Settings")
+                        Icon(painterResource(R.drawable.ic_settings), stringResource(R.string.settings))
                     }
                 }
             }
@@ -259,33 +262,33 @@ internal fun OneTimeTab(
                         SendStep(
                             number = 1,
                             icon = R.drawable.ic_folder,
-                            title = "What are you sending?",
-                            hint = if (link == null) "Next, scan a code or paste a link." else "Next, confirm the one-time link.",
+                            title = stringResource(R.string.what_are_you_sending),
+                            hint = if (link == null) stringResource(R.string.next_scan_a_code_or_paste) else stringResource(R.string.next_confirm_the_one_time_link),
                         ) {
-                            SendButton("Choose files") { files.launch("*/*") }
+                            SendButton(stringResource(R.string.choose_files)) { files.launch("*/*") }
                             FilledTonalButton(
                                 onClick = { writing = true },
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                            ) { Text("Enter text") }
+                            ) { Text(stringResource(R.string.enter_text)) }
                         }
                     } else {
                         val address = link
                         SendStep(
                             number = 2,
                             icon = if (address == null) R.drawable.ic_qr_scanner else R.drawable.ic_paste,
-                            title = if (address == null) "Who’s receiving?" else "Send with a link",
-                            hint = if (address == null) "Ask them to open Receive in Selo." else null,
+                            title = if (address == null) stringResource(R.string.whos_receiving) else stringResource(R.string.send_with_a_link),
+                            hint = if (address == null) stringResource(R.string.ask_them_to_open_receive_in) else null,
                         ) {
                             Selection(uris, text, enabled = !preparing, onChange = ::changeContent)
                             if (address == null) {
-                                SendButton(if (preparing) "Preparing files…" else "Scan to send", !preparing) {
+                                SendButton(if (preparing) stringResource(R.string.preparing_files) else stringResource(R.string.scan_to_send), !preparing) {
                                     camera.launch(Manifest.permission.CAMERA)
                                 }
                                 FilledTonalButton(
                                     onClick = ::pasteLink,
                                     enabled = !preparing,
                                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                                ) { Text("Paste link") }
+                                ) { Text(stringResource(R.string.paste_link)) }
                             } else {
                                 LinkActions(
                                     link = address,
@@ -306,14 +309,14 @@ internal fun OneTimeTab(
     if (writing) {
         AlertDialog(
             onDismissRequest = { writing = false },
-            title = { Text("Enter text") },
+            title = { Text(stringResource(R.string.enter_text)) },
             text = {
                 val focusRequester = remember { FocusRequester() }
                 LaunchedEffect(Unit) { focusRequester.requestFocus() }
                 OutlinedTextField(
                     value = text,
                     onValueChange = { text = it },
-                    placeholder = { Text("Message or link") },
+                    placeholder = { Text(stringResource(R.string.message_or_link)) },
                     minLines = 2,
                     maxLines = 6,
                     modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
@@ -326,10 +329,10 @@ internal fun OneTimeTab(
                         writing = false
                         selection = emptyList()
                     },
-                ) { Text("Next") }
+                ) { Text(stringResource(R.string.next_step)) }
             },
             dismissButton = {
-                TextButton(onClick = { writing = false }) { Text("Cancel") }
+                TextButton(onClick = { writing = false }) { Text(stringResource(R.string.cancel)) }
             },
         )
     }
@@ -364,7 +367,7 @@ private fun SendStep(
                     }
                 }
                 Text(
-                    "Step $number of 2",
+                    stringResource(R.string.step_of_2, number),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(top = if (compact) 0.dp else 12.dp),
@@ -409,8 +412,8 @@ private fun Selection(uris: List<Uri>, text: String, enabled: Boolean, onChange:
     }
     val summary = when (uris.size) {
         0 -> text.trim()
-        1 -> name ?: "1 file"
-        else -> "${uris.size} files"
+        1 -> name ?: stringResource(R.string.one_file)
+        else -> stringResource(R.string.file_count, uris.size)
     }
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -427,7 +430,7 @@ private fun Selection(uris: List<Uri>, text: String, enabled: Boolean, onChange:
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            TextButton(enabled = enabled, onClick = onChange) { Text("Change") }
+            TextButton(enabled = enabled, onClick = onChange) { Text(stringResource(R.string.change_action)) }
         }
     }
 }
@@ -449,23 +452,23 @@ private fun LinkActions(
         onValueChange = { onLinkChange(it.trim()) },
         enabled = !preparing,
         singleLine = true,
-        label = { Text("One-time link") },
-        placeholder = { Text("Paste a link") },
+        label = { Text(stringResource(R.string.one_time_link)) },
+        placeholder = { Text(stringResource(R.string.paste_a_link)) },
         isError = invalid,
         trailingIcon = {
             if (link.isNotEmpty()) {
                 IconButton(enabled = !preparing, onClick = { onLinkChange("") }) {
-                    Icon(painterResource(R.drawable.ic_close), "Clear link")
+                    Icon(painterResource(R.drawable.ic_close), stringResource(R.string.clear_link))
                 }
             }
         },
         modifier = Modifier.fillMaxWidth(),
     )
     if (invalid) {
-        Text("Use a one-time transfer link from Selo.", color = MaterialTheme.colorScheme.error)
+        Text(stringResource(R.string.use_a_one_time_transfer_link), color = MaterialTheme.colorScheme.error)
     }
-    SendButton(if (preparing) "Preparing files…" else "Send", valid && !preparing, onSend)
-    TextButton(enabled = !preparing, onClick = onUseCode) { Text("Use a code instead") }
+    SendButton(if (preparing) stringResource(R.string.preparing_files) else stringResource(R.string.send), valid && !preparing, onSend)
+    TextButton(enabled = !preparing, onClick = onUseCode) { Text(stringResource(R.string.use_a_code_instead)) }
 }
 
 private const val CODE_LIFETIME = 600_000L
@@ -480,6 +483,7 @@ private fun ReceivePage(
     onStop: () -> Unit,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val window = LocalWindowInfo.current.containerDpSize
     TransferPanes(
         first = { availableHeight ->
@@ -490,26 +494,26 @@ private fun ReceivePage(
                 when {
                     error != null -> Text(error, color = MaterialTheme.colorScheme.error)
                     code == null -> LoadingIndicator()
-                    qr == null -> Text("Couldn’t show the code. Copy the link instead.")
+                    qr == null -> Text(stringResource(R.string.couldnt_show_the_code_copy_the))
                     else -> Surface(
                         color = Color.White,
                         shape = MaterialTheme.shapes.extraLarge,
                         modifier = Modifier.widthIn(max = size).fillMaxWidth().aspectRatio(1f),
                     ) {
-                        Image(qr.asImageBitmap(), "One-time transfer code", Modifier.padding(20.dp))
+                        Image(qr.asImageBitmap(), stringResource(R.string.one_time_transfer_code), Modifier.padding(20.dp))
                     }
                 }
             }
         },
         second = {
-            TransferSection(if (error == null) "Receive once" else "Receive a new transfer") {
+            TransferSection(if (error == null) stringResource(R.string.receive_once) else stringResource(R.string.receive_a_new_transfer)) {
                 if (error == null) {
-                    Text("Anyone with this code can send one transfer. Keep this screen open.")
+                    Text(stringResource(R.string.anyone_with_this_code_can_send))
                     if (code != null) {
-                        Text("Expires at $expires", style = MaterialTheme.typography.labelLarge)
+                        Text(stringResource(R.string.expires_at, expires), style = MaterialTheme.typography.labelLarge)
                         Button(
                             onClick = {
-                                val clip = ClipData.newPlainText("One-time transfer", code.link)
+                                val clip = ClipData.newPlainText(resources.getString(R.string.one_time_transfer), code.link)
                                 clip.description.extras = PersistableBundle().apply {
                                     putBoolean(EXTRA_IS_SENSITIVE, true)
                                 }
@@ -518,13 +522,13 @@ private fun ReceivePage(
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         ) {
                             Icon(painterResource(R.drawable.ic_copy), null)
-                            Text("Copy link", Modifier.padding(start = 8.dp))
+                            Text(stringResource(R.string.copy_link), Modifier.padding(start = 8.dp))
                         }
                     }
                 } else {
-                    Button(onClick = onRetry, modifier = Modifier.fillMaxWidth()) { Text("Show new code") }
+                    Button(onClick = onRetry, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.show_new_code)) }
                 }
-                TextButton(onClick = onStop, modifier = Modifier.fillMaxWidth()) { Text("Stop receiving") }
+                TextButton(onClick = onStop, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.stop_receiving)) }
             }
         },
     )

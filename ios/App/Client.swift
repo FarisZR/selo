@@ -107,7 +107,7 @@ final class Client: ObservableObject {
                     }
                     try await Task.sleep(for: .milliseconds(250))
                 }
-                throw Problem("Finish sharing and try again.")
+                throw Problem(localized("Finish sharing and try again."))
             } catch is CancellationError { return false }
             catch { report(error); return false }
         }
@@ -155,7 +155,7 @@ final class Client: ObservableObject {
         monitor = nil
         code = nil
         if background == .invalid {
-            background = UIApplication.shared.beginBackgroundTask(withName: "Finish transfers") { [weak self] in
+            background = UIApplication.shared.beginBackgroundTask(withName: localized("Finish transfers")) { [weak self] in
                 self?.shutdown?.cancel()
                 Task { await self?.stop() }
             }
@@ -239,7 +239,7 @@ final class Client: ObservableObject {
         let paired = Set(snapshot.devices.map(\.id))
         for id in incomingApps.keys where !paired.contains(id) { incomingApps.removeValue(forKey: id) }
         UIApplication.shared.shortcutItems = snapshot.devices.prefix(4).map {
-            UIApplicationShortcutItem(type: $0.id, localizedTitle: "Send to \($0.name)",
+            UIApplicationShortcutItem(type: $0.id, localizedTitle: localized("Send to {0}", $0.name),
                                       localizedSubtitle: nil, icon: .init(systemImageName: Destination($0).symbol))
         }
     }
@@ -291,7 +291,7 @@ final class Client: ObservableObject {
             }
             defaults.set(item.id, forKey: "clipID")
             copy(item.text)
-            message("Copied from \(item.deviceName)")
+            message(localized("Copied from {0}", item.deviceName))
         case .clipboardImage(let item):
             guard foreground, state.features.clipboard,
                   state.devices.first(where: { $0.id == item.deviceId })?.share.clipboard == true else {
@@ -314,7 +314,7 @@ final class Client: ObservableObject {
                 UIPasteboard.general.setData(data, forPasteboardType: type)
                 settingPasteboard = false
                 noteCopy()
-                message("Copied from \(fromName)")
+                message(localized("Copied from {0}", fromName))
             }
         case .notification(let event):
             let id = event.deviceId, item = event.notification
@@ -362,7 +362,7 @@ final class Client: ObservableObject {
     private func didPair(_ device: Device) {
         if code != nil { endPairing() }
         sheet = nil
-        message("Paired with \(device.name)")
+        message(localized("Paired with {0}", device.name))
         Task {
             do {
                 try await refresh()
@@ -403,7 +403,7 @@ final class Client: ObservableObject {
         guard !providers.isEmpty else { return }
         prepare(targets) { box in
             for provider in providers {
-                guard try await box.importItem(provider) == nil else { throw Problem("Choose a photo or video.") }
+                guard try await box.importItem(provider) == nil else { throw Problem(localized("Choose a photo or video.")) }
             }
         }
     }
@@ -515,7 +515,7 @@ final class Client: ObservableObject {
         let dir = FileManager.default.temporaryDirectory
         if let mime = clipboardImageMime(data) {
             guard data.count <= maxBytes else {
-                throw Problem("This image is too large for the clipboard. Send it as a file.")
+                throw Problem(localized("This image is too large for the clipboard. Send it as a file."))
             }
             let ext = mime == "image/jpeg" ? "jpg" : "png"
             let url = dir.appendingPathComponent("selo-clip-\(UUID().uuidString).\(ext)")
@@ -524,7 +524,7 @@ final class Client: ObservableObject {
         }
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               CGImageSourceGetCount(source) > 0 else {
-            throw Problem("Couldn’t read that image.")
+            throw Problem(localized("Couldn’t read that image."))
         }
         let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
         let width = props?[kCGImagePropertyPixelWidth] as? Int ?? 0
@@ -543,7 +543,7 @@ final class Client: ObservableObject {
         } else {
             cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil)
         }
-        guard let cgImage else { throw Problem("Couldn’t read that image.") }
+        guard let cgImage else { throw Problem(localized("Couldn’t read that image.")) }
         let ut = UTType(typeIdentifier)
         let isPhoto = ut?.conforms(to: .heic) == true || ut?.conforms(to: .heif) == true
             || typeIdentifier == "public.avif"
@@ -551,7 +551,7 @@ final class Client: ObservableObject {
         let ext = isPhoto ? "jpg" : "png"
         let url = dir.appendingPathComponent("selo-clip-\(UUID().uuidString).\(ext)")
         guard let dest = CGImageDestinationCreateWithURL(url as CFURL, targetType, 1, nil) else {
-            throw Problem("Couldn’t prepare that image.")
+            throw Problem(localized("Couldn’t prepare that image."))
         }
         let destOptions: CFDictionary? = isPhoto
             ? [kCGImageDestinationLossyCompressionQuality: 0.92] as CFDictionary
@@ -559,12 +559,12 @@ final class Client: ObservableObject {
         CGImageDestinationAddImage(dest, cgImage, destOptions)
         guard CGImageDestinationFinalize(dest) else {
             try? FileManager.default.removeItem(at: url)
-            throw Problem("Couldn’t prepare that image.")
+            throw Problem(localized("Couldn’t prepare that image."))
         }
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         guard size > 0 && size <= maxBytes else {
             try? FileManager.default.removeItem(at: url)
-            throw Problem("This image is too large for the clipboard. Send it as a file.")
+            throw Problem(localized("This image is too large for the clipboard. Send it as a file."))
         }
         return url
     }
@@ -607,35 +607,35 @@ final class Client: ObservableObject {
         let ids = targets?.map(\.id)
         noteCopy()
         sendingClipboard = true
-        message("Sending clipboard…")
+        message(localized("Sending clipboard…"))
         Task {
             defer { sendingClipboard = false }
             do {
                 let count = try await session.run {
                     try $0.pushClipboardNow(text: text, devices: ids, explicit: true)
                 }
-                if count == 0 { error = "Couldn’t deliver the clipboard." }
-                else if Int(count) < expected { message("Sent to \(count) of \(expected) devices") }
-                else { message("Clipboard sent") }
+                if count == 0 { error = localized("Couldn’t deliver the clipboard.") }
+                else if Int(count) < expected { message(localized("Sent to {0} of {1} devices", count, expected)) }
+                else { message(localized("Clipboard sent")) }
             } catch { report(error) }
         }
     }
 
     func sendClipboard(to targets: [Device]? = nil) {
         let targetDevices = targets ?? state.devices
-        guard !targetDevices.isEmpty else { error = "Pair a device first."; return }
+        guard !targetDevices.isEmpty else { error = localized("Pair a device first."); return }
         let imageTargets = targetDevices.filter { $0.receives.contains("clipboard_image") }
         let board = UIPasteboard.general
         let hasStrings = board.hasStrings
         let hasImages = board.hasImages
         guard hasStrings || hasImages else {
-            error = imageTargets.isEmpty ? "Copy some text first." : "Copy some text or an image first."
+            error = imageTargets.isEmpty ? localized("Copy some text first.") : localized("Copy some text or an image first.")
             return
         }
         if !hasStrings && hasImages && imageTargets.isEmpty {
             error = targets?.count == 1
-                ? "\(targetDevices[0].name) doesn’t accept copied images right now"
-                : "None of your devices can receive copied images right now"
+                ? localized("{0} doesn’t accept copied images right now", targetDevices[0].name)
+                : localized("None of your devices can receive copied images right now")
             return
         }
         let text = hasStrings ? board.string : nil
@@ -643,10 +643,10 @@ final class Client: ObservableObject {
         let wantsImage = hasImages && (!hasText || isImageAddress(text ?? ""))
         if !wantsImage {
             guard let text, !text.isEmpty else {
-                error = imageTargets.isEmpty ? "Copy some text first." : "Copy some text or an image first."
+                error = imageTargets.isEmpty ? localized("Copy some text first.") : localized("Copy some text or an image first.")
                 return
             }
-            guard text.utf8.count <= 262144 else { error = "Clipboard text is too long."; return }
+            guard text.utf8.count <= 262144 else { error = localized("Clipboard text is too long."); return }
             pushClipboardText(text, to: targets)
             return
         }
@@ -656,20 +656,20 @@ final class Client: ObservableObject {
                 pushClipboardText(textToSend, to: targets)
             } else {
                 error = targets?.count == 1
-                    ? "\(targetDevices[0].name) doesn’t accept copied images right now"
-                    : "None of your devices can receive copied images right now"
+                    ? localized("{0} doesn’t accept copied images right now", targetDevices[0].name)
+                    : localized("None of your devices can receive copied images right now")
             }
             return
         }
         guard let raw = readImageData(from: board) else {
-            error = "Copy some text or an image first."
+            error = localized("Copy some text or an image first.")
             return
         }
         let expected = targets?.count ?? imageTargets.count
         let ids = targets?.map(\.id)
         noteCopy()
         sendingClipboard = true
-        message("Sending clipboard…")
+        message(localized("Sending clipboard…"))
         Task {
             defer { sendingClipboard = false }
             do {
@@ -685,9 +685,9 @@ final class Client: ObservableObject {
                 let count = try await session.run {
                     try $0.pushClipboardImageNow(path: url.path, devices: ids, explicit: true)
                 }
-                if count == 0 { error = "Couldn’t deliver the clipboard." }
-                else if Int(count) < expected { message("Sent to \(count) of \(expected) devices") }
-                else { message("Clipboard sent") }
+                if count == 0 { error = localized("Couldn’t deliver the clipboard.") }
+                else if Int(count) < expected { message(localized("Sent to {0} of {1} devices", count, expected)) }
+                else { message(localized("Clipboard sent")) }
             } catch { report(error) }
         }
     }

@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
 using Microsoft.Win32;
+using static Selo.Strings;
 
 namespace Selo;
 
@@ -30,7 +31,7 @@ public partial class MainWindow
         var version = $"Selo {Current.ToString(3)}";
         if (!string.Equals(installed, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase))
         {
-            UpdateStatus.Text = $"{version} · Install Selo to get automatic updates.";
+            UpdateStatus.Text = Tr("{0} · Install Selo to get automatic updates.", version);
             AutoUpdate.Visibility = UpdateButton.Visibility = Visibility.Collapsed;
             return;
         }
@@ -82,7 +83,7 @@ public partial class MainWindow
         nextCheck = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds();
         try
         {
-            UpdateStatus.Text = "Checking for updates…";
+            UpdateStatus.Text = Tr("Checking for updates…");
             using var http = new HttpClient { MaxResponseContentBufferSize = 65536, Timeout = TimeSpan.FromSeconds(30) };
             var client = new UpdateClient(http, UpdateFeed.Production);
             var release = await client.Check(Current, cancel.Token);
@@ -91,25 +92,25 @@ public partial class MainWindow
                 File.Delete(Setup);
                 nextCheck = DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeSeconds();
                 Registry.SetValue(SettingsKey, "NextCheck", nextCheck, RegistryValueKind.QWord);
-                UpdateStatus.Text = $"Selo {Current.ToString(3)} is up to date.";
+                UpdateStatus.Text = Tr("Selo {0} is up to date.", Current.ToString(3));
                 return;
             }
 
-            UpdateStatus.Text = $"Downloading Selo {release.Version}…";
+            UpdateStatus.Text = Tr("Downloading Selo {0}…", release.Version);
             Directory.CreateDirectory(Path.GetDirectoryName(Setup)!);
             var installer = await client.Download(release, Setup, cancel.Token);
             if (stopped || cancel.IsCancellationRequested) { installer.Dispose(); return; }
             pending = installer;
-            UpdateStatus.Text = $"Selo {release.Version} is ready.";
-            UpdateButton.Content = "Install and restart";
+            UpdateStatus.Text = Tr("Selo {0} is ready.", release.Version);
+            UpdateButton.Content = Tr("Install and restart");
         }
         catch (OperationCanceledException) when (!Automatic && cancel.IsCancellationRequested)
         {
-            UpdateStatus.Text = "Update check cancelled.";
+            UpdateStatus.Text = Tr("Update check cancelled.");
         }
         catch (Exception)
         {
-            UpdateStatus.Text = "Could not check or verify the update. Try again later.";
+            UpdateStatus.Text = Tr("Could not check or verify the update. Try again later.");
         }
         finally
         {
@@ -135,7 +136,7 @@ public partial class MainWindow
             if (stopped || (!manual && (IsVisible || !Automatic))) return;
             if (!ready || InUse)
             {
-                if (manual) UpdateStatus.Text = "Finish your transfer, draft or call before restarting.";
+                if (manual) UpdateStatus.Text = Tr("Finish your transfer, draft or call before restarting.");
                 return;
             }
 
@@ -149,7 +150,7 @@ public partial class MainWindow
         }
         catch (Exception)
         {
-            UpdateStatus.Text = "Could not start the installer. Try again.";
+            UpdateStatus.Text = Tr("Could not start the installer. Try again.");
         }
         finally
         {

@@ -24,7 +24,7 @@ actor Session {
         try Task.checkCancellation()
         if engine != nil { return true }
         let fd = open(root.appendingPathComponent("session.lock").path, O_CREAT | O_RDWR, 0o600)
-        guard fd >= 0 else { throw Problem("Couldn’t open Selo’s storage.") }
+        guard fd >= 0 else { throw Problem(localized("Couldn’t open Selo’s storage.")) }
         guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
             close(fd)
             return false
@@ -50,7 +50,7 @@ actor Session {
     }
 
     func run<T>(_ operation: @Sendable (Selo) throws -> T) throws -> T {
-        guard let engine else { throw Problem("Open Selo and try again.") }
+        guard let engine else { throw Problem(localized("Open Selo and try again.")) }
         return try operation(engine)
     }
 
@@ -76,7 +76,7 @@ actor Session {
     }
 
     func sendOnce(link: String, files: [URL], text: String?) throws -> String {
-        guard let engine else { throw Problem("Open Selo and try again.") }
+        guard let engine else { throw Problem(localized("Open Selo and try again.")) }
         var opened: [OpenFile] = []
         #if os(iOS)
         let scoped = files.filter { $0.startAccessingSecurityScopedResource() }
@@ -94,7 +94,7 @@ actor Session {
                 #else
                 fd = open(url.path, O_RDONLY | O_NOFOLLOW)
                 #endif
-                guard fd >= 0 else { throw Problem("Couldn’t open \(url.lastPathComponent).") }
+                guard fd >= 0 else { throw Problem(localized("Couldn’t open {0}.", url.lastPathComponent)) }
                 opened.append(OpenFile(fd: fd, name: url.lastPathComponent))
             }
         } catch {
@@ -126,7 +126,7 @@ actor Session {
             } else if let text, !text.isEmpty {
                 return try client.sendTextMany(devices: devices, text: text)
             } else {
-                throw Problem("Choose something to send.")
+                throw Problem(localized("Choose something to send."))
             }
         }
         box.discard()

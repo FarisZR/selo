@@ -16,6 +16,7 @@ tracing-subscriber.workspace = true
 selo-engine.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+serde_json.workspace = true
 futures-util = { version = "0.3", default-features = false }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
 inotify = "0.11"

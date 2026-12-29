@@ -515,7 +515,7 @@ class Core(context: Context) {
         }
 
         override fun onNotificationAction(deviceId: String, action: NotificationAction): String? =
-            SeloNotificationListener.press(deviceId, action)
+            SeloNotificationListener.press(appContext, deviceId, action)
 
         override fun onCall(event: CallEvent) {
             Notifications.handleCallAlert(appContext, event.deviceId, event.deviceName, event.call)
@@ -608,7 +608,7 @@ class Core(context: Context) {
 
     fun sendOnce(code: String, files: List<OpenFile>, text: String?) {
         var handedOff = false
-        sendTransfers("sendOnce", emptyList(), "Guest", onFailure = {
+        sendTransfers("sendOnce", emptyList(), appContext.getString(R.string.guest), onFailure = {
             if (!handedOff) closeOpenFiles(files)
         }) { selo ->
             handedOff = true
@@ -676,7 +676,7 @@ class Core(context: Context) {
             } catch (t: Throwable) {
                 Log.e(TAG, "$tag failed", t)
                 onFailure()
-                Notifications.showSendFailed(appContext, targetName, readableError(t))
+                Notifications.showSendFailed(appContext, targetName, readableError(appContext, t))
             } finally {
                 pendingWork.decrementAndGet()
             }
@@ -761,11 +761,11 @@ class Core(context: Context) {
                     delivered = send(selo) > 0u
                 }
                 if (explicit && !delivered) {
-                    Notifications.showSendFailed(appContext, null, "Could not reach your devices")
+                    Notifications.showSendFailed(appContext, null, appContext.getString(R.string.could_not_reach_your_devices))
                 }
             } catch (t: Throwable) {
                 Log.w(TAG, "clipboard failed", t)
-                if (explicit) Notifications.showSendFailed(appContext, null, readableError(t))
+                if (explicit) Notifications.showSendFailed(appContext, null, readableError(appContext, t))
             } finally {
                 pendingWork.decrementAndGet()
                 lease.close()
@@ -799,7 +799,7 @@ class Core(context: Context) {
         sendEventBurst(
             "notification-action",
             keepAliveService = !isForeground(),
-            onFailure = { onResult(readableError(it)) },
+            onFailure = { onResult(readableError(appContext, it)) },
         ) {
             it.actOnNotification(deviceId, action)
             onResult(null)
@@ -814,7 +814,7 @@ class Core(context: Context) {
 
     /** Makes a device ring, or stop. [Device.ring] tells how it goes. */
     fun ring(deviceId: String, on: Boolean, onFailure: (String) -> Unit) {
-        sendEventBurst("ring", onFailure = { onFailure(readableError(it)) }) { it.ring(deviceId, on) }
+        sendEventBurst("ring", onFailure = { onFailure(readableError(appContext, it)) }) { it.ring(deviceId, on) }
     }
 
     /** Whether the others can make this device ring. */
@@ -1034,7 +1034,7 @@ class Core(context: Context) {
         _devices.value.firstOrNull { it.id == deviceId }?.name?.let { return it }
         readDeviceCache(appContext).firstOrNull { it.id == deviceId }?.name?.let { return it }
         Shortcuts.cachedDeviceName(appContext, deviceId)?.let { return it }
-        return "device"
+        return appContext.getString(R.string.device)
     }
 
     private fun acquireMulticastLock() {
@@ -1300,10 +1300,10 @@ class Core(context: Context) {
             }
         }
 
-        fun readableError(t: Throwable): String = when (t) {
-            is SeloException -> t.message?.takeIf { it.isNotBlank() } ?: "Transfer failed"
-            is SecurityException, is java.io.IOException -> "Could not read the selected file"
-            else -> "Could not start transfer"
+        fun readableError(appContext: Context, t: Throwable): String = when (t) {
+            is SeloException -> t.message?.takeIf { it.isNotBlank() } ?: appContext.getString(R.string.transfer_failed)
+            is SecurityException, is java.io.IOException -> appContext.getString(R.string.could_not_read_the_selected_file)
+            else -> appContext.getString(R.string.could_not_start_transfer)
         }
 
         internal fun queryDisplayName(context: Context, uri: Uri): String {

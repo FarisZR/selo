@@ -73,7 +73,7 @@ struct HomeView: View {
             Button("Pair") { client.pair(link) }
             Button("Cancel", role: .cancel) {}
         } message: { _ in Text("Pair only your own devices. They can send files without asking.") }
-        .alert("Remove \(client.remove?.name ?? "device")?", isPresented: Binding(
+        .alert(localized("Remove {0}?", client.remove?.name ?? localized("device")), isPresented: Binding(
             get: { client.remove != nil }, set: { if !$0 { client.remove = nil } }),
             presenting: client.remove) { device in
             Button("Remove", role: .destructive) { client.perform { try $0.unpair(device: device.id) } }
@@ -177,7 +177,7 @@ struct HomeView: View {
 
     private func destination(_ targets: [Device]) -> some View {
         let one = targets.count == 1 ? targets.first : nil
-        let name = one?.name ?? "All devices"
+        let name = one?.name ?? localized("All devices")
         return HStack {
             Button { client.pick(targets) } label: {
                 HStack(spacing: 14) {
@@ -191,9 +191,9 @@ struct HomeView: View {
                         HStack(spacing: 5) {
                             if let one {
                                 Circle().fill(one.connected ? Color.green : Color.secondary).frame(width: 7, height: 7)
-                                Text(one.connected ? "Connected" : "Offline")
+                                Text(one.connected ? localized("Connected") : localized("Offline"))
                                 if let battery = one.battery { BatteryLevel(battery: battery) }
-                            } else { Text("\(targets.count) devices") }
+                            } else { Text(localized("{0} devices", targets.count)) }
                         }
                         .font(.subheadline).foregroundStyle(.secondary)
                         if let one, !one.versionNote.isEmpty {
@@ -218,7 +218,7 @@ struct HomeView: View {
                 if let one {
                     let ringing = one.ring?.on == true
                     if ringing || one.receives.contains("ring") {
-                        Button(ringing ? "Stop ringing" : "Ring", systemImage: ringing ? "bell.slash" : "bell") {
+                        Button(ringing ? localized("Stop ringing") : localized("Ring"), systemImage: ringing ? "bell.slash" : "bell") {
                             client.perform { try $0.ring(device: one.id, on: !ringing) }
                         }
                     }
@@ -230,7 +230,7 @@ struct HomeView: View {
                 Image(systemName: "ellipsis.circle").font(.title2).frame(width: 44, height: 44)
                     .foregroundStyle(.secondary)
             }
-            .accessibilityLabel("Options for \(name)")
+            .accessibilityLabel(localized("Options for {0}", name))
         }
         .padding(.vertical, 5)
     }
@@ -238,7 +238,7 @@ struct HomeView: View {
     private func open(_ item: Transfer) {
         if item.phase == .done && item.incoming {
             if let url = item.webURL { openURL(url); return }
-            if let text = item.text { client.copy(text); client.message("Copied"); return }
+            if let text = item.text { client.copy(text); client.message(localized("Copied")); return }
             if item.saved.count == 1, let path = item.saved.first, FileManager.default.fileExists(atPath: path) {
                 let url = URL(fileURLWithPath: path)
                 if QLPreviewController.canPreview(url as NSURL) { previewFile = url; return }
@@ -259,7 +259,7 @@ struct BatteryLevel: View {
             Text(verbatim: "\(battery.percent)%")
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Battery \(battery.percent)%" + (battery.charging ? ", charging" : ""))
+        .accessibilityLabel(localized(battery.charging ? "Battery {0}%, charging" : "Battery {0}%", battery.percent))
     }
 }
 

@@ -75,7 +75,7 @@ final class Client: ObservableObject {
                 }
                 if agent.status == .notRegistered { try agent.register() }
                 guard agent.status == .enabled else {
-                    throw Problem("Allow Selo in System Settings → Login Items, then try again.")
+                    throw Problem(localized("Allow Selo in System Settings → Login Items, then try again."))
                 }
                 defaults.set(version, forKey: "agentVersion")
                 connect()
@@ -114,7 +114,7 @@ final class Client: ObservableObject {
             do {
                 let engine = connection.remote
                 guard try engine.call(.version, as: String.self) == buildVersion else {
-                    throw Problem("Relaunch Selo to finish updating.")
+                    throw Problem(localized("Relaunch Selo to finish updating."))
                 }
                 let snapshot = try engine.call(.snapshot, as: Snapshot.self)
                 DispatchQueue.main.async {
@@ -206,7 +206,7 @@ final class Client: ObservableObject {
             })
         case .paired(let device):
             if case .pair = panel { panel = nil }
-            flash("Paired with \(device.name)")
+            flash(localized("Paired with {0}", device.name))
         case .transfer(let item):
             if let index = transfers.firstIndex(where: { $0.id == item.id }) {
                 transfers[index] = item
@@ -335,7 +335,7 @@ final class Client: ObservableObject {
         let dir = FileManager.default.temporaryDirectory
         if let mime = clipboardImageMime(data) {
             guard data.count <= maxBytes else {
-                throw Problem("This image is too large for the clipboard. Send it as a file.")
+                throw Problem(localized("This image is too large for the clipboard. Send it as a file."))
             }
             let ext = mime == "image/jpeg" ? "jpg" : "png"
             let url = dir.appendingPathComponent("selo-clip-\(UUID().uuidString).\(ext)")
@@ -344,7 +344,7 @@ final class Client: ObservableObject {
         }
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               CGImageSourceGetCount(source) > 0 else {
-            throw Problem("Couldn’t read that image.")
+            throw Problem(localized("Couldn’t read that image."))
         }
         let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
         let width = props?[kCGImagePropertyPixelWidth] as? Int ?? 0
@@ -360,7 +360,7 @@ final class Client: ObservableObject {
         } else {
             cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil)
         }
-        guard let cgImage else { throw Problem("Couldn’t read that image.") }
+        guard let cgImage else { throw Problem(localized("Couldn’t read that image.")) }
         let ut = UTType(typeIdentifier)
         let isPhoto = ut?.conforms(to: .heic) == true || ut?.conforms(to: .heif) == true
             || typeIdentifier == "public.avif"
@@ -368,7 +368,7 @@ final class Client: ObservableObject {
         let ext = isPhoto ? "jpg" : "png"
         let url = dir.appendingPathComponent("selo-clip-\(UUID().uuidString).\(ext)")
         guard let dest = CGImageDestinationCreateWithURL(url as CFURL, targetType, 1, nil) else {
-            throw Problem("Couldn’t prepare that image.")
+            throw Problem(localized("Couldn’t prepare that image."))
         }
         let destOptions: CFDictionary? = isPhoto
             ? [kCGImageDestinationLossyCompressionQuality: 0.92] as CFDictionary
@@ -376,12 +376,12 @@ final class Client: ObservableObject {
         CGImageDestinationAddImage(dest, cgImage, destOptions)
         guard CGImageDestinationFinalize(dest) else {
             try? FileManager.default.removeItem(at: url)
-            throw Problem("Couldn’t prepare that image.")
+            throw Problem(localized("Couldn’t prepare that image."))
         }
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         guard size > 0 && size <= maxBytes else {
             try? FileManager.default.removeItem(at: url)
-            throw Problem("This image is too large for the clipboard. Send it as a file.")
+            throw Problem(localized("This image is too large for the clipboard. Send it as a file."))
         }
         return url
     }
@@ -464,7 +464,7 @@ final class Client: ObservableObject {
 
     // Returns what went wrong. Waking a phone can take a minute, so other requests go on meanwhile.
     func act(_ device: String, _ action: NotificationAction) async -> String? {
-        guard let engine else { return "Not sent. Selo is not ready." }
+        guard let engine else { return localized("Not sent. Selo is not ready.") }
         do {
             try await Task.detached { try engine.perform(.act(device, action)) }.value
             return nil
@@ -484,23 +484,23 @@ final class Client: ObservableObject {
         let wantsImage = image != nil && (!hasText || isImageAddress(text ?? ""))
         if validText == nil && !wantsImage {
             if imageTargets.isEmpty {
-                error("Copy some text first. Selo skips invitations and text over 256 KB.")
+                error(localized("Copy some text first. Selo skips invitations and text over 256 KB."))
             } else {
-                error("Copy some text or an image first. Selo skips invitations and text over 256 KB.")
+                error(localized("Copy some text or an image first. Selo skips invitations and text over 256 KB."))
             }
             return
         }
         if validText == nil && wantsImage && imageTargets.isEmpty {
             if let one = targetDevices.first, targetDevices.count == 1 {
-                error("\(one.name) doesn’t accept copied images right now")
+                error(localized("{0} doesn’t accept copied images right now", one.name))
             } else {
-                error("None of your devices can receive copied images right now")
+                error(localized("None of your devices can receive copied images right now"))
             }
             return
         }
         let expectedText = ids?.count ?? devices.count
         let expectedImage = ids?.count ?? imageTargets.count
-        flash("Sending clipboard…")
+        flash(localized("Sending clipboard…"))
         // Waiting for offline devices must not block cancellation or incoming events.
         Task {
             do {
@@ -523,7 +523,7 @@ final class Client: ObservableObject {
                         return try engine.call(.clipboardImage(url.path, ids, explicit: true), as: UInt32.self)
                     }.value
                 }
-                flash(count == expected ? "Clipboard sent" : "Clipboard sent to \(count) of \(expected) devices")
+                flash(count == expected ? localized("Clipboard sent") : localized("Clipboard sent to {0} of {1} devices", count, expected))
             } catch { self.error(message(error)) }
         }
     }
@@ -534,6 +534,6 @@ func pickFiles() -> [URL]? {
     let picker = NSOpenPanel()
     picker.canChooseDirectories = true
     picker.allowsMultipleSelection = true
-    picker.prompt = "Choose"
+    picker.prompt = localized("Choose")
     return picker.runModal() == .OK ? picker.urls : nil
 }

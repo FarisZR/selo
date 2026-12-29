@@ -6,7 +6,7 @@ extension Transfer {
     var title: String {
         if let text { return String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(100)) }
         if names.count == 1 { return names[0] }
-        return "\(fileCount) files"
+        return localized("{0} files", fileCount)
     }
 
     var webURL: URL? {
@@ -17,17 +17,17 @@ extension Transfer {
     }
 
     var detail: String {
-        let peer = incoming ? "From \(deviceName)" : "To \(deviceName)"
+        let peer = incoming ? localized("From {0}", deviceName) : localized("To {0}", deviceName)
         func size(_ value: UInt64) -> String {
             ByteCountFormatter.string(fromByteCount: Int64(clamping: value), countStyle: .file)
         }
         switch phase {
-        case .connecting: return "\(peer) · Connecting"
-        case .waiting: return "Waiting for \(deviceName)"
-        case .active: return "\(peer) · \(size(bytesDone)) of \(size(bytesTotal))"
+        case .connecting: return localized("{0} · Connecting", peer)
+        case .waiting: return localized("Waiting for {0}", deviceName)
+        case .active: return localized("{0} · {1} of {2}", peer, size(bytesDone), size(bytesTotal))
         case .done: return bytesTotal == 0 ? peer : "\(peer) · \(size(bytesTotal))"
-        case .failed: return error ?? "\(peer) · Failed"
-        case .cancelled: return "\(peer) · Cancelled"
+        case .failed: return error ?? localized("{0} · Failed", peer)
+        case .cancelled: return localized("{0} · Cancelled", peer)
         }
     }
 }

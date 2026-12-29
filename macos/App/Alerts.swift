@@ -32,16 +32,16 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
         AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &outputAddress, .main, outputChanged)
         // A previous process cannot know whether the user has since changed mute.
         if UserDefaults.standard.bool(forKey: "mutedDuringCall") {
-            client.flash("Selo quit during a call. Check your sound output.")
+            client.flash(localized("Selo quit during a call. Check your sound output."))
             rememberMute()
         }
-        let copy = UNNotificationAction(identifier: "copy", title: "Copy text")
-        let retry = UNNotificationAction(identifier: "retry", title: "Try again")
+        let copy = UNNotificationAction(identifier: "copy", title: localized("Copy text"))
+        let retry = UNNotificationAction(identifier: "retry", title: localized("Try again"))
         for category in [
             mirrorCategory("mirror", []),
             UNNotificationCategory(identifier: "text", actions: [copy], intentIdentifiers: []),
             UNNotificationCategory(identifier: "files",
-                actions: [UNNotificationAction(identifier: "reveal", title: "Show in Finder", options: .foreground)],
+                actions: [UNNotificationAction(identifier: "reveal", title: localized("Show in Finder"), options: .foreground)],
                 intentIdentifiers: []),
             UNNotificationCategory(identifier: "reply", actions: [retry, copy], intentIdentifiers: []),
             UNNotificationCategory(identifier: "button", actions: [retry], intentIdentifiers: [])
@@ -72,12 +72,12 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
             // Whoever finds this Mac locked must not answer from it.
             return $0.reply
                 ? UNTextInputNotificationAction(identifier: id, title: $0.title, options: .authenticationRequired,
-                                                textInputButtonTitle: "Send", textInputPlaceholder: "")
+                                                textInputButtonTitle: localized("Send"), textInputPlaceholder: "")
                 : UNNotificationAction(identifier: id, title: $0.title, options: .authenticationRequired)
         }
         let ours = [
-            UNNotificationAction(identifier: "dismiss", title: "Dismiss on device"),
-            UNNotificationAction(identifier: "mute", title: "Mute app here")
+            UNNotificationAction(identifier: "dismiss", title: localized("Dismiss on device")),
+            UNNotificationAction(identifier: "mute", title: localized("Mute app here"))
         ]
         return UNNotificationCategory(identifier: id, actions: remote + ours, intentIdentifiers: [],
                                       options: .customDismissAction)
@@ -101,20 +101,20 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func warning(_ text: String) {
-        post("relay", "Relay server", text)
+        post("relay", localized("Relay server"), text)
     }
 
     func transfer(_ item: Transfer) {
         switch item.phase {
         case .waiting where !item.incoming:
-            post(item.id, "Waiting for \(item.deviceName)", item.title)
+            post(item.id, localized("Waiting for {0}", item.deviceName), item.title)
         case .failed:
-            post(item.id, "Transfer failed", item.error ?? item.title)
+            post(item.id, localized("Transfer failed"), item.error ?? item.title)
         case .done where item.incoming:
-            post(item.id, "Received from \(item.deviceName)", item.title,
+            post(item.id, localized("Received from {0}", item.deviceName), item.title,
                  info: ["transfer": item.id, "category": item.text == nil ? "files" : "text"])
         case .done:
-            post(item.id, "Sent to \(item.deviceName)", item.title)
+            post(item.id, localized("Sent to {0}", item.deviceName), item.title)
         case .cancelled:
             center.removeDeliveredNotifications(withIdentifiers: [item.id])
         default: break
@@ -144,23 +144,23 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
         let id = "action/\(action.id)"
         let title = info["title"] ?? ""
         let text = action.text ?? ""
-        let name = client.devices.first { $0.id == device }?.name ?? "the other device"
+        let name = client.devices.first { $0.id == device }?.name ?? localized("the other device")
         let waiting = Task {
             try? await Task.sleep(for: .seconds(2))
-            if !Task.isCancelled { post(id, "Waiting for \(name)", text, silent: true) }
+            if !Task.isCancelled { post(id, localized("Waiting for {0}", name), text, silent: true) }
         }
         Task {
             let problem = await client.act(device, action)
             waiting.cancel()
             if let problem {
-                post(id, text.isEmpty ? title : "Reply to \(title)",
+                post(id, text.isEmpty ? title : localized("Reply to {0}", title),
                      [problem, text].filter { !$0.isEmpty }.joined(separator: "\n"),
                      info: ["category": text.isEmpty ? "button" : "reply", "device": device, "title": title,
                             "id": action.notification, "button": action.button, "attempt": action.id, "text": text])
                 return
             }
             if !text.isEmpty {
-                post(id, "Reply to \(title) sent", text, silent: true)
+                post(id, localized("Reply to {0} sent", title), text, silent: true)
                 try? await Task.sleep(for: .seconds(5))
             }
             center.removeDeliveredNotifications(withIdentifiers: [id])
@@ -221,7 +221,7 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
         } else {
             let ringing = call.phase == .ringing
             if ringing {
-                post("call/\(key)", call.caller.isEmpty ? "Incoming call" : call.caller,
+                post("call/\(key)", call.caller.isEmpty ? localized("Incoming call") : call.caller,
                      [call.app, event.deviceName].filter { !$0.isEmpty }.joined(separator: " · "))
             } else { center.removeDeliveredNotifications(withIdentifiers: ["call/\(key)"]) }
             // A missing end event must not leave the Mac silent.
@@ -263,7 +263,7 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
             if isMuted(device) == false || setMuted(device, false) {
                 muted.remove(device)
             } else {
-                client?.flash("Couldn’t restore sound. Check your audio output.")
+                client?.flash(localized("Couldn’t restore sound. Check your audio output."))
             }
         }
         rememberMute()

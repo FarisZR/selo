@@ -12,6 +12,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -62,6 +63,7 @@ import io.github.fariszr.selo.BuildConfig
 import io.github.fariszr.selo.ConnectionMode
 import io.github.fariszr.selo.ConnectionService
 import io.github.fariszr.selo.Core
+import io.github.fariszr.selo.R
 import io.github.fariszr.selo.seloCore
 import kotlinx.coroutines.launch
 import io.github.fariszr.selo.ClipboardAccess
@@ -134,13 +136,13 @@ fun SettingsSheet(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = "Settings",
+                text = stringResource(R.string.settings),
                 style = MaterialTheme.typography.headlineSmall,
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
             )
 
             SettingsRow(
-                title = "Device name",
+                title = stringResource(R.string.device_name),
                 subtitle = deviceName,
                 onClick = { showRenameDialog = true },
             )
@@ -148,8 +150,8 @@ fun SettingsSheet(
             ConnectionSettings()
             RelaySettings()
             SettingsRow(
-                title = "Setup guide",
-                subtitle = "Review permissions and clipboard sharing",
+                title = stringResource(R.string.setup_guide),
+                subtitle = stringResource(R.string.review_permissions_and_clipboard_sharing),
                 onClick = {
                     onDismiss()
                     onOpenSetup()
@@ -158,34 +160,34 @@ fun SettingsSheet(
 
             if (!canPostNotifications) {
                 SettingsRow(
-                    title = "Allow notifications",
-                    subtitle = "Turn on notifications to see received files and alerts",
+                    title = stringResource(R.string.allow_notifications),
+                    subtitle = stringResource(R.string.turn_on_notifications_to_see_received),
                     onClick = { openAppNotificationSettings(context) },
                 )
             }
 
             if (batteryStatus.needsAttention) {
                 SettingsRow(
-                    title = "Allow background activity",
+                    title = stringResource(R.string.allow_background_activity),
                     subtitle = if (batteryStatus.backgroundRestricted) {
-                        "Android may stop Selo when you leave the app."
+                        stringResource(R.string.android_may_stop_selo_when_you)
                     } else {
-                        "Allow unrestricted use to stay reachable when the screen is off."
+                        stringResource(R.string.allow_unrestricted_use_to_stay_reachable)
                     },
                     onClick = { openBatterySettings(context, batteryStatus.backgroundRestricted) },
                 )
             } else {
                 SettingsRow(
-                    title = "Background activity",
-                    subtitle = "Allowed",
+                    title = stringResource(R.string.background_activity),
+                    subtitle = stringResource(R.string.allowed),
                     onClick = { openBatterySettings(context, false) },
                 )
             }
 
             if (vendorAutostart != null) {
                 SettingsRow(
-                    title = "Autostart",
-                    subtitle = "Allow Selo to reconnect after a restart",
+                    title = stringResource(R.string.autostart),
+                    subtitle = stringResource(R.string.allow_selo_to_reconnect_after_a),
                     onClick = {
                         try {
                             context.startActivity(vendorAutostart)
@@ -195,46 +197,46 @@ fun SettingsSheet(
                 )
             }
 
-            SectionLabel("Continuity")
+            SectionLabel(stringResource(R.string.continuity))
 
             SwitchRow(
-                title = "Shared clipboard",
-                subtitle = "Share copied text with your paired devices. Text marked sensitive stays here.",
+                title = stringResource(R.string.shared_clipboard),
+                subtitle = stringResource(R.string.share_copied_text_with_your_paired),
                 checked = features.clipboard,
                 onCheckedChange = { onFeaturesChange(features.copy(clipboard = it)) },
             )
             if (features.clipboard && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 SettingsRow(
-                    title = "Automatic clipboard",
-                    subtitle = if (automaticClipboard) "On · Send when Android shows a copy preview"
-                    else "Enable Selo automatic clipboard in Accessibility to send what you copy in other apps",
+                    title = stringResource(R.string.automatic_clipboard_title),
+                    subtitle = if (automaticClipboard) stringResource(R.string.automatic_clipboard_on)
+                    else stringResource(R.string.enable_selo_automatic_clipboard_in_accessibility),
                     onClick = { openClipboardAccess(context) },
                 )
             }
             NotificationAccessRow(
-                title = "Mirror notifications",
-                subtitle = "Choose apps under Sharing for each device",
+                title = stringResource(R.string.mirror_notifications),
+                subtitle = stringResource(R.string.choose_apps_under_sharing_for_each),
                 accessGranted = canReadNotifications,
                 checked = features.notifications,
                 onCheckedChange = { onFeaturesChange(features.copy(notifications = it)) },
             )
             NotificationAccessRow(
-                title = "Call alerts",
-                subtitle = "Notify and mute computers during incoming and outgoing calls",
+                title = stringResource(R.string.call_alerts),
+                subtitle = stringResource(R.string.notify_and_mute_computers_during_incoming),
                 accessGranted = canReadNotifications || canReadPhoneState,
                 checked = features.calls,
                 onCheckedChange = { onFeaturesChange(features.copy(calls = it)) },
             )
             if (!canReadPhoneState) {
                 SettingsRow(
-                    title = "Phone call detection",
-                    subtitle = "Allow phone state access to mute computers during outgoing and incoming calls",
+                    title = stringResource(R.string.phone_call_detection),
+                    subtitle = stringResource(R.string.allow_phone_state_access_to_mute),
                     onClick = { phonePermissionLauncher.launch(Manifest.permission.READ_PHONE_STATE) },
                 )
             }
             SwitchRow(
-                title = "Find this device",
-                subtitle = "Let your paired devices make it ring loudly, even on silent",
+                title = stringResource(R.string.channel_ring),
+                subtitle = stringResource(R.string.let_your_paired_devices_make_it),
                 checked = ringable,
                 onCheckedChange = {
                     ringable = it
@@ -243,17 +245,17 @@ fun SettingsSheet(
             )
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 SettingsRow(
-                    title = "Quick Settings clipboard tile",
-                    subtitle = "Optional fallback if a copy doesn’t sync",
+                    title = stringResource(R.string.quick_settings_clipboard_tile),
+                    subtitle = stringResource(R.string.optional_fallback_if_a_copy_doesnt),
                     onClick = { requestClipboardTileTracked(context) },
                 )
             }
 
-            SectionLabel("About")
+            SectionLabel(stringResource(R.string.about))
 
             SettingsRow(
-                title = "Open-source licences",
-                subtitle = "Version ${BuildConfig.VERSION_NAME}",
+                title = stringResource(R.string.open_source_licences),
+                subtitle = stringResource(R.string.version_label, BuildConfig.VERSION_NAME),
                 onClick = { showLicencesDialog = true },
             )
         }
@@ -263,13 +265,13 @@ fun SettingsSheet(
         var draft by remember(deviceName) { mutableStateOf(deviceName) }
         AlertDialog(
             onDismissRequest = { showRenameDialog = false },
-            title = { Text("Device name") },
+            title = { Text(stringResource(R.string.device_name)) },
             text = {
                 OutlinedTextField(
                     value = draft,
                     onValueChange = { draft = it.take(60) },
                     singleLine = true,
-                    label = { Text("Name") },
+                    label = { Text(stringResource(R.string.name)) },
                     modifier = Modifier.fillMaxWidth(),
                 )
             },
@@ -280,12 +282,12 @@ fun SettingsSheet(
                         showRenameDialog = false
                     },
                 ) {
-                    Text("Save")
+                    Text(stringResource(R.string.save))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showRenameDialog = false }) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.cancel))
                 }
             },
         )
@@ -294,7 +296,7 @@ fun SettingsSheet(
     if (showLicencesDialog) {
         AlertDialog(
             onDismissRequest = { showLicencesDialog = false },
-            title = { Text("Open-source licences") },
+            title = { Text(stringResource(R.string.open_source_licences)) },
             text = {
                 Column(
                     modifier = Modifier
@@ -319,7 +321,7 @@ fun SettingsSheet(
             },
             confirmButton = {
                 TextButton(onClick = { showLicencesDialog = false }) {
-                    Text("Close")
+                    Text(stringResource(R.string.close))
                 }
             },
         )
@@ -421,7 +423,7 @@ private fun NotificationAccessRow(
         subtitle = if (accessGranted) {
             subtitle
         } else {
-            "Grant notification access to send from this device"
+            stringResource(R.string.grant_notification_access_to_send_from)
         },
         checked = checked,
         onCheckedChange = ::change,
@@ -564,19 +566,18 @@ private fun ConnectionSettings() {
     var mode by remember { mutableStateOf(ConnectionMode.read(context)) }
     var show by remember { mutableStateOf(false) }
     SettingsRow(
-        title = "Background connection",
-        subtitle = mode.label,
+        title = stringResource(R.string.background_connection),
+        subtitle = stringResource(mode.label),
         onClick = { show = true },
     )
     if (!show) return
     AlertDialog(
         onDismissRequest = { show = false },
-        title = { Text("Background connection") },
+        title = { Text(stringResource(R.string.background_connection)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(
-                    "Push lets paired devices wake Selo over the internet with an encrypted message. " +
-                        "Files transfer separately.",
+                    stringResource(R.string.push_lets_paired_devices_wake_selo),
                 )
                 Column(Modifier.selectableGroup().padding(top = 12.dp)) {
                     for (option in ConnectionMode.entries) {
@@ -599,8 +600,8 @@ private fun ConnectionSettings() {
                         ) {
                             RadioButton(selected = mode == option, onClick = null)
                             Column {
-                                Text(option.label, style = MaterialTheme.typography.titleMedium)
-                                Text(option.description, style = MaterialTheme.typography.bodyMedium)
+                                Text(stringResource(option.label), style = MaterialTheme.typography.titleMedium)
+                                Text(stringResource(option.description), style = MaterialTheme.typography.bodyMedium)
                             }
                         }
                     }
@@ -608,14 +609,15 @@ private fun ConnectionSettings() {
             }
         },
         confirmButton = {
-            TextButton(onClick = { show = false }) { Text("Cancel") }
+            TextButton(onClick = { show = false }) { Text(stringResource(R.string.cancel)) }
         },
     )
 }
 
 @Composable
 private fun RelaySettings() {
-    val core = LocalContext.current.seloCore
+    val context = LocalContext.current
+    val core = context.seloCore
     val scope = rememberCoroutineScope()
     var saved by remember { mutableStateOf<String?>(null) }
     var input by remember { mutableStateOf("") }
@@ -625,11 +627,11 @@ private fun RelaySettings() {
     LaunchedEffect(core) {
         runCatching { core.withEngine { it.relayUrl() } }
             .onSuccess { saved = it }
-            .onFailure { error = Core.readableError(it) }
+            .onFailure { error = Core.readableError(context, it) }
     }
     SettingsRow(
-        title = "Relay server",
-        subtitle = saved?.ifEmpty { "Public relays" } ?: error ?: "Loading…",
+        title = stringResource(R.string.relay_server),
+        subtitle = saved?.ifEmpty { stringResource(R.string.public_relays) } ?: error ?: stringResource(R.string.loading),
         onClick = {
             input = saved.orEmpty()
             error = null
@@ -639,14 +641,14 @@ private fun RelaySettings() {
     if (!show) return
     AlertDialog(
         onDismissRequest = { if (!busy) show = false },
-        title = { Text("Relay server") },
+        title = { Text(stringResource(R.string.relay_server)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Selo connects directly when possible. Use your own iroh relay or leave this blank for the public relays.")
+                Text(stringResource(R.string.selo_connects_directly_when_possible_use))
                 OutlinedTextField(
                     value = input,
                     onValueChange = { input = it; error = null },
-                    label = { Text("Relay address") },
+                    label = { Text(stringResource(R.string.relay_address)) },
                     placeholder = { Text("https://relay.example.org") },
                     isError = error != null,
                     enabled = !busy,
@@ -656,7 +658,7 @@ private fun RelaySettings() {
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 if (input.isNotEmpty()) {
                     TextButton(onClick = { input = ""; error = null }, enabled = !busy) {
-                        Text("Use public relays")
+                        Text(stringResource(R.string.use_public_relays))
                     }
                 }
             }
@@ -676,14 +678,14 @@ private fun RelaySettings() {
                             saved = it
                             core.relayWarning.value = null
                             show = false
-                        }.onFailure { error = Core.readableError(it) }
+                        }.onFailure { error = Core.readableError(context, it) }
                         busy = false
                     }
                 },
-            ) { Text("Save") }
+            ) { Text(stringResource(R.string.save)) }
         },
         dismissButton = {
-            TextButton(onClick = { show = false }, enabled = !busy) { Text("Cancel") }
+            TextButton(onClick = { show = false }, enabled = !busy) { Text(stringResource(R.string.cancel)) }
         },
     )
 }

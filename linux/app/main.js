@@ -5,6 +5,7 @@ import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk?version=4.0';
 import System from 'system';
 
+import {tr} from './i18n.js';
 import {ReplyWindow} from './reply.js';
 import {SeloWindow} from './window.js';
 
@@ -68,12 +69,12 @@ app.add_main_option(
     0,
     GLib.OptionFlags.NONE,
     GLib.OptionArg.NONE,
-    'Open on the pairing page',
+    tr('Open on the pairing page'),
     null
 );
 
 app.add_main_option('send', 0, GLib.OptionFlags.NONE, GLib.OptionArg.NONE,
-    'Choose a device for the selected files', null);
+    tr('Choose a device for the selected files'), null);
 
 app.connect('startup', () => {
     loadCssAndIcons();

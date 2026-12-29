@@ -19,7 +19,7 @@ extension Outbox {
             guard isFile,
                   let url = try await provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier) as? URL,
                   url.isFileURL, url.startAccessingSecurityScopedResource() else {
-                throw Problem("Couldn’t read this file. Try sharing it from Files.")
+                throw Problem(localized("Couldn’t read this file. Try sharing it from Files."))
             }
             defer { url.stopAccessingSecurityScopedResource() }
             try copy(url)
@@ -30,7 +30,7 @@ extension Outbox {
         try await withCheckedThrowingContinuation { (result: CheckedContinuation<Void, Error>) in
             provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, error in
                 do {
-                    guard let url else { throw error ?? Problem("Couldn’t read this file.") }
+                    guard let url else { throw error ?? Problem(localized("Couldn’t read this file.")) }
                     try self.copy(url, name: name)
                     result.resume()
                 } catch { result.resume(throwing: error) }

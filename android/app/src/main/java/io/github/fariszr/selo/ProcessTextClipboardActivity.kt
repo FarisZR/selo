@@ -14,7 +14,7 @@ class ProcessTextClipboardActivity : ComponentActivity() {
         val text = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString().orEmpty()
         val appContext = applicationContext
         val message = if (seloCore.cachedDevices().isEmpty()) {
-            "No paired devices"
+            R.string.no_paired_devices
         } else {
             ClipboardSync.sendSelection(
                 this,
@@ -24,7 +24,7 @@ class ProcessTextClipboardActivity : ComponentActivity() {
                     Handler(Looper.getMainLooper()).post {
                         Toast.makeText(
                             appContext,
-                            if (ok) "Clipboard sent" else "Could not send clipboard",
+                            if (ok) getString(R.string.clipboard_sent) else getString(R.string.could_not_send_clipboard),
                             Toast.LENGTH_SHORT,
                         ).show()
                     }
