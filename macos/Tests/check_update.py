@@ -11,6 +11,12 @@ import release
 
 
 def check(directory):
+    sparkle = MAC / "build/sparkle"
+    test = directory / "CheckUpdates"
+    subprocess.check_call(["swiftc", "-D", "SPARKLE", "-F", sparkle, "-Xlinker", "-rpath", "-Xlinker", sparkle,
+                           MAC / "App/Updates.swift", MAC / "Tests/CheckUpdates.swift", "-o", test])
+    subprocess.check_call([test])
+
     seed, public = subprocess.check_output(["swift", "-e", """
         import CryptoKit
         import Foundation
