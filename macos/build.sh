@@ -10,16 +10,19 @@ flags=(-whole-module-optimization -I build -L build -lselo_ffi
        -Xlinker -rpath -Xlinker @executable_path/../Frameworks)
 gui=()
 sign=(-fs -)
+if [[ $mode == distribution ]]; then
+    : "${DEVELOPER_ID:?Set the Developer ID Application identity}" "${TEAM_ID:?Set the Apple team ID}"
+    [[ $TEAM_ID =~ ^[A-Z0-9]{10}$ ]] || exit 1
+    sign=(-fs "$DEVELOPER_ID" --timestamp --options runtime)
+    ./sparkle.sh
+    key=$(build/sparkle/bin/generate_keys -p)
+    [[ $key =~ ^[A-Za-z0-9+/]{43}=$ ]] || { echo "Missing Sparkle public key." >&2; exit 1; }
+    gui+=(-F build/sparkle -framework Sparkle -D SPARKLE)
+fi
 case "$mode" in
-    distribution)
-        : "${DEVELOPER_ID:?Set the Developer ID Application identity}" "${TEAM_ID:?Set the Apple team ID}"
-        [[ $TEAM_ID =~ ^[A-Z0-9]{10}$ ]] || exit 1
+    universal|distribution)
         arches=(arm64 x86_64)
-        sign=(-fs "$DEVELOPER_ID" --timestamp --options runtime)
-        ./sparkle.sh
-        key=$(build/sparkle/bin/generate_keys -p)
-        [[ $key =~ ^[A-Za-z0-9+/]{43}=$ ]] || { echo "Missing Sparkle public key." >&2; exit 1; }
-        gui+=(-F build/sparkle -framework Sparkle -D SPARKLE)
+        unset SELO_NATIVE_BUILT
         ./native.sh release
         flags+=(-O)
         if [[ $arch == arm64 ]]; then other=x86_64; else other=aarch64; fi
@@ -33,7 +36,7 @@ case "$mode" in
     release) ./native.sh release; flags+=(-O) ;;
     debug) ./native.sh ;;
     screenshots) ./native.sh; app=build/Gallery.app; gui+=(-D SCREENSHOTS Tests/Gallery.swift) ;;
-    *) echo 'Usage: macos/build.sh [debug|release|screenshots|distribution]' >&2; exit 2 ;;
+    *) echo 'Usage: macos/build.sh [debug|release|screenshots|universal|distribution]' >&2; exit 2 ;;
 esac
 bundle="$app/Contents"
 rm -rf "$app"
@@ -46,8 +49,8 @@ if [[ $mode == screenshots ]]; then
     for name in CFBundleDocumentTypes CFBundleURLTypes NSServices; do plutil -remove "$name" "$info"; done
 fi
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' ../Cargo.toml)
-plutil -insert CFBundleShortVersionString -string "$version" "$info"
-plutil -insert CFBundleVersion -string "$version" "$info"
+plutil -insert CFBundleShortVersionString -string "${version%%[-+]*}" "$info"
+plutil -insert CFBundleVersion -string "${version%%[-+]*}" "$info"
 echo 'let signingRequirement = ""' > build/Signing.swift
 if [[ $mode == distribution ]]; then
     echo "let signingRequirement = \"anchor apple generic and certificate leaf[subject.OU] = \\\"$TEAM_ID\\\" and \"" > build/Signing.swift
@@ -86,7 +89,7 @@ compile() {
     local slices=()
     for cpu in "${arches[@]}"; do
         swiftc "${flags[@]}" -target "$cpu-apple-macosx14.0" build/SeloEngine.swift Events.swift \
-            AgentAPI.swift XPC.swift build/Signing.swift "$@" -o "build/$cpu.bin"
+            AgentAPI.swift Peer.swift XPC.swift build/Signing.swift "$@" -o "build/$cpu.bin"
         slices+=("build/$cpu.bin")
     done
     lipo -create "${slices[@]}" -output "$dest"
@@ -103,8 +106,16 @@ fi
 compile "$bundle/MacOS/Selo" ${gui[@]+"${gui[@]}"} App/*.swift ../locales/Strings.swift
 codesign "${sign[@]}" --entitlements Selo.entitlements "$app"
 codesign --verify --deep --strict "$app"
+if [[ $mode == debug || $mode == universal ]]; then
+    swiftc -target "$arch-apple-macosx14.0" Peer.swift build/Signing.swift Tests/CheckPeers.swift -o build/CheckPeers
+    build/CheckPeers "$app"
+fi
 if [[ $mode == distribution ]]; then
     codesign -dv "$app" 2>&1 | grep -Fx "TeamIdentifier=$TEAM_ID"
-    lipo -verify_arch arm64 x86_64 "$bundle/Frameworks/libselo_ffi.dylib"
+fi
+if [[ ${#arches[@]} == 2 ]]; then
+    for binary in MacOS/Selo Helpers/selo Helpers/selo-agent Frameworks/libselo_ffi.dylib; do
+        lipo "$bundle/$binary" -verify_arch arm64 x86_64
+    done
 fi
 echo "$app"

@@ -1,7 +1,5 @@
 import Foundation
 
-let serviceName = "io.github.fariszr.Selo.agent"
-
 @objc protocol AgentProtocol {
     func request(_ data: Data, reply: @escaping (Data?, String?) -> Void)
 }
@@ -18,17 +16,11 @@ private final class Observer: NSObject, ObserverProtocol {
     }
 }
 
-// The build embeds the signing team's requirement in all three binaries.
-func requirement(_ identifiers: [String]) -> String {
-    let ids = identifiers.map { "identifier \"\($0)\"" }.joined(separator: " or ")
-    return signingRequirement + "(" + ids + ")"
-}
-
 final class AgentConnection: @unchecked Sendable {
     private let connection = NSXPCConnection(machServiceName: serviceName, options: [])
 
     init(events: @escaping (Event) -> Void, disconnected: @escaping () -> Void = {}) {
-        connection.setCodeSigningRequirement(requirement([serviceName]))
+        connection.setCodeSigningRequirement(agentRequirement())
         connection.remoteObjectInterface = NSXPCInterface(with: AgentProtocol.self)
         connection.exportedInterface = NSXPCInterface(with: ObserverProtocol.self)
         connection.exportedObject = Observer(events)

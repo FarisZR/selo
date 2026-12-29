@@ -24,7 +24,7 @@ final class Agent: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
     static func main() {
         let service = Agent()
         let listener = NSXPCListener(machServiceName: serviceName)
-        listener.setConnectionCodeSigningRequirement(requirement(["io.github.fariszr.Selo", "io.github.fariszr.Selo.cli"]))
+        listener.setConnectionCodeSigningRequirement(clientRequirement())
         listener.delegate = service
         do {
             service.engine = try Selo.start(

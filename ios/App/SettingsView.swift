@@ -232,7 +232,11 @@ struct GuideView: View {
                 }
             }
             Section("Sending") {
-                Label("Tap a device to choose files. You can also choose Selo in the share sheet.", systemImage: "square.and.arrow.up")
+                if Storage.privateStorage {
+                    Label("Tap a device to send files.", systemImage: "doc")
+                } else {
+                    Label("Tap a device to choose files. You can also choose Selo in the share sheet.", systemImage: "square.and.arrow.up")
+                }
                 Label("For quick access, add Send clipboard to Control Center using a Shortcut.", systemImage: "doc.on.clipboard")
             }
             Section("Receiving") {

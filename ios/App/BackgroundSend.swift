@@ -5,14 +5,18 @@ import Foundation
 // offline jobs to the durable queue instead of keeping a Live Activity open.
 @MainActor
 final class BackgroundSend {
-    static let identifier = Bundle.main.bundleIdentifier! + ".transfer.send"
+    private static var identifier: String? {
+        let prefix = Bundle.main.bundleIdentifier! + ".transfer."
+        return Storage.tasks.contains(prefix + "*") ? prefix + "send" : nil
+    }
     private var task: BGContinuedProcessingTask?
     private var ids: Set<String> = []
     private var submitted = false
     var running: Bool { task != nil }
 
     func register() {
-        BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.identifier, using: .main) { task in
+        guard let identifier = Self.identifier else { return }
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: .main) { task in
             Task { @MainActor in
                 guard let job = task as? BGContinuedProcessingTask, !self.ids.isEmpty else {
                     task.setTaskCompleted(success: false)
@@ -31,11 +35,12 @@ final class BackgroundSend {
     }
 
     func track(_ transfers: [Transfer], new: [String]) {
+        guard let identifier = Self.identifier else { return }
         let files = transfers.filter { new.contains($0.id) && !$0.finished }
         guard !files.isEmpty else { return }
         ids.formUnion(files.map(\.id))
         if !submitted {
-            let request = BGContinuedProcessingTaskRequest(identifier: Self.identifier, title: localized("Sending files"),
+            let request = BGContinuedProcessingTaskRequest(identifier: identifier, title: localized("Sending files"),
                                                            subtitle: files.first?.title ?? localized("Preparing"))
             request.strategy = .fail
             do {

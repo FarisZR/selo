@@ -17,6 +17,16 @@ def stable(version, *assets, **flags):
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_zip_and_signed_build_can_share_a_release(self):
+        releases = [stable("v1.0.0", "Selo-macOS.zip", "SHA256SUMS")]
+        self.assertFalse(release.validate_release("v1.0.0", releases))
+
+    def test_package_rejects_bad_versions_before_building(self):
+        for args in [[], ["v1.2.3"], ["1.2"], ["1.2.3-rc1"], ["1.2.3", "extra"]]:
+            with self.subTest(args=args):
+                result = subprocess.run([MAC / "package.sh", *args], capture_output=True)
+                self.assertEqual(result.returncode, 2)
+
     def test_stable_channel_skips_newer_linux_only_versions(self):
         releases = [stable("v1.10.0", "selo-cli-linux-arm64.tar.gz"), stable("v1.9.0")]
         self.assertFalse(release.validate_release("v1.9.0", releases))

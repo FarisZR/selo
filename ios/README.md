@@ -1,7 +1,42 @@
 # Selo for iPhone and iPad
 
-Requires iOS or iPadOS 26. The SwiftUI app and Share extension use the same
-Rust engine as Android and Linux, through generated UniFFI bindings.
+Requires iOS or iPadOS 26 or later. Open Selo on the receiving device and
+leave it visible while files arrive.
+
+## Sideload with AltStore Classic
+
+1. Use a free Apple Account to install AltStore Classic with AltServer on a
+   [Mac](https://faq.altstore.io/altstore-classic/how-to-install-altstore-macos)
+   or [Windows PC](https://faq.altstore.io/altstore-classic/how-to-install-altstore-windows).
+   Follow the guide to trust your profile and enable Developer Mode.
+2. Save `Selo-iOS.ipa` from [GitHub Releases](https://github.com/FarisZR/selo/releases/latest)
+   to Files on your iPhone or iPad. Leave AltServer running on the same Wi-Fi
+   or connect by USB.
+3. In AltStore, tap **My Apps → +** and select the IPA. AltStore signs and
+   installs Selo. Open Selo and choose **Add device** to pair.
+4. With a free account, [refresh the apps](https://faq.altstore.io/altstore-classic/your-altstore)
+   before they expire in seven days. Use **My Apps → Refresh All** with
+   AltServer connected if automatic refresh hasn't run.
+
+This download keeps your pairings and queue in the app. It omits the Share
+extension, which needs a shared App Group. Choose files or photos inside Selo.
+To update, install the new IPA with the same account without deleting Selo.
+
+## Build the sideloadable IPA
+
+To build a branch on GitHub, choose **Actions → Apple packages → Run workflow**
+and unpack the `selo-ios` artifact to get `Selo-iOS.ipa`.
+
+On a Mac with Xcode 26, XcodeGen and stable Rust, run these commands from the
+repository root. Replace the example version and build number as needed.
+
+```sh
+rustup target add aarch64-apple-ios
+./ios/package.sh 0.10.0 1
+```
+
+This writes the unsigned device build to `dist/Selo-iOS.ipa`. To include the
+Share extension, [build both targets in Xcode](#run-on-a-device).
 
 ## Run on a simulator
 
@@ -61,7 +96,8 @@ simulator builds can run with private storage when groups are unavailable.
   A code accepts one transfer and expires after ten minutes.
 - Tap a device or **All devices** to pick files. The menu also sends photos,
   videos, text and clipboard contents, and lets you ring a paired Android
-  device to find it. From other apps choose **Share → Selo**.
+  device to find it.
+- If you built the Share extension, choose **Share → Selo** from other apps.
   If no device is paired yet, save the items and select a recipient in Selo
   after pairing.
 - Received files appear in **Files → On My iPhone → Selo** (or **On My iPad**).

@@ -1,0 +1,13 @@
+include: project.yml
+name: SeloSideload
+targets:
+  Selo:
+    # A personal signing team does not need to provision an App Group.
+    dependencies:REPLACE: []
+    settings:
+      CODE_SIGNING_ALLOWED: NO
+      CODE_SIGN_ENTITLEMENTS: ""
+    info:
+      path: build/SideloadInfo.plist
+      properties:
+        SeloPrivateStorage: true

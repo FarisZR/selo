@@ -68,9 +68,9 @@ final class Client: ObservableObject {
         Task {
             do {
                 let defaults = UserDefaults.standard
-                let version = buildVersion
+                // Ad hoc peers must reconnect to the new binaries even on a same-version rebuild.
+                let version = signingRequirement.isEmpty ? clientRequirement() + agentRequirement() : buildVersion
                 if agent.status == .enabled, defaults.string(forKey: "agentVersion") != version {
-                    // Replace the running helper when Sparkle or Homebrew replaced the bundle.
                     try await agent.unregister()
                 }
                 if agent.status == .notRegistered { try agent.register() }

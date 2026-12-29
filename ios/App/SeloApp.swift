@@ -56,13 +56,15 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         if Gallery.configure(Client.shared) { return true }
         #endif
         alerts.install()
-        // A share can arrive while this process still owns the engine.
-        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil, { _, _, _, _, _ in
-            Task { @MainActor in
-                let client = Client.shared
-                if client.ready { await client.readShares() }
-            }
-        }, Storage.shareNotice, nil, .deliverImmediately)
+        if !Storage.privateStorage {
+            // A share can arrive while this process still owns the engine.
+            CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil, { _, _, _, _, _ in
+                Task { @MainActor in
+                    let client = Client.shared
+                    if client.ready { await client.readShares() }
+                }
+            }, Storage.shareNotice, nil, .deliverImmediately)
+        }
         Client.shared.sendTime.register()
         BGTaskScheduler.shared.register(forTaskWithIdentifier: Storage.retryID, using: .main) { task in
             Task { @MainActor in Client.shared.retry(task) }

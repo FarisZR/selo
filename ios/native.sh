@@ -16,7 +16,8 @@ case ${1:-simulator} in
 esac
 profile=${2:-debug}
 flags=(--locked)
-if [[ $profile = release ]]; then flags+=(--release); fi
+# UniFFI reads its metadata symbols from the device archive before Xcode links it.
+if [[ $profile = release ]]; then flags+=(--release --config 'profile.release.strip="debuginfo"'); fi
 build=${CARGO_TARGET_DIR:-target}
 if [[ $sdk != host ]]; then
   export IPHONEOS_DEPLOYMENT_TARGET=26.0

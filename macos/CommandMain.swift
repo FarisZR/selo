@@ -30,12 +30,10 @@ enum CommandMain {
         if ProcessInfo.processInfo.environment["SELO_NO_LAUNCH"] == "1" { return try probe() }
         if let remote = try? probe() { return remote }
         // Only the containing app can register the launch agent on first use.
-        let executable = (Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])).resolvingSymlinksInPath()
-        let app = executable.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        guard app.pathExtension == "app" else { throw Problem("Open Selo to start its background agent.") }
+        guard appURL.pathExtension == "app" else { throw Problem("Open Selo to start its background agent.") }
         let open = Process()
         open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        open.arguments = ["-gj", app.path]
+        open.arguments = ["-gj", appURL.path]
         try open.run()
         for _ in 0..<30 {
             Thread.sleep(forTimeInterval: 0.3)
