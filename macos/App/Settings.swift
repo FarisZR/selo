@@ -171,7 +171,8 @@ struct FeatureToggles: View {
         Label {
             VStack(alignment: .leading) {
                 Text(title)
-                if let device, !device.receives.contains(content) {
+                if let device,
+                   !(content == "clipboard" ? device.takesClipboard : device.receives.contains(content)) {
                     Text(localized("{0} doesn’t accept this right now", device.name)).font(.caption).foregroundStyle(.secondary)
                 }
             }

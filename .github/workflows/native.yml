@@ -96,7 +96,7 @@ jobs:
   macos:
     needs: changes
     if: fromJSON(needs.changes.outputs.checks).mac
-    runs-on: macos-latest
+    runs-on: ${{ github.event_name == 'pull_request' && 'macos-26-intel' || 'macos-latest' }}
     steps:
       - uses: actions/checkout@v4
       - name: Check Swift, scripts and release tests
@@ -105,12 +105,13 @@ jobs:
           for script in macos/*.sh; do bash -n "$script"; done
           swiftc -frontend -parse -D SPARKLE macos/*.swift macos/App/*.swift
       - uses: dtolnay/rust-toolchain@stable
-        if: fromJSON(needs.changes.outputs.checks).engine
       - uses: Swatinem/rust-cache@v2
-        if: fromJSON(needs.changes.outputs.checks).engine
         with: *test-cache
       - run: cargo test --locked -p selo-engine
         if: fromJSON(needs.changes.outputs.checks).engine
+      - name: Build the app, agent and CLI
+        run: macos/build.sh
+      - run: SELO_NATIVE_BUILT=1 macos/test.sh
 
   windows:
     needs: changes
@@ -221,7 +222,7 @@ jobs:
         with:
           shared-key: android-debug-play
       - uses: gradle/actions/setup-gradle@v4
-      - name: Build and lint the debug APK and Play bundle
+      - name: Build, test and lint Android and verify the Play bundle
         working-directory: android
         env:
           SELO_KEYSTORE_FILE: ${{ runner.temp }}/selo-ci.jks
@@ -235,7 +236,7 @@ jobs:
           keytool -genkeypair -keystore "$SELO_KEYSTORE_FILE" -alias "$SELO_KEY_ALIAS" \
             -storepass:env SELO_KEYSTORE_PASSWORD -keypass:env SELO_KEY_PASSWORD \
             -keyalg RSA -validity 365 -dname "CN=Selo CI"
-          ./gradlew -Pselo.abis=arm64-v8a assembleDebug lintDebug verifyPlayBundle lintPlay \
+          ./gradlew -Pselo.abis=arm64-v8a assembleDebug testDebugUnitTest lintDebug verifyPlayBundle lintPlay \
             ${{ steps.jni.outputs.cache-hit == 'true' && '-x buildNativeDebug -x buildNativeRelease' || '' }}
           jarsigner -verify -strict -keystore "$SELO_KEYSTORE_FILE" -storepass:env SELO_KEYSTORE_PASSWORD \
             app/build/outputs/bundle/play/app-play.aab "$SELO_KEY_ALIAS"

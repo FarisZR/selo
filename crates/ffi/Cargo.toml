@@ -22,6 +22,7 @@ bindgen = ["uniffi/cli"]
 [dependencies]
 selo-commands = { path = "../commands", features = ["swift"], optional = true }
 anyhow.workspace = true
+serde_json.workspace = true
 thiserror = "2"
 tokio.workspace = true
 tracing.workspace = true

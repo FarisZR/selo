@@ -20,6 +20,8 @@ const TTL_SECS: u32 = 3 * 24 * 3600;
 /// was found by then.
 const CALL_TTL_SECS: u32 = 60;
 const RECORD_SIZE: u32 = 4096;
+/// Leave room for the header, last-record delimiter and authentication tag.
+pub(crate) const MAX_PLAINTEXT: usize = RECORD_SIZE as usize - 86 - 1 - 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Urgency {
@@ -146,6 +148,7 @@ pub(crate) fn target_for_test(url: String) -> WakeTarget {
     use p256::elliptic_curve::sec1::ToSec1Point;
     let public = p256::SecretKey::from_slice(&[7; 32]).unwrap().public_key();
     WakeTarget {
+        inline: true,
         url,
         p256dh: B64.encode(public.to_sec1_point(false).as_bytes()),
         auth: B64.encode(&[9; 16]),
@@ -220,6 +223,7 @@ mod tests {
         let public = secret.public_key().to_sec1_point(false);
         let auth = [9u8; 16];
         let target = WakeTarget {
+            inline: true,
             url: "https://push.example/x".into(),
             p256dh: B64.encode(public.as_bytes()),
             auth: B64.encode(&auth),
@@ -258,6 +262,7 @@ mod tests {
     async fn each_topic_has_its_own_header() {
         let secret = p256::SecretKey::from_slice(&[7u8; 32]).unwrap();
         let target = WakeTarget {
+            inline: true,
             url: "https://push.example/x".into(),
             p256dh: B64.encode(secret.public_key().to_sec1_point(false).as_bytes()),
             auth: B64.encode(&[9u8; 16]),
@@ -301,6 +306,7 @@ mod tests {
     #[test]
     fn vapid_header_verifies() {
         let target = WakeTarget {
+            inline: true,
             url: "https://push.example/x/y".into(),
             p256dh: String::new(),
             auth: String::new(),

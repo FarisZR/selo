@@ -200,8 +200,8 @@ On Google Play, tap the ringing notification to open the controls or tap
 **Stop** directly on the notification.
 
 If the phone is asleep, Selo wakes it through push. A wake-up older than two
-minutes is ignored so an offline phone does not ring hours later; clocks on the
-two devices need to stay within two minutes of each other. Do Not Disturb in
+minutes is ignored so an offline phone does not ring hours later. Ringing over
+a live connection works even if the device clocks differ. Do Not Disturb in
 total silence, or with alarms blocked, keeps the phone silent and reports that
 back.
 
@@ -528,6 +528,15 @@ cd android
 
 See [Google Play releases](docs/google-play.md) for signing, bundle checks,
 listing assets and reviewer instructions.
+
+## Building your own client
+
+Every client lists what it can receive. An e-ink reader can exchange just
+reading progress. A laptop can add files and clipboard updates to the same
+list. The [client guide](docs/extending.md) shows how to define a capability
+and send your own bytes with Rust, Kotlin or Swift. Try the
+[reading progress example](crates/engine/examples/reading_progress.rs)
+or read the [capability audit](docs/extension-audit.md).
 
 ## Testing the clients
 

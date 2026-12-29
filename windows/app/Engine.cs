@@ -20,7 +20,9 @@ record Peer(string Id, string Name, string Kind, bool Connected, Features Share,
         : Tr(Battery.Charging ? "Connected, battery {0}%, charging" : "Connected, battery {0}%", Battery.Percent));
     public string SendLabel => Tr("Send to {0}", Name);
     public bool Ringing => Ring?.On == true;
-    public bool CanRing => Ringing || Receives.Contains("ring");
+    public bool CanRing => Receives.Contains("ring");
+    public bool CanReceiveDraft => Receives.Contains("file") || Receives.Contains("text");
+    public bool CanReceiveClipboard => Receives.Contains("clipboard") || Receives.Contains("clipboard_image");
     public string RingAction => Ringing ? Tr("Stop ringing") : Tr("Ring");
     public string Icon => Kind switch { "phone" => "\uE8EA", "tablet" => "\uE70A", "laptop" => "\uE7F8", _ => "\uE7F4" };
 }

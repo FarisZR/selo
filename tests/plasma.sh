@@ -25,6 +25,24 @@ copy() {
     printf '%s' "$1" | xclip -selection clipboard
     sleep .3
 }
+copy 'No recipients'
+# A private second daemon supplies a genuine clipboard declaration.
+python3 -B - "$1" <<'PYTHON'
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, "tests")
+import cli
+
+cli.BINARY = Path(sys.argv[1]).resolve()
+with tempfile.TemporaryDirectory() as root:
+    with cli.device(Path(root), "Phone") as (_, env):
+        with cli.process(cli.BINARY, "pair", env=env) as invite:
+            subprocess.run([cli.BINARY, "pair", cli.link(invite)], check=True, timeout=30)
+            assert invite.wait(timeout=30) == 0
+PYTHON
 copy 'selo://pair/test'
 copy 'selo://receive/test'
 copy 'From Plasma'

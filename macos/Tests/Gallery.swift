@@ -20,11 +20,16 @@ enum Gallery {
         await save(window, "welcome")
 
         let sharing = Features(clipboard: true, notifications: true, calls: true)
+        let receives = ["file", "text", "clipboard", "clipboard_image", "notification",
+                        "notification_dismiss", "call", "ringing", "battery"]
         client.devices = [
-            Device(id: "a", name: "Pixel 9", kind: .phone, connected: true, versionNote: "", share: sharing, receives: ["clipboard", "notification", "call"],
+            Device(id: "a", name: "Pixel 9", kind: .phone, connected: true, versionNote: "",
+                   share: sharing, receives: receives + ["ring", "notification_action"],
                    battery: Battery(percent: 84, charging: false)),
-            Device(id: "b", name: "Living room", kind: .desktop, connected: true, versionNote: "", share: sharing, receives: ["clipboard", "notification", "call"]),
-            Device(id: "c", name: "Tablet", kind: .tablet, connected: false, versionNote: "", share: sharing, receives: ["clipboard", "notification", "call"])
+            Device(id: "b", name: "Living room", kind: .desktop, connected: true, versionNote: "",
+                   share: sharing, receives: receives),
+            Device(id: "c", name: "Tablet", kind: .tablet, connected: false, versionNote: "",
+                   share: sharing, receives: receives)
         ]
         client.transfers = [
             transfer("Coastline.mov", device: client.devices[0], size: 254_000_000, progress: 0.62),
