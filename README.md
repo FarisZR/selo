@@ -1,6 +1,8 @@
 # Selo translation review
 
 Choose a language to see its native screenshots. The comparison tables include every message, including error and notification text.
+[Arabic pairing](ar/pairing.md) · [German forms of address](de/address.md)
+
 
 | Language | All strings |
 |---|---|
