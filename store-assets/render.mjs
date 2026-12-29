@@ -45,7 +45,7 @@ const style = `<style>
     .reply img { width: 155%; position: absolute; left: -2%; bottom: 0; }
     body.clipboard .android { width: 760px; object-position: 50% 33.333%; }
     .quote {
-        right: auto; bottom: 446px; height: 362px; width: 880px; border-radius: 44px;
+        right: auto; bottom: 462px; height: 362px; width: 880px; border-radius: 44px;
         background: #edf5ff; display: flex; align-items: center; justify-content: center; gap: 30px;
         text-align: left; color: #102343; font-size: 66px; letter-spacing: -.03em;
         font-weight: 720; line-height: 1.12;

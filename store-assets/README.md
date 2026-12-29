@@ -46,6 +46,8 @@ Android sharing dialog with a reply on Windows from the
 [website’s desktop capture](../web/static/call.webp).
 
 When refreshing screenshots, use demo devices and keep pairing codes and
-personal information out of view. Capture at 1080 × 2400 on the phone and
+personal information out of view. On both devices, turn on dark theme and
+choose **Blue** under **Wallpaper & style → Home screen → Colors → Other colors**.
+Capture at 1080 × 2400 on the phone and
 2560 × 1600 on the tablet. Check that the battery detail still points at the
 right row and the insets leave the relevant controls visible before committing.
