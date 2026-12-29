@@ -7,7 +7,7 @@
     <meta name="description" content="Send files to a sleeping laptop, transfer between mobile data and Wi-Fi without cloud storage, or send to a computer without installing an app using Selo.">
     <meta property="og:type" content="article">
     <meta property="og:title" content="Send files to an offline device or across networks · Selo">
-    <meta property="og:description" content="How Selo queues transfers for sleeping laptops, connects across different Wi-Fi and mobile networks without cloud storage, and wakes Android phones with zero idle battery drain.">
+    <meta property="og:description" content="How Selo queues transfers for sleeping laptops, connects across different Wi-Fi and mobile networks without cloud storage, and wakes sleeping Android phones.">
     <meta property="og:url" content="https://getselo.app/offline-transfers/">
     <meta property="og:image" content="https://getselo.app/og-share-2.jpg">
     <meta property="og:image:width" content="1200">
@@ -76,10 +76,12 @@
 
         <h2>Working across different Wi-Fi and mobile networks</h2>
         <p>On the same Wi-Fi, Selo sends files straight across your local network without needing the internet. When your phone is on 5G or your laptop is on another network, Selo uses iroh peer-to-peer discovery to establish a direct, end-to-end encrypted connection between them.</p>
-        <p>If a strict firewall or corporate network blocks direct peer-to-peer connections, Selo falls back to an end-to-end encrypted relay (which is slower than a direct link). The relay cannot read your files or their names, and you can configure your own relay server in settings on every platform.</p>
+        <p>If a strict firewall or corporate network blocks direct peer-to-peer connections, Selo falls back to an end-to-end encrypted relay (which is slower than a direct link). The relay can see connection details such as IP addresses, timing and how much data passes through. It can’t read your files or their names, and it doesn’t keep a copy. <a class="link" href="https://docs.iroh.computer/about/faq" target="_blank" rel="noopener">Read about iroh relays</a>.</p>
+        <p>To use your own relay, look for <strong>Relay</strong> in Windows settings, <strong>Relay server</strong> in Android, iOS and macOS settings, or Linux preferences. The other device can still use its own relay.</p>
 
         <h2>Waking an Android phone without draining battery</h2>
-        <p>When nothing is being transferred, Selo runs no background process, socket, or timer on Android. When your Linux, Windows, Mac, or iPhone device sends a file or rings your Android phone, it sends a Web Push wake-up straight to Android’s push service, which wakes Selo only for the duration of the transfer.</p>
+        <p>By default, Selo keeps your Android phone connected to your other devices on Wi-Fi. On mobile data it closes idle connections. If the phone is asleep or disconnected, the sending device wakes it with an encrypted push message and the transfer starts.</p>
+        <p>To save more battery, choose <strong>Battery saver</strong> under <strong>Settings</strong>, then <strong>Background connection</strong>. Selo then connects only when you open it, send something or receive a wake-up, so transfers can take longer to start.</p>
 
         <h2>Sending to a computer without Selo installed</h2>
         <p>If you need to send a file to a borrowed or work computer that doesn’t have Selo installed, open <a class="link" href="/#receive">getselo.app/#receive</a> in its browser and scan the one-time QR code (or paste the link) from Selo. Files arrive end-to-end encrypted in the browser’s WebAssembly receiver without pairing the computer. Browser transfers always pass through an encrypted iroh relay, so both devices need internet access.</p>
@@ -95,6 +97,7 @@
 
     <footer class="wrap closing">
         <a class="brand" href="/"><img loading="lazy" src="/selo.svg" width="36" height="36" alt="">Selo</a>
+        <a href="/vs/pushbullet/">Selo vs Pushbullet</a>
         <a href="/vs/localsend/">Selo vs LocalSend</a>
         <a href="/vs/kde-connect/">Selo vs KDE Connect</a>
         <a href="/#receive">Receive files</a>

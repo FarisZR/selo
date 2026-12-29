@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#ffffff">
-    <meta name="description" content="Selo vs KDE Connect and GSConnect compared: cross-network transfers, zero-battery Android idle via Web Push, macOS and iPhone support, and where KDE Connect wins.">
+    <meta name="description" content="Selo vs KDE Connect and GSConnect compared: cross-network transfers, interrupted and offline transfers, macOS and iPhone support, and where KDE Connect wins.">
     <meta property="og:type" content="article">
     <meta property="og:title" content="Selo vs KDE Connect · Phone and desktop sync compared">
     <meta property="og:description" content="Compare Selo with KDE Connect and GSConnect for file transfers, shared clipboard, Android notifications, call alerts, and cross-network reliability.">
@@ -63,7 +63,7 @@
     <main id="main" class="wrap doc-main">
         <p class="eyebrow">Comparison · Updated December 29, 2026</p>
         <h1>Selo vs KDE Connect</h1>
-        <p class="lead">Pick <strong>Selo</strong> if you want native GNOME, KDE Plasma, Windows, Mac, Android, and iPhone file transfers, shared clipboard, and Android notifications that also work across different networks and keep Android idle at zero battery cost. Pick <strong>KDE Connect</strong> (with GSConnect on GNOME) if you want remote touchpad/keyboard input, media controls, custom shell commands, and mature Play Store / F-Droid packages on local Wi-Fi.</p>
+        <p class="lead">Pick <strong>Selo</strong> if you want native GNOME, KDE Plasma, Windows, Mac, Android, and iPhone file transfers, shared clipboard, and Android notifications that also work across different networks. Pick <strong>KDE Connect</strong> (with GSConnect on GNOME) if you want remote touchpad/keyboard input, media controls, custom shell commands, and mature Play Store / F-Droid packages on local Wi-Fi.</p>
 
         <h2>Side-by-side comparison</h2>
         <div class="table-wrap">
@@ -87,8 +87,8 @@
                         <td>Local Wi-Fi only (remote use requires setting up your own VPN such as Tailscale)</td>
                     </tr>
                     <tr>
-                        <td><strong>Android idle battery</strong></td>
-                        <td>No persistent background process or socket; woken on demand via Web Push</td>
+                        <td><strong>Android in the background</strong></td>
+                        <td>Stays connected on Wi-Fi by default. Battery saver mode stops the background connection and uses push wake-ups instead</td>
                         <td>Maintains persistent background service and local network connection</td>
                     </tr>
                     <tr>
@@ -126,8 +126,8 @@
         </div>
 
         <h2>Why people look for a KDE Connect alternative</h2>
-        <p>KDE Connect is great on home Wi-Fi, especially on KDE Plasma, but three daily frustrations push people to look elsewhere: transfers stop working the moment your phone switches to mobile data or a work VLAN, large transfers don’t resume or wait for a sleeping laptop, and keeping an always-on socket active on Android uses battery even when nothing is happening.</p>
-        <p>Selo solves those three specifically. Nothing runs on Android while idle; a paired device wakes your phone with a direct Web Push message only when sending. Transfers work on local Wi-Fi without the internet and continue across different networks automatically.</p>
+        <p>KDE Connect is great on home Wi-Fi, especially on KDE Plasma, but three daily frustrations push people to look elsewhere: transfers stop working the moment your phone switches to mobile data or a work VLAN, large transfers don’t resume or wait for a sleeping laptop, and a background connection on Android uses battery even when nothing is happening.</p>
+        <p>Selo addresses all three. Transfers work across different networks, and on the same Wi-Fi they don’t need the internet. They resume where they stopped and wait for a sleeping device. On Android, Battery saver mode stops the background connection, and your other devices wake the phone with a push message instead.</p>
 
         <h2>When KDE Connect is the better choice</h2>
         <ul>
@@ -147,6 +147,7 @@
 
     <footer class="wrap closing">
         <a class="brand" href="/"><img loading="lazy" src="/selo.svg" width="36" height="36" alt="">Selo</a>
+        <a href="/vs/pushbullet/">Selo vs Pushbullet</a>
         <a href="/vs/localsend/">Selo vs LocalSend</a>
         <a href="/offline-transfers/">Offline &amp; remote transfers</a>
         <a href="/#receive">Receive files</a>

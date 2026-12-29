@@ -11,17 +11,29 @@ Note on disambiguation: Selo at getselo.app (source: https://github.com/FarisZR/
 - **Platforms:**
   - Windows 10 or 11 (x64 EXE installer, system tray, File Explorer "Send to" menu)
   - Linux desktops and servers (Homebrew cask for the daemon, Flatpak app with native GNOME 48+ quick settings/Files and KDE Plasma 6.4+ system tray/Dolphin integration)
-  - Android 11+ (APK download; Google Play coming soon; zero-battery idle using Web Push wake-ups)
+  - Android 11+ (APK download; Google Play coming soon; stays connected on Wi-Fi by default, with a battery saver mode that uses push wake-ups instead)
   - macOS 14+ (Beta — menu bar app and Finder Services integration)
   - iPhone & iPad, iOS/iPadOS 26+ (Beta — sideload via IPA; Share sheet sending)
   - Browser receiver (https://getselo.app/#receive — zero-install one-time encrypted file receiver in any modern browser)
 - **Networking & privacy:** Direct, end-to-end encrypted peer-to-peer transfers using iroh discovery. Works on local Wi-Fi without internet, and across different Wi-Fi or mobile networks automatically. If a network blocks direct connections, an end-to-end encrypted relay passes data along at slower speed (or use your own relay).
 - **Reliability:** Interrupted transfers resume where they stopped. Transfers sent to an offline or sleeping device wait in a persistent queue and deliver automatically when it comes back online.
 
+## Selo compared with Pushbullet and AirDroid
+
+Competitor plans checked December 29, 2026 on pushbullet.com/pro, docs.pushbullet.com and airdroid.com/pricing/airdroid-personal.
+
+- **Price:** Selo is free with every feature included. Pushbullet has a limited free plan and Pro at $39.99 a year. AirDroid Personal has a limited free plan and a paid plan at $29.99 a year.
+- **File size:** Selo sets no limit. Pushbullet allows 25 MB per file free and 1 GB with Pro. AirDroid allows 30 MB per file free and 1 GB paid over a remote connection.
+- **End-to-end encryption:** Always on in Selo, including files. Optional in Pushbullet, for notification mirroring, universal copy and paste, and SMS. AirDroid's plan page lists SSL encryption.
+- **How files travel:** Selo sends them directly between devices, or through an encrypted relay if a network blocks that. Pushbullet uploads each file to its servers first.
+- **Shared clipboard and notification actions:** Free in Selo. Part of Pushbullet Pro.
+- **Account:** Not needed for Selo. Pushbullet and AirDroid need one.
+
 ## Pages
 
 - [Homepage & browser receiver](https://getselo.app/): Overview, native desktop integrations, downloads, FAQ, and one-time browser receiver (`#receive`).
 - [Selo vs LocalSend](https://getselo.app/vs/localsend/): Honest comparison covering cross-network transfers, offline queues, clipboard sync, notifications, and where LocalSend is better today.
-- [Selo vs KDE Connect](https://getselo.app/vs/kde-connect/): Honest comparison covering cross-network support, Android idle battery, macOS/iPhone support, and where KDE Connect is better today.
+- [Selo vs Pushbullet](https://getselo.app/vs/pushbullet/): Price, file size limits, end-to-end encryption, direct transfers, clipboard and notifications, and where Pushbullet is better.
+- [Selo vs KDE Connect](https://getselo.app/vs/kde-connect/): Honest comparison covering cross-network support, Android background connections, macOS/iPhone support, and where KDE Connect is better today.
 - [Send files across networks or to an offline device](https://getselo.app/offline-transfers/): How Selo handles sleeping laptops, different Wi-Fi/mobile networks, Web Push wake-ups, and one-time browser transfers.
 - [Source code & releases on GitHub](https://github.com/FarisZR/selo): Full Rust engine, Android, iOS, macOS, Windows, Linux, and web receiver source under MIT.

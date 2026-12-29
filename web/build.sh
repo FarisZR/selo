@@ -16,7 +16,7 @@ cp -R web/static/. "$out/"
 # Give each build matching URLs, including the receiver's lazy imports.
 cd "$out"
 version=$(cksum index.html font.css style.css downloads.js app.js worker.js selo_web.js selo_web_bg.wasm | cksum | cut -d' ' -f1)
-for file in index.html 404.html vs/localsend/index.html vs/kde-connect/index.html offline-transfers/index.html app.js worker.js selo_web.js; do
+for file in index.html 404.html vs/pushbullet/index.html vs/localsend/index.html vs/kde-connect/index.html offline-transfers/index.html app.js worker.js selo_web.js; do
     [ -f "$file" ] || continue
     sed -E "s/((font|style)\.css|(downloads|app|worker|selo_web)\.js|selo_web_bg\.wasm)(['\"])/\1?v=$version\4/g" \
         "$file" > "$file.tmp"

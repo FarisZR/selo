@@ -1149,6 +1149,14 @@ summary:hover { color: var(--blue); }
 #questions details p { padding: 0 24px 24px 0; }
 details a.link, .platform a { display: inline; font-weight: inherit; text-decoration: underline; text-underline-offset: .18em; }
 
+#compare { padding-block: var(--space) 0; }
+#compare .table-wrap { margin-top: 32px; }
+#compare table { min-width: 720px; table-layout: fixed; }
+#compare tbody th { color: var(--ink); font-weight: 600; }
+#compare td:nth-child(2) { color: var(--ink); font-weight: 560; }
+.source .link, .table-wrap + .source .link { display: inline; min-height: 0; }
+.table-wrap + .source { font-size: .98rem; margin-top: 16px; }
+
 /* Installation guides */
 #get { padding-block: var(--space); }
 .platforms { margin-top: 40px; }
@@ -1225,11 +1233,11 @@ footer .brand { margin-right: auto; font-size: 1.5rem; }
 .doc-main li + li { margin-top: 10px; }
 .doc-main a.link { display: inline; min-height: 0; }
 .table-wrap { overflow-x: auto; margin-top: 18px; border: 1px solid var(--edge); border-radius: 16px; }
-.doc-main table { width: 100%; border-collapse: collapse; font-size: 1rem; line-height: 1.48; text-align: left; }
-.doc-main th, .doc-main td { padding: 14px 18px; border-bottom: 1px solid var(--edge); vertical-align: top; }
-.doc-main thead th { background: #f2f6fc; color: var(--ink); font-weight: 620; }
-.doc-main tbody tr:last-child td { border-bottom: 0; }
-.doc-main td { color: var(--text); }
+.table-wrap table { width: 100%; border-collapse: collapse; font-size: 1rem; line-height: 1.48; text-align: left; }
+.table-wrap :is(th, td) { padding: 14px 18px; border-bottom: 1px solid var(--edge); vertical-align: top; }
+.table-wrap thead :is(th, td) { background: #f2f6fc; color: var(--ink); font-weight: 620; }
+.table-wrap tbody tr:last-child :is(th, td) { border-bottom: 0; }
+.table-wrap td { color: var(--text); }
 .doc-cta {
     margin-top: clamp(40px, 6svh, 60px);
     padding: clamp(24px, 3.2vw, 36px);
@@ -1297,6 +1305,10 @@ footer .brand { margin-right: auto; font-size: 1.5rem; }
     #integration .lead { text-wrap: pretty; }
     #clients { text-align: left; align-items: stretch; }
     #clients .lead { max-width: none; margin-inline: 0; }
+    /* Keep the first competitor in view beside Selo. */
+    #compare table { min-width: 550px; font-size: .93rem; }
+    #compare :is(th, td) { padding: 12px 10px; }
+    #compare :is(th, td):first-child { width: 100px; }
     .desk {
         aspect-ratio: auto;
         display: grid;
