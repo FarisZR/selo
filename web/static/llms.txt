@@ -1,0 +1,27 @@
+# Selo
+
+> Selo (https://getselo.app/) is a free, MIT-licensed open-source app for sending files, sharing your clipboard, mirroring Android notifications and incoming call alerts, viewing battery levels, and ringing a lost Android phone across your own paired devices with end-to-end encryption.
+
+Note on disambiguation: Selo at getselo.app (source: https://github.com/FarisZR/selo) is an open-source peer-to-peer file transfer and device continuity application. It is unrelated to retail POS platforms (getselo.co), digital loyalty stamp card apps, industrial equipment (selo.com), or marketing automation tools (seloio.com).
+
+## Key facts
+
+- **Price:** Free ($0), open source under the MIT license. No accounts, no subscriptions, no cloud storage.
+- **Current release:** v0.9.0
+- **Platforms:**
+  - Windows 10 or 11 (x64 EXE installer, system tray, File Explorer "Send to" menu)
+  - Linux desktops and servers (Homebrew cask for the daemon, Flatpak app with native GNOME 48+ quick settings/Files and KDE Plasma 6.4+ system tray/Dolphin integration)
+  - Android 11+ (APK download; Google Play coming soon; zero-battery idle using Web Push wake-ups)
+  - macOS 14+ (Beta — menu bar app and Finder Services integration)
+  - iPhone & iPad, iOS/iPadOS 26+ (Beta — sideload via IPA; Share sheet sending)
+  - Browser receiver (https://getselo.app/#receive — zero-install one-time encrypted file receiver in any modern browser)
+- **Networking & privacy:** Direct, end-to-end encrypted peer-to-peer transfers using iroh discovery. Works on local Wi-Fi without internet, and across different Wi-Fi or mobile networks automatically. If a network blocks direct connections, an end-to-end encrypted relay passes data along at slower speed (or use your own relay).
+- **Reliability:** Interrupted transfers resume where they stopped. Transfers sent to an offline or sleeping device wait in a persistent queue and deliver automatically when it comes back online.
+
+## Pages
+
+- [Homepage & browser receiver](https://getselo.app/): Overview, native desktop integrations, downloads, FAQ, and one-time browser receiver (`#receive`).
+- [Selo vs LocalSend](https://getselo.app/vs/localsend/): Honest comparison covering cross-network transfers, offline queues, clipboard sync, notifications, and where LocalSend is better today.
+- [Selo vs KDE Connect](https://getselo.app/vs/kde-connect/): Honest comparison covering cross-network support, Android idle battery, macOS/iPhone support, and where KDE Connect is better today.
+- [Send files across networks or to an offline device](https://getselo.app/offline-transfers/): How Selo handles sleeping laptops, different Wi-Fi/mobile networks, Web Push wake-ups, and one-time browser transfers.
+- [Source code & releases on GitHub](https://github.com/FarisZR/selo): Full Rust engine, Android, iOS, macOS, Windows, Linux, and web receiver source under MIT.

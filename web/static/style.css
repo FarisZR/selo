@@ -1210,8 +1210,40 @@ details a.link, .platform a { display: inline; font-weight: inherit; text-decora
     overflow-wrap: anywhere;
 }
 .commands code { display: block; padding-left: 2ch; text-indent: -2ch; }
-footer { gap: 30px; padding-block: 25px; border-top: 1px solid var(--edge); }
+footer { gap: 24px; flex-wrap: wrap; padding-block: 25px; border-top: 1px solid var(--edge); }
 footer .brand { margin-right: auto; font-size: 1.5rem; }
+
+/* Standalone comparison, guide, and 404 pages */
+.doc-page { background: white; }
+.doc-main { max-width: 860px; padding-block: clamp(32px, 5svh, 64px) var(--space); }
+.doc-main .eyebrow { font-size: .95rem; font-weight: 560; color: var(--blue); margin-bottom: 12px; }
+.doc-main h1 { font-size: clamp(2.2rem, 4.2vw, 3.4rem); }
+.doc-main .lead { margin-top: 18px; max-width: 64ch; }
+.doc-main h2 { font-size: clamp(1.55rem, 2.5vw, 2.1rem); margin-top: clamp(36px, 5svh, 52px); margin-bottom: 14px; }
+.doc-main p + p { margin-top: 14px; }
+.doc-main ul, .doc-main ol { color: var(--text); font-size: 1.08rem; line-height: 1.55; padding-left: 1.35em; margin: 14px 0 0; }
+.doc-main li + li { margin-top: 10px; }
+.doc-main a.link { display: inline; min-height: 0; }
+.table-wrap { overflow-x: auto; margin-top: 18px; border: 1px solid var(--edge); border-radius: 16px; }
+.doc-main table { width: 100%; border-collapse: collapse; font-size: 1rem; line-height: 1.48; text-align: left; }
+.doc-main th, .doc-main td { padding: 14px 18px; border-bottom: 1px solid var(--edge); vertical-align: top; }
+.doc-main thead th { background: #f2f6fc; color: var(--ink); font-weight: 620; }
+.doc-main tbody tr:last-child td { border-bottom: 0; }
+.doc-main td { color: var(--text); }
+.doc-cta {
+    margin-top: clamp(40px, 6svh, 60px);
+    padding: clamp(24px, 3.2vw, 36px);
+    border-radius: 20px;
+    background: #f0f5fd;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px 32px;
+    flex-wrap: wrap;
+}
+.doc-cta p { font-size: 1.05rem; margin-top: 4px; }
+.not-found { padding-block: clamp(64px, 14svh, 140px); max-width: 640px; }
+.doc-actions { display: flex; align-items: center; gap: 20px; margin-top: 28px; flex-wrap: wrap; }
 
 @keyframes rotate { to { transform: rotate(360deg); } }
 @keyframes enter { from { opacity: 0; transform: translateY(8px); } }

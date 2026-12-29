@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en" data-type="software">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#ffffff">
+    <meta name="description" content="Send files to a sleeping laptop, transfer between mobile data and Wi-Fi without cloud storage, or send to a computer without installing an app using Selo.">
+    <meta property="og:title" content="Send files to an offline device or across networks · Selo">
+    <meta property="og:description" content="How Selo queues transfers for sleeping laptops, connects across different Wi-Fi and mobile networks without cloud storage, and wakes Android phones with zero idle battery drain.">
+    <meta property="og:url" content="https://getselo.app/offline-transfers/">
+    <meta property="og:image" content="https://getselo.app/clients.png">
+    <meta name="referrer" content="no-referrer">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://ry.fariszr.com; connect-src 'self' https://ry.fariszr.com; base-uri 'none'; object-src 'none'; form-action 'none'">
+    <title>Send files to an offline device or across networks · Selo</title>
+    <link rel="canonical" href="https://getselo.app/offline-transfers/">
+    <link rel="icon" href="/selo.svg">
+    <link rel="preload" href="/figtree.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="/font.css">
+    <link rel="stylesheet" href="/style.css">
+    <script src="https://ry.fariszr.com/api/script.js?siteId=ecfca97ee571" defer></script>
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "Article",
+          "headline": "How to send files to a sleeping laptop or across different networks without cloud storage",
+          "description": "Selo queues transfers for offline devices, resumes interrupted transfers automatically, and connects paired devices directly across Wi-Fi and mobile networks.",
+          "datePublished": "2026-12-29",
+          "dateModified": "2026-12-29",
+          "mainEntityOfPage": "https://getselo.app/offline-transfers/",
+          "author": { "@type": "Organization", "name": "Selo", "url": "https://getselo.app/" }
+        },
+        {
+          "@type": "BreadcrumbList",
+          "itemListElement": [
+            { "@type": "ListItem", "position": 1, "name": "Selo", "item": "https://getselo.app/" },
+            { "@type": "ListItem", "position": 2, "name": "Offline & remote transfers", "item": "https://getselo.app/offline-transfers/" }
+          ]
+        }
+      ]
+    }
+    </script>
+</head>
+<body class="doc-page">
+    <a class="skip" href="#main">Skip to content</a>
+    <header>
+        <a class="brand" href="/"><img src="/selo.svg" width="44" height="44" alt="">Selo</a>
+        <nav aria-label="Main">
+            <a href="/#features">Features</a>
+            <a href="/#privacy">Privacy</a>
+            <a href="/#receive">Receive files</a>
+        </nav>
+        <a class="github" href="https://github.com/FarisZR/selo" target="_blank" rel="noopener">GitHub</a>
+        <a class="button" href="/#get">Get Selo</a>
+    </header>
+
+    <main id="main" class="wrap doc-main">
+        <p class="eyebrow">How it works · Updated December 29, 2026</p>
+        <h1>Send files to an offline device or across networks</h1>
+        <p class="lead">To send a file to a sleeping laptop without uploading it to cloud storage, send it with <strong>Selo</strong>: the transfer waits in a persistent queue on the sending device and delivers directly as soon as the laptop wakes up. The same direct, end-to-end encrypted connection works whether both devices share local Wi-Fi or sit on completely different networks.</p>
+
+        <h2>Sending to a sleeping or offline computer</h2>
+        <p>Local transfer apps like AirDrop and LocalSend require both devices to be awake and open on the same Wi-Fi right now. With Selo, your paired devices already trust each other:</p>
+        <ol>
+            <li>Choose the file on your phone or computer and tap your sleeping laptop.</li>
+            <li>Selo queues the transfer locally — the queue survives restarts and never uploads your file to a cloud server.</li>
+            <li>As soon as the laptop wakes up and comes online, Selo connects directly and delivers the file into Downloads without asking for confirmation.</li>
+        </ol>
+        <p>If a large transfer drops halfway through because you walked out of Wi-Fi range or closed the lid, Selo resumes from the exact byte where it stopped rather than starting over.</p>
+
+        <h2>Working across different Wi-Fi and mobile networks</h2>
+        <p>On the same Wi-Fi, Selo sends files straight across your local network without needing the internet. When your phone is on 5G or your laptop is on another network, Selo uses iroh peer-to-peer discovery to establish a direct, end-to-end encrypted connection between them.</p>
+        <p>If a strict firewall or corporate network blocks direct peer-to-peer connections, Selo falls back to an end-to-end encrypted relay (which is slower than a direct link). The relay cannot read your files or their names, and you can configure your own relay server in settings on every platform.</p>
+
+        <h2>Waking an Android phone without draining battery</h2>
+        <p>When nothing is being transferred, Selo runs no background process, socket, or timer on Android. When your Linux, Windows, Mac, or iPhone device sends a file or rings your Android phone, it sends a Web Push wake-up straight to Android’s push service, which wakes Selo only for the duration of the transfer.</p>
+
+        <h2>Sending to a computer without Selo installed</h2>
+        <p>If you need to send a file to a borrowed or work computer that doesn’t have Selo installed, open <a class="link" href="/#receive">getselo.app/#receive</a> in its browser and scan the one-time QR code (or paste the link) from Selo. Files arrive end-to-end encrypted in the browser’s WebAssembly receiver without pairing the computer. Browser transfers always pass through an encrypted iroh relay, so both devices need internet access.</p>
+
+        <div class="doc-cta">
+            <div>
+                <h3>Free and open source under the MIT license</h3>
+                <p>Available for Windows, Linux (GNOME &amp; KDE Plasma), Android, macOS (beta), and iPhone (beta).</p>
+            </div>
+            <a class="button" href="/#get">Get Selo</a>
+        </div>
+    </main>
+
+    <footer class="wrap closing">
+        <a class="brand" href="/"><img loading="lazy" src="/selo.svg" width="36" height="36" alt="">Selo</a>
+        <a href="/vs/localsend/">Selo vs LocalSend</a>
+        <a href="/vs/kde-connect/">Selo vs KDE Connect</a>
+        <a href="/#receive">Receive files</a>
+        <a href="https://github.com/FarisZR/selo" target="_blank" rel="noopener">GitHub</a>
+    </footer>
+</body>
+</html>

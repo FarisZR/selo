@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en" data-type="software">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#ffffff">
+    <meta name="description" content="Selo vs KDE Connect and GSConnect compared: cross-network transfers, zero-battery Android idle via Web Push, macOS and iPhone support, and where KDE Connect wins.">
+    <meta property="og:title" content="Selo vs KDE Connect · Phone and desktop sync compared">
+    <meta property="og:description" content="Compare Selo with KDE Connect and GSConnect for file transfers, shared clipboard, Android notifications, call alerts, and cross-network reliability.">
+    <meta property="og:url" content="https://getselo.app/vs/kde-connect/">
+    <meta property="og:image" content="https://getselo.app/clients.png">
+    <meta name="referrer" content="no-referrer">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://ry.fariszr.com; connect-src 'self' https://ry.fariszr.com; base-uri 'none'; object-src 'none'; form-action 'none'">
+    <title>Selo vs KDE Connect · Desktop and phone integration compared</title>
+    <link rel="canonical" href="https://getselo.app/vs/kde-connect/">
+    <link rel="icon" href="/selo.svg">
+    <link rel="preload" href="/figtree.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="/font.css">
+    <link rel="stylesheet" href="/style.css">
+    <script src="https://ry.fariszr.com/api/script.js?siteId=ecfca97ee571" defer></script>
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "Article",
+          "headline": "Selo vs KDE Connect and GSConnect: desktop and phone integration compared",
+          "description": "An honest side-by-side comparison of Selo and KDE Connect for Linux, Windows, macOS, Android, and iPhone.",
+          "datePublished": "2026-12-29",
+          "dateModified": "2026-12-29",
+          "mainEntityOfPage": "https://getselo.app/vs/kde-connect/",
+          "author": { "@type": "Organization", "name": "Selo", "url": "https://getselo.app/" }
+        },
+        {
+          "@type": "BreadcrumbList",
+          "itemListElement": [
+            { "@type": "ListItem", "position": 1, "name": "Selo", "item": "https://getselo.app/" },
+            { "@type": "ListItem", "position": 2, "name": "Selo vs KDE Connect", "item": "https://getselo.app/vs/kde-connect/" }
+          ]
+        }
+      ]
+    }
+    </script>
+</head>
+<body class="doc-page">
+    <a class="skip" href="#main">Skip to content</a>
+    <header>
+        <a class="brand" href="/"><img src="/selo.svg" width="44" height="44" alt="">Selo</a>
+        <nav aria-label="Main">
+            <a href="/#features">Features</a>
+            <a href="/#privacy">Privacy</a>
+            <a href="/#receive">Receive files</a>
+        </nav>
+        <a class="github" href="https://github.com/FarisZR/selo" target="_blank" rel="noopener">GitHub</a>
+        <a class="button" href="/#get">Get Selo</a>
+    </header>
+
+    <main id="main" class="wrap doc-main">
+        <p class="eyebrow">Comparison · Updated December 29, 2026</p>
+        <h1>Selo vs KDE Connect</h1>
+        <p class="lead">Pick <strong>Selo</strong> if you want native GNOME, KDE Plasma, Windows, Mac, Android, and iPhone file transfers, shared clipboard, and Android notifications that also work across different networks and keep Android idle at zero battery cost. Pick <strong>KDE Connect</strong> (with GSConnect on GNOME) if you want remote touchpad/keyboard input, media controls, custom shell commands, and mature Play Store / F-Droid packages on local Wi-Fi.</p>
+
+        <h2>Side-by-side comparison</h2>
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Feature</th>
+                        <th>Selo (v0.9.0)</th>
+                        <th>KDE Connect / GSConnect</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td><strong>Price &amp; license</strong></td>
+                        <td>Free ($0), MIT open source</td>
+                        <td>Free ($0), GPL open source</td>
+                    </tr>
+                    <tr>
+                        <td><strong>Different networks / mobile data</strong></td>
+                        <td>Built in: direct peer-to-peer via iroh with encrypted relay fallback</td>
+                        <td>Local Wi-Fi only (remote use requires setting up your own VPN such as Tailscale)</td>
+                    </tr>
+                    <tr>
+                        <td><strong>Android idle battery</strong></td>
+                        <td>No persistent background process or socket; woken on demand via Web Push</td>
+                        <td>Maintains persistent background service and local network connection</td>
+                    </tr>
+                    <tr>
+                        <td><strong>Interrupted &amp; offline transfers</strong></td>
+                        <td>Resumes mid-file; queues transfers until a sleeping device comes back online</td>
+                        <td>Transfers fail if the device disconnects or sleeps</td>
+                    </tr>
+                    <tr>
+                        <td><strong>Shared clipboard &amp; notifications</strong></td>
+                        <td>Clipboard (text &amp; images), Android notification mirroring with reply/dismiss, incoming call alerts with auto-mute, battery level, ring phone</td>
+                        <td>Clipboard sync, Android notifications with reply, call alerts with pause/mute, battery level, ring phone</td>
+                    </tr>
+                    <tr>
+                        <td><strong>Linux desktop integration</strong></td>
+                        <td>Native GNOME 48+ quick settings &amp; Files submenu, KDE Plasma 6.4+ tray &amp; Dolphin menu</td>
+                        <td>Native KDE Plasma integration; GSConnect extension for GNOME</td>
+                    </tr>
+                    <tr>
+                        <td><strong>macOS &amp; iPhone</strong></td>
+                        <td>Native Swift macOS menu bar app (beta) and iOS Share sheet app (beta, sideload)</td>
+                        <td>Experimental macOS builds; iOS app on App Store with local-network limits</td>
+                    </tr>
+                    <tr>
+                        <td><strong>Remote input &amp; media control</strong></td>
+                        <td>Not included. Focused on files, clipboard, notifications, calls, battery, and ringing</td>
+                        <td>Yes: virtual touchpad/keyboard, presentation remote, MPRIS media control, run commands</td>
+                    </tr>
+                    <tr>
+                        <td><strong>One-time browser receiver</strong></td>
+                        <td>Yes: send to any computer without installing Selo via <a class="link" href="/#receive">getselo.app/#receive</a></td>
+                        <td>No</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+        <h2>Why people look for a KDE Connect alternative</h2>
+        <p>KDE Connect is great on home Wi-Fi, especially on KDE Plasma, but three daily frustrations push people to look elsewhere: transfers stop working the moment your phone switches to mobile data or a work VLAN, large transfers don’t resume or wait for a sleeping laptop, and keeping an always-on socket active on Android uses battery even when nothing is happening.</p>
+        <p>Selo solves those three specifically. Nothing runs on Android while idle; a paired device wakes your phone with a direct Web Push message only when sending. Transfers work on local Wi-Fi without the internet and continue across different networks automatically.</p>
+
+        <h2>When KDE Connect is the better choice</h2>
+        <ul>
+            <li><strong>Phone-as-remote features:</strong> If you use your phone as a wireless touchpad, keyboard, slide clicker, or media controller, or trigger custom Linux commands from your phone, KDE Connect has those built in and Selo does not.</li>
+            <li><strong>Store distribution today:</strong> KDE Connect is already in distro repositories, F-Droid, Google Play, and the iOS App Store, while Selo’s macOS and iOS apps are currently in beta.</li>
+            <li><strong>Browse phone filesystem over SFTP:</strong> KDE Connect mounts Android storage in Dolphin/Files via SFTP.</li>
+        </ul>
+
+        <div class="doc-cta">
+            <div>
+                <h3>Try Selo on GNOME, KDE Plasma, Windows, Mac, and Android</h3>
+                <p>Free and open source under the MIT license, with no account or cloud storage.</p>
+            </div>
+            <a class="button" href="/#get">Get Selo</a>
+        </div>
+    </main>
+
+    <footer class="wrap closing">
+        <a class="brand" href="/"><img loading="lazy" src="/selo.svg" width="36" height="36" alt="">Selo</a>
+        <a href="/vs/localsend/">Selo vs LocalSend</a>
+        <a href="/offline-transfers/">Offline &amp; remote transfers</a>
+        <a href="/#receive">Receive files</a>
+        <a href="https://github.com/FarisZR/selo" target="_blank" rel="noopener">GitHub</a>
+    </footer>
+</body>
+</html>

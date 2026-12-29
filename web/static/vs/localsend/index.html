@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en" data-type="software">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#ffffff">
+    <meta name="description" content="Selo vs LocalSend compared honestly: same Wi-Fi vs remote networks, offline transfer queues, clipboard sync, Android notifications, and where LocalSend is better today.">
+    <meta property="og:title" content="Selo vs LocalSend · Cross-platform file transfer compared">
+    <meta property="og:description" content="Compare Selo and LocalSend across local Wi-Fi, remote networks, resumable offline transfers, clipboard sharing, and desktop integrations.">
+    <meta property="og:url" content="https://getselo.app/vs/localsend/">
+    <meta property="og:image" content="https://getselo.app/clients.png">
+    <meta name="referrer" content="no-referrer">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://ry.fariszr.com; connect-src 'self' https://ry.fariszr.com; base-uri 'none'; object-src 'none'; form-action 'none'">
+    <title>Selo vs LocalSend · Direct file transfer compared</title>
+    <link rel="canonical" href="https://getselo.app/vs/localsend/">
+    <link rel="icon" href="/selo.svg">
+    <link rel="preload" href="/figtree.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="/font.css">
+    <link rel="stylesheet" href="/style.css">
+    <script src="https://ry.fariszr.com/api/script.js?siteId=ecfca97ee571" defer></script>
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "Article",
+          "headline": "Selo vs LocalSend: cross-platform file transfer compared",
+          "description": "An honest side-by-side comparison of Selo and LocalSend for sending files across Android, iPhone, Mac, Windows, and Linux.",
+          "datePublished": "2026-12-29",
+          "dateModified": "2026-12-29",
+          "mainEntityOfPage": "https://getselo.app/vs/localsend/",
+          "author": { "@type": "Organization", "name": "Selo", "url": "https://getselo.app/" }
+        },
+        {
+          "@type": "BreadcrumbList",
+          "itemListElement": [
+            { "@type": "ListItem", "position": 1, "name": "Selo", "item": "https://getselo.app/" },
+            { "@type": "ListItem", "position": 2, "name": "Selo vs LocalSend", "item": "https://getselo.app/vs/localsend/" }
+          ]
+        }
+      ]
+    }
+    </script>
+</head>
+<body class="doc-page">
+    <a class="skip" href="#main">Skip to content</a>
+    <header>
+        <a class="brand" href="/"><img src="/selo.svg" width="44" height="44" alt="">Selo</a>
+        <nav aria-label="Main">
+            <a href="/#features">Features</a>
+            <a href="/#privacy">Privacy</a>
+            <a href="/#receive">Receive files</a>
+        </nav>
+        <a class="github" href="https://github.com/FarisZR/selo" target="_blank" rel="noopener">GitHub</a>
+        <a class="button" href="/#get">Get Selo</a>
+    </header>
+
+    <main id="main" class="wrap doc-main">
+        <p class="eyebrow">Comparison · Updated December 29, 2026</p>
+        <h1>Selo vs LocalSend</h1>
+        <p class="lead">Pick <strong>Selo</strong> if you want free, open-source file transfers that also work across different Wi-Fi or mobile networks, resume after drops, wait for offline devices, and include shared clipboard and Android notifications. Pick <strong>LocalSend</strong> if you only transfer on the same local Wi-Fi and want mature App Store and Google Play apps without pairing first.</p>
+
+        <h2>Side-by-side comparison</h2>
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Feature</th>
+                        <th>Selo (v0.9.0)</th>
+                        <th>LocalSend</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td><strong>Price &amp; license</strong></td>
+                        <td>Free ($0), MIT open source, no account</td>
+                        <td>Free ($0), MIT / Apache open source, no account</td>
+                    </tr>
+                    <tr>
+                        <td><strong>Same Wi-Fi transfer</strong></td>
+                        <td>Direct, end-to-end encrypted, no internet required</td>
+                        <td>Direct over LAN/HTTPS, no internet required</td>
+                    </tr>
+                    <tr>
+                        <td><strong>Different networks / mobile data</strong></td>
+                        <td>Yes — direct peer-to-peer via iroh, with encrypted relay fallback</td>
+                        <td>No — both devices must be on the same local network</td>
+                    </tr>
+                    <tr>
+                        <td><strong>Offline queue &amp; resume</strong></td>
+                        <td>Resumes where it stopped; queues transfers for sleeping or offline devices</td>
+                        <td>Both devices must be online and open during transfer</td>
+                    </tr>
+                    <tr>
+                        <td><strong>Pairing &amp; prompts</strong></td>
+                        <td>Pair once by QR code; after that, files arrive without a prompt</td>
+                        <td>No pairing needed; recipient confirms each incoming transfer (or enables Quick Save)</td>
+                    </tr>
+                    <tr>
+                        <td><strong>Android battery at idle</strong></td>
+                        <td>Zero background process when idle; woken by Web Push</td>
+                        <td>App must be open (or running in foreground) to receive</td>
+                    </tr>
+                    <tr>
+                        <td><strong>Clipboard, notifications &amp; calls</strong></td>
+                        <td>Shared clipboard, Android notifications with reply, incoming call alerts, battery levels, ring lost phone</td>
+                        <td>Send text snippets manually; no notification mirroring or call alerts</td>
+                    </tr>
+                    <tr>
+                        <td><strong>Linux desktop integration</strong></td>
+                        <td>Native GNOME 48+ quick settings &amp; Files menu, KDE Plasma 6.4+ tray &amp; Dolphin menu</td>
+                        <td>Standalone cross-platform Flutter desktop app</td>
+                    </tr>
+                    <tr>
+                        <td><strong>Browser receiver (no install)</strong></td>
+                        <td>Built-in one-time encrypted receiver at <a class="link" href="/#receive">getselo.app/#receive</a></td>
+                        <td>LocalSend Web companion on local network</td>
+                    </tr>
+                    <tr>
+                        <td><strong>Mobile store availability</strong></td>
+                        <td>Android APK today (Play Store coming soon); macOS &amp; iOS currently in beta (iOS sideload only)</td>
+                        <td>Published on App Store, Google Play, F-Droid, Homebrew, Flatpak, Winget</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+        <h2>Where Selo is different</h2>
+        <p>LocalSend is built for quick drops between any two nearby devices on the same Wi-Fi. Selo is built specifically for <strong>your own paired devices</strong>. Because you pair them once with a QR code, they trust each other: tapping a device sends immediately without asking for confirmation on the other screen.</p>
+        <p>Selo uses iroh discovery to connect directly on your local Wi-Fi when you are at home, and keeps working when your phone is on mobile data or your laptop is on a different network. If a laptop is asleep, Selo holds the transfer in a persistent queue and delivers it as soon as the laptop wakes up.</p>
+
+        <h2>When LocalSend is the better choice</h2>
+        <ul>
+            <li><strong>Sending to someone else’s device on the same Wi-Fi:</strong> LocalSend discovers nearby devices with zero pairing step.</li>
+            <li><strong>App Store and Google Play installs today:</strong> LocalSend has mature store releases on iOS, Android, and macOS, whereas Selo’s macOS and iOS apps are still in beta (iOS requires sideloading via AltStore Classic) and its Google Play listing is pending.</li>
+            <li><strong>Strict air-gapped LANs without initial discovery:</strong> LocalSend works completely off multicast local discovery with no relay infrastructure involved.</li>
+        </ul>
+
+        <div class="doc-cta">
+            <div>
+                <h3>Try Selo on your devices</h3>
+                <p>Free and open source under the MIT license for Windows, Linux, Android, macOS, and iPhone.</p>
+            </div>
+            <a class="button" href="/#get">Get Selo</a>
+        </div>
+    </main>
+
+    <footer class="wrap closing">
+        <a class="brand" href="/"><img loading="lazy" src="/selo.svg" width="36" height="36" alt="">Selo</a>
+        <a href="/vs/kde-connect/">Selo vs KDE Connect</a>
+        <a href="/offline-transfers/">Offline &amp; remote transfers</a>
+        <a href="/#receive">Receive files</a>
+        <a href="https://github.com/FarisZR/selo" target="_blank" rel="noopener">GitHub</a>
+    </footer>
+</body>
+</html>
