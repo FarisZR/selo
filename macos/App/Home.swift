@@ -270,10 +270,13 @@ struct RingButton: View {
 
     var body: some View {
         let ringing = device.ring?.on == true
-        if device.receives.contains("ring") {
+        let canRing = device.receives.contains("ring")
+        if ringing || canRing {
             Button { client.run { try $0.perform(.ring(device.id, !ringing)) } } label: {
                 Label(ringing ? localized("Stop ringing") : localized("Ring"), systemImage: ringing ? "bell.slash" : "bell")
-            }.help(ringing ? localized("Stop ringing") : localized("Ring to find it"))
+            }
+            .disabled(!canRing)
+            .help(ringing ? localized("Stop ringing") : localized("Ring to find it"))
         }
     }
 }

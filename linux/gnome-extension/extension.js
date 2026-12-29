@@ -75,7 +75,7 @@ function isActivePhase(phase) {
 }
 
 function devicesKey(devices) {
-    return JSON.stringify(devices.map(d => [d.id, d.name, d.kind, d.connected, d.takesFiles, d.ring]));
+    return JSON.stringify(devices.map(d => [d.id, d.name, d.kind, d.connected, d.takesFiles, d.canRing, d.ring]));
 }
 
 function unpackTransfer(variant) {
@@ -379,7 +379,7 @@ class SeloQuickToggle extends QuickSettings.QuickMenuToggle {
                 item.label_actor = null;
                 this._connectedRows.push({device, item, icon, level});
             }
-            if (device.ring) {
+            if (device.ring && device.canRing) {
                 const ringBtn = new St.Button({
                     style_class: 'selo-row-button icon-button',
                     can_focus: true,
@@ -945,6 +945,7 @@ export default class SeloExtension extends Extension {
                     kind,
                     connected,
                     takesFiles: receives.includes('file'),
+                    canRing: receives.includes('ring'),
                 }));
                 this._syncDevices();
             }

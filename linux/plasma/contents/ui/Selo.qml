@@ -13,7 +13,6 @@ Item {
     readonly property bool syncClipboard: online && settings.properties.ClipboardSync === true
     onSyncClipboardChanged: lastRemote = ""
     property var devices: []
-    // Only holds devices that can ring.
     property var rings: ({})
     // By device: percent, and whether it is charging.
     property var batteries: ({})

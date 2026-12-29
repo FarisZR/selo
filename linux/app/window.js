@@ -895,7 +895,7 @@ class SeloWindow extends Adw.ApplicationWindow {
             clipBtn.connect('clicked', () => this._sendClipboard(device));
             actions.append(clipBtn);
 
-            if (device.ring) {
+            if (device.ring && device.receives.includes('ring')) {
                 const ringBtn = new Gtk.Button({
                     icon_name: ringing ? 'media-playback-stop-symbolic' : 'alarm-symbolic',
                     tooltip_text: ringing ? tr('Stop ringing') : tr('Ring to find it'),

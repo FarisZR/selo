@@ -235,7 +235,6 @@ export class SeloClient {
             versionNote: notes[id] ?? '',
             receives,
             battery: batteries[id],
-            // Undefined if it cannot ring.
             ring: rings[id],
         }));
     }

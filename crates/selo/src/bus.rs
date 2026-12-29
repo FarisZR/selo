@@ -232,16 +232,15 @@ impl Service {
         self.engine.ring(device(device_id)?, on).map_err(failed)
     }
 
-    /// Devices that can ring: whether to offer to stop it, whether the last
-    /// request failed, and what to tell the user, which is empty unless one
-    /// was made lately. `DevicesChanged` covers this too.
+    /// Keep a request visible even if the device withdraws `ring` before
+    /// reporting the outcome. Use `ListDevices` to decide which actions to offer.
     fn device_rings(&self) -> HashMap<String, (bool, bool, String)> {
         let peers = self.engine.peers().into_iter();
         peers
             .filter_map(|p| {
                 let takes = p.receives.contains(content::RING);
                 let ring = match p.ring {
-                    Some(ring) if takes => (ring.on, ring.failed, ring.note),
+                    Some(ring) => (ring.on, ring.failed, ring.note),
                     None if takes => Default::default(),
                     _ => return None,
                 };

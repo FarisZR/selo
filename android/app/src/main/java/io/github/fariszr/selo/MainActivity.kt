@@ -183,16 +183,6 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // Launcher long-press on a device shortcut opens the file picker for that device.
-                LaunchedEffect(pendingShortcutDeviceId, devices) {
-                    val id = pendingShortcutDeviceId ?: return@LaunchedEffect
-                    val device = devices.firstOrNull { it.id == id } ?: return@LaunchedEffect
-                    pendingShortcutDeviceId = null
-                    if ("file" !in device.receives) return@LaunchedEffect
-                    pickTargetDevice = device
-                    filePicker.launch("*/*")
-                }
-
                 RequestLocalNetwork(showPairing || pendingDeepLink != null)
                 if (showPairing) {
                     PairingScreen(
@@ -216,6 +206,8 @@ class MainActivity : ComponentActivity() {
                     MainScreen(
                         receiveLink = receiveLink,
                         onLinkHandled = { receiveLink = null },
+                        shortcutDeviceId = pendingShortcutDeviceId,
+                        onShortcutHandled = { pendingShortcutDeviceId = null },
                         devices = devices,
                         transfers = transfers,
                         missingPermissionsSummary = if (!setupDismissed && missingItems.isNotEmpty()) {

@@ -33,6 +33,13 @@ private const val IMAGE = "clipboard_image"
 // ClipDescription.EXTRA_IS_SENSITIVE. Password managers set it before Android 13 as well.
 internal const val EXTRA_IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"
 
+internal fun clipboardTextProblem(text: String, takesText: Boolean): ClipboardSync.ReadStatus? = when {
+    text.isBlank() -> ClipboardSync.ReadStatus.Empty
+    !takesText -> ClipboardSync.ReadStatus.NotTaken
+    text.toByteArray().size > MAX_BYTES -> ClipboardSync.ReadStatus.TooLarge
+    else -> null
+}
+
 object ClipboardSync {
     enum class ReadStatus(val message: Int) {
         Sent(R.string.sending_clipboard),
@@ -153,10 +160,7 @@ object ClipboardSync {
                 if (!explicit && result.uri.authority == providerAuthority(context)) return ReadStatus.Empty
                 "$IMAGE ${result.copiedAt}"
             }
-            ReadResult.Empty -> return ReadStatus.Empty
-            ReadResult.Sensitive -> return ReadStatus.Sensitive
-            ReadResult.TooLarge -> return ReadStatus.TooLarge
-            ReadResult.ImageNotTaken -> return ReadStatus.ImageNotTaken
+            is ReadResult.Blocked -> return result.status
         }
         if (!explicit && (hash == last(context).hash || hash == pendingHash)) return ReadStatus.Empty
         pendingHash = hash
@@ -191,9 +195,8 @@ object ClipboardSync {
         text: String,
         onDelivered: (Boolean) -> Unit,
     ): ReadStatus {
-        if (text.isBlank()) return ReadStatus.Empty
-        if (core.cachedDevices().none { "clipboard" in it.receives }) return ReadStatus.NotTaken
-        if (text.toByteArray().size > MAX_BYTES) return ReadStatus.TooLarge
+        val takesText = core.cachedDevices().any { "clipboard" in it.receives }
+        clipboardTextProblem(text, takesText)?.let { return it }
         prefs(context).edit { putLong(KEY_SELECTION, System.currentTimeMillis()) }
         core.pushClipboard(explicit = true, keepAliveService = true, onDelivered) {
             it.pushClipboardNow(text, null, explicit = true)
@@ -204,10 +207,7 @@ object ClipboardSync {
     private sealed class ReadResult {
         class Text(val value: String) : ReadResult()
         class Image(val uri: Uri, val copiedAt: Long) : ReadResult()
-        object Empty : ReadResult()
-        object Sensitive : ReadResult()
-        object TooLarge : ReadResult()
-        object ImageNotTaken : ReadResult()
+        class Blocked(val status: ReadStatus) : ReadResult()
     }
 
     private fun readShareable(
@@ -221,17 +221,18 @@ object ClipboardSync {
         // The description comes first: reading the content shows a system message.
         val description = manager.primaryClipDescription
         if (description == null) {
-            ReadResult.Empty
+            ReadResult.Blocked(ReadStatus.Empty)
         } else if (recentOnly && System.currentTimeMillis() - description.timestamp !in 0L..1800L) {
-            ReadResult.Empty
+            ReadResult.Blocked(ReadStatus.Empty)
         } else if (!explicit && description.timestamp in 1L..prefs(context).getLong(KEY_SELECTION, 0L)) {
-            ReadResult.Empty
+            ReadResult.Blocked(ReadStatus.Empty)
         } else if (isSensitive(description)) {
-            ReadResult.Sensitive
+            ReadResult.Blocked(ReadStatus.Sensitive)
         } else if (isBinaryOnly(description) && !(takesImages && description.hasMimeType("image/*"))) {
-            if (description.hasMimeType("image/*")) ReadResult.ImageNotTaken else ReadResult.Empty
-        } else if (!takesText && !description.hasMimeType("image/*")) {
-            ReadResult.Empty
+            ReadResult.Blocked(if (description.hasMimeType("image/*")) ReadStatus.ImageNotTaken else ReadStatus.Empty)
+        } else if (!explicit && !takesText && !description.hasMimeType("image/*")) {
+            // Avoid Android's clipboard access notice for an automatic send that cannot work.
+            ReadResult.Blocked(ReadStatus.NotTaken)
         } else {
             val item = manager.primaryClip
                 ?.takeIf {
@@ -243,17 +244,19 @@ object ClipboardSync {
                 takesImages && item.text.isNullOrBlank() && description.hasMimeType("image/*") &&
                     it.scheme == ContentResolver.SCHEME_CONTENT
             }
-            val text = if (image == null && takesText) item?.coerceToText(context)?.toString() else null
-            when {
-                image != null -> ReadResult.Image(image, description.timestamp)
-                text.isNullOrBlank() -> ReadResult.Empty
-                text.toByteArray().size > MAX_BYTES -> ReadResult.TooLarge
-                else -> ReadResult.Text(text)
+            if (image != null) {
+                ReadResult.Image(image, description.timestamp)
+            } else {
+                // For image-only peers, distinguish blank text without opening a URI.
+                val value = if (takesText) item?.coerceToText(context) else item?.text
+                val text = value?.toString().orEmpty()
+                val problem = clipboardTextProblem(text, takesText)
+                if (problem == null) ReadResult.Text(text) else ReadResult.Blocked(problem)
             }
         }
     } catch (e: RuntimeException) {
         Log.w(TAG, "Could not read the clipboard", e)
-        ReadResult.Empty
+        ReadResult.Blocked(ReadStatus.Empty)
     }
 
     private fun isBinaryOnly(description: ClipDescription): Boolean {

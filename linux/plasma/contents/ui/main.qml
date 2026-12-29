@@ -221,7 +221,7 @@ PlasmoidItem {
                             onClicked: root.sendClipboard(row.modelData.id)
                         }
                         PC.ToolButton {
-                            visible: row.ring !== undefined
+                            visible: row.ring !== undefined && row.modelData.receives.includes("ring")
                             icon.name: row.ring?.on ? "media-playback-stop" : "notifications"
                             text: row.ring?.on ? i18n("Stop ringing %1", row.modelData.name) : i18n("Ring %1", row.modelData.name)
                             display: PC.ToolButton.IconOnly

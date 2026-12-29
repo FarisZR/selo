@@ -73,6 +73,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.fariszr.selo.R
+import io.github.fariszr.selo.Shortcuts
 import io.github.fariszr.selo.engine.Device
 import io.github.fariszr.selo.engine.Features
 import io.github.fariszr.selo.engine.Phase
@@ -86,6 +87,8 @@ import kotlinx.coroutines.delay
 fun MainScreen(
     receiveLink: String?,
     onLinkHandled: () -> Unit,
+    shortcutDeviceId: String?,
+    onShortcutHandled: () -> Unit,
     devices: List<Device>,
     transfers: List<Transfer>,
     missingPermissionsSummary: String? = null,
@@ -123,6 +126,17 @@ fun MainScreen(
         }
     }
     var sendTextTarget by remember { mutableStateOf<Device?>(null) }
+    // A Direct Share target is also a launcher shortcut.
+    LaunchedEffect(shortcutDeviceId, devices) {
+        val id = shortcutDeviceId ?: return@LaunchedEffect
+        val device = devices.firstOrNull { it.id == id } ?: return@LaunchedEffect
+        onShortcutHandled()
+        when (Shortcuts.target(device.receives)) {
+            Shortcuts.Target.File -> onDeviceClick(device)
+            Shortcuts.Target.Text -> sendTextTarget = device
+            null -> Unit
+        }
+    }
     var appTargetId by rememberSaveable { mutableStateOf<String?>(null) }
     var sharingTargetId by remember { mutableStateOf<String?>(null) }
     var removeTarget by remember { mutableStateOf<Device?>(null) }
