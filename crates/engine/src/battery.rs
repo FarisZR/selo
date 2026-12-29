@@ -76,7 +76,7 @@ impl Inner {
                 let msg = Msg::data(content::BATTERY, &battery);
                 // A missing battery receipt is no reason to drop a working link.
                 let report = async {
-                    let (mut send, mut recv) = self.open_request(conn, &msg).await?;
+                    let (mut send, mut recv) = self.open_request(conn, &msg, msg.body()).await?;
                     send.finish()?;
                     proto::read_msg(&mut recv).await
                 };

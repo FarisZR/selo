@@ -34,27 +34,43 @@ fn read_receipts<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Receipts, 
         Saved::Legacy(ids) => ids,
     };
     let mut receipts = Receipts::new();
-    for id in old.into_iter().rev().take(RECEIPTS_PER_NAME).rev() {
-        if let Some(name) = id.strip_prefix("data:").and_then(|s| s.split(':').nth(1)) {
-            receipts.entry(name.into()).or_default().push_back(id);
+    let start = old.len().saturating_sub(RECEIPTS_PER_NAME);
+    for id in old.into_iter().skip(start) {
+        let name = if let Some(name) = id.strip_prefix("data:").and_then(|s| s.split(':').nth(1)) {
+            name
         } else if id.starts_with("action-") {
-            receipts
-                .entry(content::NOTIFICATION_ACTION.into())
-                .or_default()
-                .push_back(id);
+            content::NOTIFICATION_ACTION
         } else {
             // Older file and text deliveries shared untyped IDs.
             receipts
                 .entry(content::FILE.into())
                 .or_default()
                 .push_back(id.clone());
-            receipts
-                .entry(content::TEXT.into())
-                .or_default()
-                .push_back(id);
-        }
+            content::TEXT
+        };
+        receipts.entry(name.into()).or_default().push_back(id);
     }
     Ok(receipts)
+}
+
+/// A full queue evicts its own oldest receipt. At the global limit, evict
+/// from the largest queue so a busy capability doesn't crowd out quiet ones.
+fn evict_receipt(receipts: &mut Receipts, name: &str) -> Option<(String, String)> {
+    if let Some(ids) = receipts.get_mut(name)
+        && ids.len() >= RECEIPTS_PER_NAME
+    {
+        return Some((name.into(), ids.pop_front()?));
+    }
+    if receipts.values().map(VecDeque::len).sum::<usize>() < MAX_RECEIPTS {
+        return None;
+    }
+    let (largest, ids) = receipts.iter_mut().max_by_key(|(_, ids)| ids.len())?;
+    let largest = largest.clone();
+    let id = ids.pop_front()?;
+    if ids.is_empty() {
+        receipts.remove(&largest);
+    }
+    Some((largest, id))
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -361,30 +377,10 @@ impl Store {
         self.state.completed.get(name).into_iter().flatten()
     }
 
-    /// Keep a busy capability from evicting every receipt for a quieter one.
-    /// Return the one displaced entry in case the inbox save fails.
+    /// Return the displaced receipt so a failed inbox save can be rolled back.
     pub fn complete(&mut self, name: &str, id: &str) -> Option<(String, String)> {
         let all = &mut self.state.completed;
-        let trim = if all
-            .get(name)
-            .is_some_and(|ids| ids.len() >= RECEIPTS_PER_NAME)
-        {
-            Some(name.to_owned())
-        } else if all.values().map(VecDeque::len).sum::<usize>() >= MAX_RECEIPTS {
-            all.iter()
-                .max_by_key(|(_, ids)| ids.len())
-                .map(|(name, _)| name.clone())
-        } else {
-            None
-        };
-        let removed = trim.map(|name| {
-            let ids = all.get_mut(&name).unwrap();
-            let id = ids.pop_front().unwrap();
-            if ids.is_empty() {
-                all.remove(&name);
-            }
-            (name, id)
-        });
+        let removed = evict_receipt(all, name);
         all.entry(name.into()).or_default().push_back(id.into());
         removed
     }

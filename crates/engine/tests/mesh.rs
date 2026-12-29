@@ -685,6 +685,9 @@ async fn inline_wake_payload_round_trip_and_topic_isolation() {
     };
     let mut events = b.engine.events();
     for payload in &payloads {
+        let wire = json!(payload);
+        assert_eq!(wire["capability"], payload.capability());
+        assert!(wire.get("body").is_some());
         let bytes = body(&a, payload);
         assert_eq!(decode_wake_payload(&bytes).as_ref(), Some(payload));
         assert_eq!(wake_sender(&bytes), Some(a.id()));
@@ -743,7 +746,26 @@ async fn inline_wake_payload_round_trip_and_topic_isolation() {
         .await;
     }
 
-    let plain = json!({ "from": { "id": a.id(), "addrs": [] }, "ready": true }).to_string();
+    // Future capabilities and new values in a known schema are consumed silently.
+    let from = json!({ "id": a.id(), "addrs": [] });
+    for payload in [
+        json!({"capability": "media", "body": "Song"}),
+        json!({"capability": "call", "body": {"phase": "on_hold"}}),
+    ] {
+        let push = json!({"from": from, "ready": true, "payload": payload}).to_string();
+        let bytes = push.as_bytes();
+        assert_eq!(decode_wake_payload(bytes), Some(WakePayload::Unknown));
+        assert!(!wake_is_ready_notice(bytes));
+        assert!(dispatch_inline(
+            bytes,
+            &laptop_content(),
+            Features::default(),
+            |_| true,
+            |_| panic!("unrecognised inline event")
+        ));
+    }
+
+    let plain = json!({ "from": from, "ready": true }).to_string();
     assert!(wake_is_ready_notice(plain.as_bytes()));
     assert!(!dispatch_inline(
         plain.as_bytes(),

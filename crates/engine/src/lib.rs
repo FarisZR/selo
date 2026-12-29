@@ -38,7 +38,7 @@ pub use files::{Source, spool};
 pub use iroh::{EndpointId, RelayUrl};
 pub use proto::{
     Battery, CallAlert, CallPhase, Clipboard, DeviceKind, Features, NotificationAction,
-    NotificationButton, RemoteNotification, WakePayload, content,
+    NotificationButton, RemoteNotification, RingRequest, WakePayload, content,
 };
 pub use store::NotificationApps;
 

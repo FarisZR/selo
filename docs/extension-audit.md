@@ -96,8 +96,8 @@ particularly expensive.
   and [AWS guidance on safe retries](https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/)
   informed the inbox design. Selo scopes IDs to the authenticated peer and
   capability. The inbox checks size and metadata on retries, and checks
-  the bytes of inline bodies by fingerprint. A stream retry must use the original bytes because
-  equal lengths alone cannot detect a change.
+  the bytes of inline bodies by fingerprint. Stream retries must use
+  the original bytes because equal lengths alone cannot detect a change.
 
 ## Trust and delivery
 
@@ -121,10 +121,10 @@ particularly expensive.
   receipt cannot promise that an independent application has applied a
   change. Applications own conflict resolution, ordering and side effects.
 - A push can wake a sleeping peer to establish a link. Platforms that
-  handle small events while the engine is stopped can encode the same
-  name and bytes in a push using Base64. The generic inbox receives its bytes
-  over the paired link. Guest codes remain limited to one file or text
-  transfer and cannot write to the inbox.
+  handle small events while the engine is stopped can send the same
+  capability name and JSON body directly in the push. The generic inbox
+  receives its bytes over the paired link. A guest code authorizes one
+  file or text transfer and cannot write to the inbox.
 
 ## Upgrade and verification
 

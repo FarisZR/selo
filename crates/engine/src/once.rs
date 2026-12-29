@@ -190,17 +190,14 @@ impl Inner {
         let _pending = self.pending();
         proto::write_msg(&mut send, &Msg::Ack).await?;
         let msg = tokio::time::timeout_at(deadline, proto::read_msg(&mut recv)).await??;
-        if self.refuses(&msg)
-            || msg
-                .content()
-                .is_some_and(|name| self.inbox_names.contains(name))
-        {
-            return refuse(&mut send).await;
-        }
         let Msg::Offer(mut offer) = msg else {
             return refuse(&mut send).await;
         };
-        if offer.files.is_empty() != offer.text.is_some() || !self.claim(&id, peer, &offer)? {
+        let name = offer.content();
+        if !self.takes(name) || self.inbox_names.contains(name) {
+            return refuse(&mut send).await;
+        }
+        if !self.claim(&id, peer, &offer)? {
             return reply(&mut send, &Msg::reject(INVALID)).await;
         }
         offer.id = id;

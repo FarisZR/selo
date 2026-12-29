@@ -17,7 +17,7 @@ use crate::{
     Engine, Event, RingEvent, RingStatus,
     continuity::{Parcel, Refused, now_ms},
     engine::{Inner, new_id},
-    proto::{Msg, WakePayload, clamp, content},
+    proto::{Msg, RingRequest, WakePayload, clamp, content},
     wake::Urgency,
 };
 
@@ -100,22 +100,17 @@ impl Engine {
             self.inner.emit(Event::PeersChanged);
             id
         };
-        let timestamp_ms = now_ms();
+        let body = RingRequest {
+            id: id.clone(),
+            on,
+            timestamp_ms: now_ms(),
+        };
         let parcel = Parcel {
-            image: None,
-            msg: Msg::data(
-                content::RING,
-                &crate::proto::RingRequest {
-                    id: id.clone(),
-                    on,
-                    timestamp_ms,
-                },
-            ),
+            image_ms: None,
+            msg: Msg::data(content::RING, &body),
             push: Some(WakePayload::Ring {
                 from_name: self.name(),
-                id: id.clone(),
-                on,
-                timestamp_ms,
+                body,
             }),
             urgency: Urgency::High,
             insist: true,
@@ -587,11 +582,19 @@ mod tests {
         let push = |receives: &[String], on: bool, timestamp_ms: u64| {
             let payload = WakePayload::Ring {
                 from_name: "Laptop".into(),
-                id: "r1".into(),
-                on,
-                timestamp_ms,
+                body: RingRequest {
+                    id: "r1".into(),
+                    on,
+                    timestamp_ms,
+                },
             };
+            assert_eq!(
+                payload.topic(),
+                if on { "selo-ring" } else { "selo-ring-stop" }
+            );
             let push = json!({"from": {"id": from, "addrs": []}, "payload": payload});
+            assert_eq!(push["payload"]["capability"], content::RING);
+            assert_eq!(push["payload"]["body"]["on"], on);
             let mut event = None;
             let body = push.to_string();
             let known = |id| id == from;

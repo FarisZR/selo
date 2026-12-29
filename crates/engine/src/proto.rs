@@ -1,11 +1,10 @@
 //! Wire messages. Every exchange is one bidirectional QUIC stream that starts
-//! with a length-prefixed JSON message; a data header is followed by raw bytes. QUIC already encrypts and authenticates, so there is no second layer
-//! of hashing.
+//! with a length-prefixed JSON message. Raw bytes follow a data header.
+//! QUIC already encrypts and authenticates each stream.
 
 use std::collections::BTreeSet;
 
 use anyhow::{Result, bail};
-use data_encoding::BASE64;
 use iroh::{
     EndpointAddr, EndpointId,
     endpoint::{
@@ -476,8 +475,8 @@ impl Data {
     }
 }
 
-#[derive(Serialize, Deserialize)]
-pub(crate) struct RingRequest {
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RingRequest {
     pub id: String,
     pub on: bool,
     pub timestamp_ms: u64,
@@ -554,12 +553,10 @@ impl Msg {
         Self::Data(Data::json(capability, value))
     }
 
-    pub fn content(&self) -> Option<&str> {
+    pub fn body(&self) -> &[u8] {
         match self {
-            Self::Offer(offer) => Some(offer.content()),
-            Self::Data(data) => Some(&data.capability),
-            Self::Unknown => Some(content::UNKNOWN),
-            _ => None,
+            Self::Data(data) => &data.body,
+            _ => &[],
         }
     }
 }
@@ -573,154 +570,68 @@ pub struct Wake {
     #[serde(default)]
     pub ready: bool,
     /// Small enough to deliver right here, without starting an engine.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "inline_payload"
+    )]
     pub payload: Option<WakePayload>,
 }
 
+// A newer or unreadable event is still an inline push. Treating it as a
+// plain wake-up would start a service on a sleeping phone.
+fn inline_payload<'de, D: serde::Deserializer<'de>>(
+    from: D,
+) -> Result<Option<WakePayload>, D::Error> {
+    Ok(Option::deserialize(from).unwrap_or(Some(WakePayload::Unknown)))
+}
+
+/// Inline pushes carry the same capability name and JSON body as a paired
+/// stream. The phone can show the sender's name without opening its store.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "InlineData", into = "InlineData")]
+#[serde(tag = "capability", rename_all = "snake_case")]
 pub enum WakePayload {
     Clipboard {
+        #[serde(default)]
         from_name: String,
+        #[serde(rename = "body")]
         item: Clipboard,
     },
     Notification {
+        #[serde(default)]
         from_name: String,
+        #[serde(rename = "body")]
         notification: RemoteNotification,
     },
     NotificationDismiss {
+        #[serde(rename = "body")]
         id: String,
     },
     Call {
+        #[serde(default)]
         from_name: String,
+        #[serde(rename = "body")]
         call: CallAlert,
     },
     Ring {
+        #[serde(default)]
         from_name: String,
-        id: String,
-        on: bool,
-        timestamp_ms: u64,
+        body: RingRequest,
     },
     /// From a newer version. A push has no reply, so it is only ignored.
+    #[serde(other)]
     Unknown,
 }
 
-/// Push services need a self-contained JSON document.
-#[derive(Serialize, Deserialize)]
-struct InlineData {
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    from_name: String,
-    capability: String,
-    id: String,
-    payload: String,
-}
-
-impl From<WakePayload> for InlineData {
-    fn from(payload: WakePayload) -> Self {
-        use WakePayload::*;
-        let (from_name, data) = match payload {
-            Clipboard { from_name, item } => (
-                from_name,
-                Data::json_with_id(content::CLIPBOARD, item.id.clone(), &item),
-            ),
-            Notification {
-                from_name,
-                notification,
-            } => (from_name, Data::json(content::NOTIFICATION, &notification)),
-            NotificationDismiss { id } => (
-                String::new(),
-                Data::json(content::NOTIFICATION_DISMISS, &id),
-            ),
-            Call { from_name, call } => (from_name, Data::json(content::CALL, &call)),
-            Ring {
-                from_name,
-                id,
-                on,
-                timestamp_ms,
-            } => (
-                from_name,
-                Data::json(
-                    content::RING,
-                    &RingRequest {
-                        id,
-                        on,
-                        timestamp_ms,
-                    },
-                ),
-            ),
-            Unknown => (
-                String::new(),
-                Data::new(content::UNKNOWN, String::new(), vec![]),
-            ),
-        };
-        Self {
-            from_name,
-            capability: data.capability,
-            id: data.id,
-            payload: BASE64.encode(&data.body),
-        }
-    }
-}
-
-impl From<InlineData> for WakePayload {
-    fn from(
-        InlineData {
-            from_name,
-            capability,
-            id,
-            payload,
-        }: InlineData,
-    ) -> Self {
-        let data = Data::new(&capability, id, vec![]);
-        if !data.valid() {
-            return Self::Unknown;
-        }
-        let Ok(body) = BASE64.decode(payload.as_bytes()) else {
-            return Self::Unknown;
-        };
-        match data.capability.as_str() {
-            content::CLIPBOARD => {
-                serde_json::from_slice(&body).map(|item| Self::Clipboard { from_name, item })
-            }
-            content::NOTIFICATION => {
-                serde_json::from_slice(&body).map(|notification| Self::Notification {
-                    from_name,
-                    notification,
-                })
-            }
-            content::NOTIFICATION_DISMISS => {
-                serde_json::from_slice(&body).map(|id| Self::NotificationDismiss { id })
-            }
-            content::CALL => {
-                serde_json::from_slice(&body).map(|call| Self::Call { from_name, call })
-            }
-            content::RING => serde_json::from_slice(&body).map(
-                |RingRequest {
-                     id,
-                     on,
-                     timestamp_ms,
-                 }| Self::Ring {
-                    from_name,
-                    id,
-                    on,
-                    timestamp_ms,
-                },
-            ),
-            _ => return Self::Unknown,
-        }
-        .unwrap_or(Self::Unknown)
-    }
-}
-
 impl WakePayload {
-    pub fn content(&self) -> Option<&'static str> {
+    pub fn capability(&self) -> &'static str {
         match self {
-            Self::Clipboard { .. } => Some(content::CLIPBOARD),
-            Self::Notification { .. } => Some(content::NOTIFICATION),
-            Self::NotificationDismiss { .. } => Some(content::NOTIFICATION_DISMISS),
-            Self::Call { .. } => Some(content::CALL),
-            Self::Ring { .. } => Some(content::RING),
-            Self::Unknown => Some(content::UNKNOWN),
+            Self::Clipboard { .. } => content::CLIPBOARD,
+            Self::Notification { .. } => content::NOTIFICATION,
+            Self::NotificationDismiss { .. } => content::NOTIFICATION_DISMISS,
+            Self::Call { .. } => content::CALL,
+            Self::Ring { .. } => content::RING,
+            Self::Unknown => content::UNKNOWN,
         }
     }
 
@@ -732,8 +643,8 @@ impl WakePayload {
             Self::Notification { .. } => "selo-note",
             Self::NotificationDismiss { .. } => "selo-dismiss",
             Self::Call { .. } => TOPIC_CALL,
-            Self::Ring { on: true, .. } => TOPIC_RING,
-            Self::Ring { on: false, .. } => TOPIC_RING_STOP,
+            Self::Ring { body, .. } if body.on => TOPIC_RING,
+            Self::Ring { .. } => TOPIC_RING_STOP,
             Self::Unknown => TOPIC_WAKE,
         }
     }
@@ -745,6 +656,10 @@ pub const TOPIC_RING: &str = "selo-ring";
 pub const TOPIC_RING_STOP: &str = "selo-ring-stop";
 
 pub async fn write_msg(send: &mut SendStream, msg: &Msg) -> Result<()> {
+    write_frame(send, msg, msg.body()).await
+}
+
+pub async fn write_frame(send: &mut SendStream, msg: &Msg, body: &[u8]) -> Result<()> {
     let mut frame = Vec::with_capacity(256);
     frame.extend_from_slice(&[0; 4]);
     serde_json::to_writer(&mut frame, msg)?;
@@ -756,7 +671,7 @@ pub async fn write_msg(send: &mut SendStream, msg: &Msg) -> Result<()> {
     if let Msg::Data(data) = msg
         && !data.waits_for_accept()
     {
-        frame.extend_from_slice(&data.body);
+        frame.extend_from_slice(body);
     }
     send.write_all(&frame).await?;
     Ok(())

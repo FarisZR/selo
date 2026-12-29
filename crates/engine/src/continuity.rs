@@ -10,7 +10,6 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
-use bytes::Bytes;
 use iroh::{
     EndpointId,
     endpoint::{Connection, RecvStream, SendStream},
@@ -143,7 +142,7 @@ type Copied = (Vec<EndpointId>, Parcel, usize);
 /// The same news in both forms it can travel in.
 pub(crate) struct Parcel {
     pub msg: Msg,
-    pub image: Option<(u64, Bytes)>,
+    pub image_ms: Option<u64>,
     /// None if it never fits in one.
     pub push: Option<WakePayload>,
     pub urgency: Urgency,
@@ -354,7 +353,7 @@ impl Engine {
         Ok(Some((
             targets,
             Parcel {
-                image: None,
+                image_ms: None,
                 msg: Msg::Data(Data::json_with_id(
                     content::CLIPBOARD,
                     item.id.clone(),
@@ -402,24 +401,18 @@ impl Engine {
             return Ok(None);
         };
         let bytes = image.len();
+        let mut data = Data::new(content::CLIPBOARD_IMAGE, new_id(), image);
+        data.resume = true;
+        data.metadata = serde_json::to_value(ClipboardImage {
+            mime: mime.into(),
+            size: data.size,
+            timestamp_ms,
+        })?;
         Ok(Some((
             targets,
             Parcel {
-                image: Some((timestamp_ms, image.into())),
-                msg: {
-                    let image = ClipboardImage {
-                        mime: mime.into(),
-                        size: bytes as u64,
-                        timestamp_ms,
-                    };
-                    let mut data = Data::stream(
-                        content::CLIPBOARD_IMAGE,
-                        crate::engine::new_id(),
-                        image.size,
-                    );
-                    data.metadata = serde_json::to_value(image)?;
-                    Msg::Data(data)
-                },
+                image_ms: Some(timestamp_ms),
+                msg: Msg::Data(data),
                 push: None,
                 urgency: Urgency::High,
                 insist: explicit,
@@ -458,7 +451,7 @@ impl Engine {
         self.inner.fan_out(
             targets,
             Parcel {
-                image: None,
+                image_ms: None,
                 msg: Msg::data(content::NOTIFICATION, &notification),
                 push: Some(WakePayload::Notification {
                     from_name: self.name(),
@@ -514,7 +507,7 @@ impl Engine {
         self.inner.fan_out(
             vec![peer],
             Parcel {
-                image: None,
+                image_ms: None,
                 msg: Msg::data(content::NOTIFICATION_DISMISS, &id),
                 push: Some(WakePayload::NotificationDismiss { id }),
                 urgency: Urgency::Normal,
@@ -605,7 +598,7 @@ impl Engine {
         self.inner.fan_out(
             targets,
             Parcel {
-                image: None,
+                image_ms: None,
                 msg: Msg::data(content::CALL, &call),
                 push: Some(WakePayload::Call {
                     from_name: self.name(),
@@ -636,12 +629,6 @@ impl Inner {
     pub fn takes(&self, content: &str) -> bool {
         let store = self.store.lock().unwrap();
         store.state.features.allow(content) && self.receivable.lock().unwrap().contains(content)
-    }
-
-    /// Everything gets an answer. Silence looks like a broken link, and the
-    /// sender would try again.
-    pub fn refuses(&self, msg: &Msg) -> bool {
-        msg.content().is_some_and(|content| !self.takes(content))
     }
 
     fn latest_clipboard(&self) -> Option<ClipboardEvent> {
@@ -731,14 +718,7 @@ impl Inner {
             None => Some(self.link(id, false).await?),
         };
         if let Some(conn) = conn {
-            match self
-                .request_with_body(
-                    &conn,
-                    &parcel.msg,
-                    parcel.image.as_ref().map(|(_, b)| b.as_ref()),
-                )
-                .await
-            {
+            match self.request(&conn, &parcel.msg).await {
                 Ok(()) => return Ok(()),
                 Err(e) if e.is::<Refused>() => return Err(e),
                 Err(e) => {
@@ -777,18 +757,13 @@ impl Inner {
         // Push may be down on a working LAN. A large automatic copy also
         // needs a real connection before we can count it as delivered.
         let fresh = self.link(id, wake).await?;
-        if let Some((timestamp, _)) = &parcel.image
+        if let Some(timestamp) = parcel.image_ms
             && !parcel.insist
-            && *timestamp < self.continuity.clipboard.lock().unwrap().timestamp_ms
+            && timestamp < self.continuity.clipboard.lock().unwrap().timestamp_ms
         {
             bail!("something newer was copied");
         }
-        self.request_with_body(
-            &fresh,
-            &parcel.msg,
-            parcel.image.as_ref().map(|(_, b)| b.as_ref()),
-        )
-        .await
+        self.request(&fresh, &parcel.msg).await
     }
 
     /// Stream credit can take time. Recheck after it arrives.
@@ -796,72 +771,61 @@ impl Inner {
         &self,
         conn: &Connection,
         msg: &Msg,
+        body: &[u8],
     ) -> Result<(SendStream, RecvStream)> {
         let (mut send, recv) = conn.open_bi().await?;
-        if let Some(name) = msg.content() {
-            self.check_takes(&[conn.remote_id()], name)?;
+        if let Msg::Data(data) = msg {
+            self.check_takes(&[conn.remote_id()], &data.capability)?;
         }
-        proto::write_msg(&mut send, msg).await?;
+        proto::write_frame(&mut send, msg, body).await?;
         Ok((send, recv))
     }
 
     /// Sends one message and waits until the peer has handled it.
     pub async fn request(&self, conn: &Connection, msg: &Msg) -> Result<()> {
-        self.request_with_body(conn, msg, None).await
+        self.request_with_body(conn, msg, msg.body()).await
     }
 
     pub(crate) async fn request_with_body(
         &self,
         conn: &Connection,
         msg: &Msg,
-        body: Option<&[u8]>,
+        body: &[u8],
     ) -> Result<()> {
-        let body = body.or_else(|| match msg {
-            Msg::Data(data) if data.waits_for_accept() => Some(data.body.as_slice()),
-            _ => None,
-        });
+        let deferred = matches!(msg, Msg::Data(data) if data.waits_for_accept());
         let work = async {
-            let (mut send, mut recv) = self.open_request(conn, msg).await?;
-            if body.is_none() {
+            let (mut send, mut recv) = self.open_request(conn, msg, body).await?;
+            if !deferred {
                 send.finish()?;
             }
             let answer = proto::read_msg(&mut recv).await?;
             anyhow::Ok((send, recv, answer))
         };
-        let answer = match tokio::time::timeout(REPLY_TIMEOUT, work).await {
-            Ok(result) => match (result?, body) {
-                ((mut send, mut recv, Msg::Accept { offsets }), Some(bytes)) => {
-                    let [offset] = offsets.as_slice() else {
-                        bail!("invalid stream offsets")
-                    };
-                    let bytes = bytes
-                        .get(usize::try_from(*offset)?..)
-                        .context("invalid offset")?;
-                    let sent = async {
-                        send.write_all(bytes).await?;
-                        send.finish()?;
-                        proto::read_msg(&mut recv).await
-                    };
-                    // Too late to be of use, so not worth another attempt.
-                    let late = || Refused {
-                        reason: "the connection is too slow".into(),
-                        code: None,
-                    };
-                    tokio::time::timeout(BODY_TIMEOUT, sent)
-                        .await
-                        .map_err(|_| late())??
-                }
-                ((_, _, answer), _) => answer,
-            },
-            Err(_) => {
-                // A busy link may just be slow, and dropping it would interrupt
-                // a file.
-                if !self.is_transferring(&conn.remote_id()) {
-                    self.drop_link(conn);
-                }
-                bail!("no answer")
+        let Ok(result) = tokio::time::timeout(REPLY_TIMEOUT, work).await else {
+            // Dropping a busy link would interrupt a file.
+            if !self.is_transferring(&conn.remote_id()) {
+                self.drop_link(conn);
             }
+            bail!("no answer")
         };
+        let (mut send, mut recv, mut answer) = result?;
+        if deferred && matches!(answer, Msg::Ack) {
+            bail!("expected a resume offset");
+        }
+        if deferred && let Msg::Accept { offsets } = &answer {
+            let bytes = crate::transfer::remaining(body, offsets)?;
+            let sent = async {
+                send.write_all(bytes).await?;
+                send.finish()?;
+                proto::read_msg(&mut recv).await
+            };
+            answer = tokio::time::timeout(BODY_TIMEOUT, sent)
+                .await
+                .map_err(|_| Refused {
+                    reason: "the connection is too slow".into(),
+                    code: None,
+                })??;
+        }
         match answer {
             Msg::Ack | Msg::Done => Ok(()),
             Msg::Reject { reason, code } => Err(Refused { reason, code }.into()),
@@ -872,8 +836,7 @@ impl Inner {
     pub fn can_push(&self, id: EndpointId, payload: &WakePayload) -> bool {
         let store = self.store.lock().unwrap();
         store.peer(&id).is_some_and(|peer| {
-            peer.wake.as_ref().is_some_and(|wake| wake.inline)
-                && payload.content().is_some_and(|name| peer.takes(name))
+            peer.wake.as_ref().is_some_and(|wake| wake.inline) && peer.takes(payload.capability())
         })
     }
 
@@ -910,10 +873,8 @@ impl Inner {
     // Receiving
 
     pub fn on_payload(&self, from: EndpointId, payload: WakePayload) {
-        if payload
-            .content()
-            .is_some_and(|c| self.inbox_names.contains(c) || !self.takes(c))
-        {
+        let name = payload.capability();
+        if self.inbox_names.contains(name) || !self.takes(name) {
             debug!(peer = %from.fmt_short(), "ignored a push that we do not take");
             return;
         }
@@ -924,14 +885,9 @@ impl Inner {
             }
             WakePayload::NotificationDismiss { id } => self.on_dismiss(from, id),
             WakePayload::Call { call, .. } => self.on_call(from, call),
-            WakePayload::Ring {
-                id,
-                on,
-                timestamp_ms,
-                ..
-            } => {
-                if is_current(on, timestamp_ms) {
-                    self.on_ring(from, id, on);
+            WakePayload::Ring { body, .. } => {
+                if is_current(body.on, body.timestamp_ms) {
+                    self.on_ring(from, body.id, body.on);
                 }
             }
             WakePayload::Unknown => {}
@@ -995,8 +951,6 @@ impl Inner {
         image: ClipboardImage,
         data: &Data,
     ) -> Result<()> {
-        // A phone may otherwise stop the engine in between.
-        let _pending = self.pending();
         let started = Instant::now();
         if image.size == 0 || extension(&image.mime).is_none() {
             return refuse(&mut send).await;
@@ -1014,7 +968,7 @@ impl Inner {
         if let Err(e) = saved.await? {
             return reply(&mut send, &Msg::reject(format!("{e:#}"))).await;
         }
-        reply(&mut send, &Msg::Ack).await
+        reply(&mut send, &crate::data::received(data)).await
     }
 
     fn on_image(
@@ -1288,8 +1242,8 @@ pub fn dispatch_inline(
         return false;
     };
     let peer = from.id;
-    let takes = |c: &str| features.allow(c) && receives.iter().any(|name| name == c);
-    if !paired(peer) || payload.content().is_some_and(|c| !takes(c)) {
+    let name = payload.capability();
+    if !paired(peer) || !features.allow(name) || !receives.iter().any(|n| n == name) {
         return true;
     }
     let event = match payload {
@@ -1319,16 +1273,12 @@ pub fn dispatch_inline(
             peer_name: from_name,
             call: call.clamped(),
         }),
-        WakePayload::Ring {
-            on, timestamp_ms, ..
-        } if !is_current(on, timestamp_ms) => return true,
-        WakePayload::Ring {
-            from_name, id, on, ..
-        } => Event::Ring(RingEvent {
+        WakePayload::Ring { body, .. } if !is_current(body.on, body.timestamp_ms) => return true,
+        WakePayload::Ring { from_name, body } => Event::Ring(RingEvent {
             peer,
             peer_name: from_name,
-            id,
-            on,
+            id: body.id,
+            on: body.on,
         }),
     };
     deliver(event);
@@ -1426,8 +1376,8 @@ mod tests {
             },
         };
         // Half a copied text is worse than none.
-        let whole = engine.inner.inline(&copied(2500)).await.unwrap();
-        assert_eq!(decode_wake_payload(&whole), Some(copied(2500)));
+        let whole = engine.inner.inline(&copied(3000)).await.unwrap();
+        assert_eq!(decode_wake_payload(&whole), Some(copied(3000)));
         assert_eq!(engine.inner.inline(&copied(MAX_PLAINTEXT)).await, None);
         let target = crate::wake::target_for_test("https://push.example/x".into());
         assert!(crate::wake::encrypt_for_test(&target, &whole).is_ok());
@@ -1443,7 +1393,7 @@ mod tests {
                 app_id: "org.example.chat".into(),
                 app: "Chat".into(),
                 title: "Dana".into(),
-                text: "語".repeat(1000),
+                text: "📱".repeat(1000),
                 timestamp_ms: 1,
                 buttons: Vec::new(),
             },
@@ -1454,7 +1404,7 @@ mod tests {
         else {
             panic!("not a notification");
         };
-        assert!(notification.text.chars().count() > 300);
+        assert!((301..1000).contains(&notification.text.chars().count()));
 
         // Buttons go before any of the text does.
         let button = |id: &str, reply| NotificationButton {
@@ -1468,7 +1418,7 @@ mod tests {
         else {
             unreachable!()
         };
-        notification.text = "語".repeat(750);
+        notification.text = "📱".repeat(800);
         notification.buttons = vec![button("0", true)];
         notification
             .buttons

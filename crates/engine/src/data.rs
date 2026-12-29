@@ -55,20 +55,19 @@ pub struct ReceivedData {
 }
 
 impl StoredData {
-    fn read(&self, inner: &Inner) -> Option<ReceivedData> {
+    fn read(self, inner: &Inner) -> Option<ReceivedData> {
+        let path = inner.inbox_dir().join(stream_key(self.peer, &self.data));
+        let payload = if self.data.waits_for_accept() {
+            DataBody::File(path)
+        } else {
+            DataBody::Bytes(fs::read(path).ok()?)
+        };
         Some(ReceivedData {
             peer: self.peer,
-            id: self.data.id.clone(),
-            capability: self.data.capability.clone(),
-            metadata: self.data.metadata.clone(),
-            payload: {
-                let path = inner.inbox_dir().join(stream_key(self.peer, &self.data));
-                if self.data.waits_for_accept() {
-                    DataBody::File(path)
-                } else {
-                    DataBody::Bytes(fs::read(path).ok()?)
-                }
-            },
+            id: self.data.id,
+            capability: self.data.capability,
+            metadata: self.data.metadata,
+            payload,
             replay: self.data.replay,
         })
     }
@@ -126,29 +125,28 @@ fn previous(store: &crate::store::Store, peer: EndpointId, data: &Data) -> Optio
         return None;
     }
     let key = receipt(peer, &data.capability, &data.id);
+    let matches = |digest: &str| {
+        if digest == fingerprint(data) {
+            received(data)
+        } else {
+            Msg::not_taken()
+        }
+    };
     for done in receipts {
         if done == &key {
             return Some(Msg::Done);
         }
         if let Some(hash) = done.strip_prefix(&key).and_then(|s| s.strip_prefix(':')) {
-            return Some(if hash == fingerprint(data) {
-                received(data)
-            } else {
-                Msg::not_taken()
-            });
+            return Some(matches(hash));
         }
     }
-    let old = store.state.inbox.iter().find(|item| {
+    let item = store.state.inbox.iter().find(|item| {
         item.peer == peer && item.data.id == data.id && item.data.capability == data.capability
     })?;
-    Some(if old.digest == fingerprint(data) {
-        received(data)
-    } else {
-        Msg::not_taken()
-    })
+    Some(matches(&item.digest))
 }
 
-fn received(data: &Data) -> Msg {
+pub(crate) fn received(data: &Data) -> Msg {
     if data.waits_for_accept() {
         Msg::Done
     } else {
@@ -265,21 +263,16 @@ impl Engine {
         let mut data = Data::new(capability, new_id(), vec![]);
         data.size = payload.len() as u64;
         data.metadata = metadata;
-        if data.waits_for_accept() {
-            self.inner
-                .request_with_body(&conn, &Msg::Data(data), Some(payload))
-                .await
-        } else {
-            data.body = payload.to_vec();
-            self.inner.request(&conn, &Msg::Data(data)).await
-        }
+        self.inner
+            .request_with_body(&conn, &Msg::Data(data), payload)
+            .await
     }
 
     /// Peek without removing anything. A single consumer should drain the inbox.
     pub fn pending_data(&self) -> Vec<ReceivedData> {
         let items = self.inner.store.lock().unwrap().state.inbox.clone();
         items
-            .iter()
+            .into_iter()
             .filter_map(|item| item.read(&self.inner))
             .collect()
     }
@@ -361,14 +354,13 @@ impl Inner {
         None
     }
 
-    pub(crate) fn store_data(&self, peer: EndpointId, data: Data) -> Result<Msg> {
+    pub(crate) fn store_data(&self, peer: EndpointId, mut data: Data, key: String) -> Result<Msg> {
         let mut store = self.store.lock().unwrap();
         if let Some(response) = self.check_inbox(&store, peer, &data) {
             return Ok(response);
         }
         let reply = received(&data);
         let dir = self.inbox_dir();
-        let key = stream_key(peer, &data);
         let from = files::partial_dir(&dir, &key).join("0");
         let to = dir.join(key);
         let streamed = data.waits_for_accept();
@@ -379,10 +371,7 @@ impl Inner {
             crate::store::write_private(&to, &data.body)?;
         }
         let digest = fingerprint(&data);
-        let data = Data {
-            body: vec![],
-            ..data
-        };
+        data.body = vec![];
         store.state.inbox.push(StoredData { peer, data, digest });
         if let Err(e) = store.save() {
             store.state.inbox.pop();
@@ -566,12 +555,13 @@ impl Inner {
         data: Data,
     ) -> Result<()> {
         let peer = conn.remote_id();
+        let key = stream_key(peer, &data);
         if !data.waits_for_accept() {
-            return reply(&mut send, &self.store_data(peer, data)?).await;
-        };
+            return reply(&mut send, &self.store_data(peer, data, key)?).await;
+        }
         let offer = Offer {
             eager: false,
-            id: stream_key(peer, &data),
+            id: key,
             files: vec![OfferFile {
                 path: "body".into(),
                 size: data.size,
@@ -664,7 +654,7 @@ mod tests {
         assert!(proto::read_msg(&mut recv).await.is_err());
         assert!(b.transfers().is_empty());
         a.inner
-            .request_with_body(&conn, &msg, Some(b"hello"))
+            .request_with_body(&conn, &msg, b"hello")
             .await
             .unwrap();
         assert_eq!(b.transfers()[0].text.as_deref(), Some("hello"));

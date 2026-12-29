@@ -1446,7 +1446,7 @@ impl Inner {
             conn.close(proto::CLOSE_NOT_PAIRED, b"not paired");
             return Ok(());
         }
-        if (new_link && !matches!(&first, Msg::Hello { .. })) || self.refuses(&first) {
+        if new_link && !matches!(&first, Msg::Hello { .. }) {
             return refuse(&mut send).await;
         }
         match first {
@@ -1495,7 +1495,7 @@ impl Inner {
                 }
             }
             Msg::Data(data) => self.receive_data(conn, send, recv, data).await?,
-            Msg::Offer(_) => return refuse(&mut send).await,
+            Msg::Offer(_) | Msg::Unknown => return refuse(&mut send).await,
             Msg::Unpair => self.remove_peer(&id),
             _ => bail!("unexpected message"),
         }
@@ -3089,7 +3089,8 @@ pub(crate) mod tests {
         assert!(b.inner.invitation.lock().unwrap().is_some());
 
         let from = serde_json::to_value(b.inner.endpoint.addr()).unwrap();
-        let push = serde_json::json!({"from": from, "payload": {"capability": "media", "id": "p1", "payload": "U29uZw=="}});
+        let push =
+            serde_json::json!({"from": from, "payload": {"capability": "media", "body": "Song"}});
         a.handle_wake(push.to_string().as_bytes()).unwrap();
         a.shutdown().await;
         b.shutdown().await;
@@ -3211,7 +3212,7 @@ pub(crate) mod tests {
         send.write_all(image).await.unwrap();
         send.finish().unwrap();
         // The text has the later timestamp, unlike one that came with it.
-        assert!(matches!(proto::read_msg(&mut recv).await, Ok(Msg::Ack)));
+        assert!(matches!(proto::read_msg(&mut recv).await, Ok(Msg::Done)));
         while let Ok(event) = events.try_recv() {
             assert!(!matches!(event, Event::ClipboardImage(_)));
         }
