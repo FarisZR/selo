@@ -70,7 +70,11 @@ builds never upload symbols. Keep the token out of app builds and public artifac
   [signing tool](../windows/sign) verifies the NetSparkle feed against the
   [public keys](../windows/updates) shipped in the app. Changing keys requires
   a migration. These signatures are separate from Windows Authenticode.
-- The [Homebrew tap](https://github.com/FarisZR/homebrew-tap) tracks the CLI.
-  `TAP_GITHUB_TOKEN` can trigger an immediate sync. The
-  [Flatpak publisher](https://github.com/FarisZR/flatpak) verifies and signs
-  both bundles. Wait for both before announcing a stable release.
+- After publishing a stable release, Selo starts the [Homebrew sync](https://github.com/FarisZR/homebrew-tap/actions/workflows/sync.yml)
+  and [Flatpak publisher](https://github.com/FarisZR/flatpak/actions/workflows/publish.yml)
+  independently. Set `TAP_GITHUB_TOKEN` and `FLATPAK_GITHUB_TOKEN` in Selo's
+  Actions secrets. Each needs **Actions** read and write access on its target
+  repository. Both publishers also check for releases on a schedule.
+  If a notification fails, rerun just that job. Verify the [Homebrew cask](https://github.com/FarisZR/homebrew-tap/blob/main/Casks/selo.rb)
+  and [signed Flatpak repository](https://flatpak.fariszr.com/release.json)
+  show the new version before announcing it.

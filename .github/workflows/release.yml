@@ -272,20 +272,31 @@ jobs:
             gh release create "$TAG" --verify-tag --title "Selo ${TAG}" --notes "$notes" --generate-notes "${flags[@]}" "${files[@]}" SHA256SUMS
           fi
 
-  update-homebrew:
-    needs: publish
-    if: github.repository == 'FarisZR/selo'
+  notify-publishers:
+    name: Notify FarisZR/${{ matrix.repo }}
+    needs: [meta, publish]
+    # Both publishers read the latest stable GitHub release.
+    if: github.repository == 'FarisZR/selo' && needs.meta.outputs.version == needs.meta.outputs.windows_version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - repo: homebrew-tap
+            workflow: sync.yml
+            secret: TAP_GITHUB_TOKEN
+          - repo: flatpak
+            workflow: publish.yml
+            secret: FLATPAK_GITHUB_TOKEN
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
     steps:
-      - name: Notify FarisZR/homebrew-tap
+      - name: Start ${{ matrix.workflow }}
         env:
-          GH_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets[matrix.secret] }}
         run: |
-          if [ -z "$GH_TOKEN" ]; then
-            echo '::notice::TAP_GITHUB_TOKEN is not set; FarisZR/homebrew-tap scheduled sync will pick up this release automatically.'
-            exit 0
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo '::error::Set ${{ matrix.secret }} in Selo Actions secrets to notify FarisZR/${{ matrix.repo }}.'
+            exit 1
           fi
-          printf '%s\n' '{"ref":"main"}' | gh api --method POST \
-            repos/FarisZR/homebrew-tap/actions/workflows/sync.yml/dispatches --input -
+          gh workflow run "${{ matrix.workflow }}" --repo "FarisZR/${{ matrix.repo }}" --ref main
