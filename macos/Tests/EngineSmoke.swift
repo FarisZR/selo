@@ -15,6 +15,41 @@ func wait(_ what: String, until condition: () -> Bool) throws {
 
 @main
 enum EngineSmoke {
+    // Queue both directions without waiting between sends. All copies share a basename.
+    static func burst(_ mac: Selo, _ phone: Selo, in root: URL) throws {
+        let session = AgentSession(mac) { _ in }
+        defer { session.close() }
+        let remote = Remote { try session.reply($0) }
+        let toPhone = mac.devices()[0].id, toMac = phone.devices()[0].id
+        let filename = "Résumé 📎.bin"
+        var expected = Set<Data>()
+        for index in 0..<12 {
+            let dir = root.appendingPathComponent("source-\(index)")
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let path = dir.appendingPathComponent(filename)
+            let data = Data(repeating: UInt8(index), count: index * 65_537)
+            try data.write(to: path)
+            if index.isMultiple(of: 2) {
+                try remote.perform(.send([toPhone], [path.path], "", nil))
+            } else {
+                _ = try phone.sendPathsMany(devices: [toMac], paths: [path.path])
+            }
+            expected.insert(data)
+        }
+        try wait("bidirectional file burst") {
+            [mac, phone].allSatisfy { engine in
+                let batch = engine.transfers().filter { $0.names == [filename] }
+                return batch.count == expected.count && batch.allSatisfy { $0.phase == .done }
+            }
+        }
+        for item in mac.transfers() + phone.transfers() where item.incoming && item.names == [filename] {
+            precondition(item.saved.count == 1)
+            let copy = try Data(contentsOf: URL(fileURLWithPath: item.saved[0]))
+            precondition(expected.remove(copy) != nil)
+        }
+        precondition(expected.isEmpty)
+    }
+
     static func main() throws {
         precondition(!canSync("Copy selo://pair/secret"))
         precondition(!canSync("selo://receive/secret"))
@@ -104,6 +139,13 @@ enum EngineSmoke {
             throw Failure("Replaced another session's one-time code")
         } catch is Problem {}
         first.close()
+        // A request already queued on the agent may run after the connection closed.
+        for request in [Request.startPairing, .receive] {
+            do {
+                try window.perform(request)
+                throw Failure("A closed session reserved a code")
+            } catch is Problem {}
+        }
         _ = try terminal.call(.receive, as: ReceiveCode.self)
         try terminal.perform(.startPairing)
         second.close()
@@ -140,6 +182,7 @@ enum EngineSmoke {
         try wait("folder") { phone.transfers().contains { !$0.saved.isEmpty && $0.phase == .done } }
         let copy = try Data(contentsOf: URL(fileURLWithPath: phone.transfers().first { !$0.saved.isEmpty }!.saved[0]).appendingPathComponent("image.png"))
         precondition(copy == data)
+        try burst(mac, phone, in: root)
 
         _ = try phone.pushClipboardNow(text: "Clipboard", devices: [id], explicit: true)
         try wait("clipboard") { mac.latestClipboard()?.text == "Clipboard" }
@@ -197,6 +240,8 @@ enum EngineSmoke {
         let queued = try mac.sendPathsMany(devices: [peer.id], paths: [folder.path])[0]
         mac.stop()
         mac = try start("Mac")
+        // Match the agent. Both ports changed and the Linux host needs a local advertiser.
+        mac.setPeerWatch(enabled: true, persistent: true)
         precondition(mac.transfers().contains { $0.id == queued && !$0.finished })
         let restored = try mac.notificationApps(device: peer.id)
         precondition(restored.blockNew && restored.apps.first?.enabled == true)
