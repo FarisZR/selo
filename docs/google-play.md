@@ -52,7 +52,7 @@ and `SELO_KEY_PASSWORD` in the environment. The Gradle build also accepts
 node store-assets/check.mjs
 cd android
 # Example only. Check the highest code on every track before choosing a version.
-export SELO_VERSION_NAME=0.10.0 SELO_VERSION_CODE=1000
+export SELO_VERSION_NAME=0.11.0 SELO_VERSION_CODE=1100
 ./gradlew --no-configuration-cache verifyPlayBundle lintPlay
 jarsigner -verify -strict -keystore "$SELO_KEYSTORE_FILE" -storepass:env SELO_KEYSTORE_PASSWORD \
   app/build/outputs/bundle/play/app-play.aab "$SELO_KEY_ALIAS"

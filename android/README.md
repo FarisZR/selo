@@ -28,7 +28,7 @@ Needs the Android SDK with an NDK, JDK 21, and Rust with the Android targets:
 ```sh
 rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 cd android
-SELO_VERSION_NAME=0.10.0 SELO_VERSION_CODE=1000 ./gradlew assembleRelease
+SELO_VERSION_NAME=0.11.0 SELO_VERSION_CODE=1100 ./gradlew assembleRelease
 ```
 
 See [Google Play releases](../docs/google-play.md) for signing, bundle checks,
