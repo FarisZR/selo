@@ -23,10 +23,16 @@ use crate::{
 const JUMP_MS: u64 = 2_000;
 /// Changing the track changes several things, one after the other.
 const PAUSE: Duration = Duration::from_millis(250);
+/// How long something paused can be continued from another device. Android
+/// keeps a paused player's service for as long.
+const RESUMABLE: Duration = Duration::from_secs(600);
 
 #[derive(Default)]
 pub(crate) struct Players {
     own: watch::Sender<Option<Playing>>,
+    /// The player here that others last saw playing, and until when. Outlives
+    /// the connection, which may drop while it is paused.
+    played: Mutex<Option<(String, Instant)>>,
     peers: Mutex<HashMap<EndpointId, Playing>>,
 }
 
@@ -69,6 +75,13 @@ impl Players {
         self.peers.lock().unwrap().remove(peer);
     }
 
+    /// Whether `player` played a moment ago, and is not one that was paused
+    /// long before anyone looked.
+    fn resumable(&self, player: &str) -> bool {
+        let played = self.played.lock().unwrap();
+        (played.as_ref()).is_some_and(|(last, at)| last == player && at.elapsed() < RESUMABLE)
+    }
+
     /// Has every link check again what its peer may see.
     pub fn recheck(&self) {
         self.own.send_modify(|_| {});
@@ -92,7 +105,18 @@ impl Engine {
     /// no longer followed. Report every change except the passing of time.
     pub fn set_media(&self, media: Option<Media>) {
         let playing = media.as_ref().is_some_and(|m| m.playing);
-        self.inner.players.own.send_replace(media.map(Playing::new));
+        let media = media.map(Playing::new);
+        let before = self.inner.players.own.borrow().clone();
+        // The later one counts, and one that just paused played until now.
+        let played = [&media, &before]
+            .into_iter()
+            .flatten()
+            .find(|p| p.media.playing);
+        if let Some(played) = played {
+            let played = (played.media.player.clone(), Instant::now());
+            *self.inner.players.played.lock().unwrap() = Some(played);
+        }
+        self.inner.players.own.send_replace(media);
         // Two computers have no open link most of the time. The other one may
         // have been asleep when this started, so each new track tries again.
         if playing && self.inner.features().media {
@@ -134,15 +158,16 @@ impl Inner {
         store.state.features.media && store.peer(peer).is_some_and(|p| p.share.media)
     }
 
-    /// Whether the link to `peer` is in use for something that plays.
+    /// Whether the link to `peer` is in use for something that plays, or was
+    /// paused a moment ago and may go on.
     pub fn is_playing(&self, peer: &EndpointId) -> bool {
-        let playing = |p: &Playing| p.media.playing;
         let theirs = self.players.peers.lock().unwrap();
-        if theirs.get(peer).is_some_and(playing) {
+        if (theirs.get(peer)).is_some_and(|p| p.media.playing || p.since.elapsed() < RESUMABLE) {
             return true;
         }
         drop(theirs);
-        let ours = self.players.own.borrow().as_ref().is_some_and(playing);
+        let ours = (self.players.own.borrow().as_ref())
+            .is_some_and(|p| p.media.playing || self.players.resumable(&p.media.player));
         ours && self.shares_media(peer) && self.check_takes(&[*peer], content::MEDIA).is_ok()
     }
 
@@ -154,14 +179,15 @@ impl Inner {
         let mut hidden = false;
         loop {
             let mut next = own.borrow_and_update().clone();
-            // Something that was paused long ago is no news, unless it has
-            // been on show there since it played.
+            // Something that was paused long ago is no news, unless it is
+            // still on show there.
             next = next.filter(|p| {
                 let shown = || {
                     told.as_ref()
                         .is_some_and(|t| t.media.player == p.media.player)
                 };
-                self.shares_media(&id) && (p.media.playing || shown())
+                let current = p.media.playing || self.players.resumable(&p.media.player);
+                self.shares_media(&id) && (current || shown())
             });
             let mut failed = false;
             if self.check_takes(&[id], content::MEDIA).is_err() {

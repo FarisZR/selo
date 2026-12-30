@@ -111,8 +111,11 @@ private struct FeatureToggles: View {
     var body: some View {
         Toggle(isOn: $choices.clipboard) { label(localized("Shared clipboard"), "doc.on.clipboard", "clipboard") }
         Toggle(isOn: $choices.notifications) { label(localized("Notifications"), "bell", "notification") }
+        // Nothing that plays here is shared, so one device has nothing to switch.
+        if device == nil {
+            Toggle(isOn: $choices.media) { label(localized("Media controls"), "playpause", "media") }
+        }
         Toggle(isOn: $choices.calls) { label(localized("Call alerts"), "phone", "call") }
-        Toggle(isOn: $choices.media) { label(localized("Media controls"), "playpause", "media") }
             .onAppear { choices = device?.share ?? client.state.features }
             .onChange(of: choices) {
                 let current = client.state.devices.first { $0.id == device?.id }?.share ?? client.state.features

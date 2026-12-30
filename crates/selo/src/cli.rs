@@ -11,7 +11,7 @@ use selo_commands::{
 use std::collections::HashMap;
 use std::{cell::RefCell, process::ExitCode, time::Duration};
 use tokio::{runtime::Runtime, sync::mpsc};
-use zbus::{DBusError, proxy};
+use zbus::{DBusError, fdo, proxy};
 
 #[proxy(
     interface = "io.github.fariszr.Selo1",
@@ -251,6 +251,22 @@ impl Linux<'_> {
             .block_on(future)
             .map_err(|e| CliError::Message(describe(&e.into())))
     }
+
+    /// The service may still be the one from before an update.
+    fn known<T>(
+        &self,
+        future: impl Future<Output = zbus::Result<T>>,
+    ) -> Result<Option<T>, CliError> {
+        self.call(async {
+            match future.await {
+                Ok(value) => Ok(Some(value)),
+                Err(e) => match fdo::Error::from(e) {
+                    fdo::Error::UnknownMethod(_) | fdo::Error::UnknownProperty(_) => Ok(None),
+                    e => Err(e.into()),
+                },
+            }
+        })
+    }
 }
 
 impl CliClient for Linux<'_> {
@@ -330,7 +346,7 @@ impl CliClient for Linux<'_> {
         let p = &self.proxy;
         if let Some(id) = device {
             let (clipboard, notifications, calls) = self.call(p.get_device_features(&id))?;
-            let media = self.call(p.get_device_media_controls(&id))?;
+            let media = self.known(p.get_device_media_controls(&id))?;
             let name = self
                 .devices()?
                 .into_iter()
@@ -358,7 +374,7 @@ impl CliClient for Linux<'_> {
                 clipboard: self.call(p.clipboard_sync())?,
                 notifications: self.call(p.notification_sync())?,
                 calls: self.call(p.call_alerts())?,
-                media: self.call(p.media_controls())?,
+                media: self.known(p.media_controls())?,
             },
             mute_on_call: Some(self.call(p.mute_on_call())?),
         })
@@ -372,6 +388,14 @@ impl CliClient for Linux<'_> {
         mute: Option<bool>,
     ) -> Result<(), CliError> {
         let p = &self.proxy;
+        let media = features.as_ref().is_some_and(|f| f.media.is_some());
+        if media && self.known(p.media_controls())?.is_none() {
+            return Err(CliError::Message(
+                "The running service is too old for media controls. Restart it with \
+                 systemctl --user restart selo.service"
+                    .into(),
+            ));
+        }
         if let Some(url) = relay {
             self.call(p.set_relay(&url))?
         }

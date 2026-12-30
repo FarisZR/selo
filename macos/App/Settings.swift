@@ -173,7 +173,10 @@ struct FeatureToggles: View {
         Toggle(isOn: toggle(\.clipboard)) { label(localized("Shared clipboard"), "doc.on.clipboard", "clipboard") }
         Toggle(isOn: toggle(\.notifications)) { label(localized("Mirrored notifications"), "bell", "notification") }
         Toggle(isOn: toggle(\.calls)) { label(localized("Call alerts"), "phone", "call") }
-        Toggle(isOn: toggle(\.media)) { label(localized("Media controls"), "playpause", "media") }
+        // Nothing that plays here is shared, so one device has nothing to switch.
+        if device == nil {
+            Toggle(isOn: toggle(\.media)) { label(localized("Media controls"), "playpause", "media") }
+        }
     }
 
     private func label(_ title: String, _ image: String, _ content: String) -> some View {

@@ -145,6 +145,12 @@ def check(root):
                 press(here, player, "Pause")
                 wait("the video behind it", lambda: state(here, player)["Metadata"]["xesam:title"]["data"]
                      == "Next video" or None)
+                # With both quiet, it goes on with the one that paused last.
+                press(here, player, "Pause")
+                wait("a pause of both", lambda: is_state(here, player, "PlaybackStatus", "Paused"))
+                assert state(here, player)["Metadata"]["xesam:title"]["data"] == "Next video"
+                press(here, player, "Play")
+                wait("the video going on", lambda: is_state(here, player, "PlaybackStatus", "Playing"))
 
                 # Switched off for one device, it can neither see nor press anything.
                 assert "Media: off" in tablet("config", "-d", "Laptop", "--media", "off")

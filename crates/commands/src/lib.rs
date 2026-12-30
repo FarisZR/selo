@@ -220,12 +220,14 @@ pub fn run(args: Args, client: &dyn CliClient) -> Result<String> {
             };
             let f = settings.features;
             out += &format!(
-                "\nClipboard: {}\nNotifications: {}\nCalls: {}\nMedia: {}",
+                "\nClipboard: {}\nNotifications: {}\nCalls: {}",
                 state(f.clipboard),
                 state(f.notifications),
-                state(f.calls),
-                state(f.media)
+                state(f.calls)
             );
+            if let Some(media) = f.media {
+                out += &format!("\nMedia: {}", state(media));
+            }
             if let Some(mute) = settings.mute_on_call {
                 out += &format!("\nMute on calls: {}", state(mute));
             }

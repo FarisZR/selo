@@ -65,7 +65,8 @@ pub struct CliFeatures {
     pub clipboard: bool,
     pub notifications: bool,
     pub calls: bool,
-    pub media: bool,
+    /// `None` where there is nothing to switch.
+    pub media: Option<bool>,
 }
 
 #[derive(Default, PartialEq)]

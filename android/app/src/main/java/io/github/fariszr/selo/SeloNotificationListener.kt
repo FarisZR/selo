@@ -129,6 +129,10 @@ class SeloNotificationListener : NotificationListenerService() {
         val notification = sbn.notification
         val extras = notification.extras
         if (notification.flags and SKIPPED_FLAGS != 0) return
+        // Media controls share these, with a switch of their own.
+        if (notification.category == Notification.CATEGORY_TRANSPORT ||
+            extras.containsKey(Notification.EXTRA_MEDIA_SESSION)
+        ) return
         // A progress bar would send an update for every step.
         if (extras.getInt(Notification.EXTRA_PROGRESS_MAX) > 0) return
         if (isMinimised(sbn.key)) return

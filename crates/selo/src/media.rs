@@ -80,7 +80,7 @@ pub async fn watch(engine: &Engine, bus: &Connection) -> zbus::Result<()> {
     }
 }
 
-/// The player that started last, or that played last if all are quiet.
+/// The player that started last, or that stopped last if all are quiet.
 /// `recent` keeps their order, and whether they played, between calls.
 async fn current(
     bus: &Connection,
@@ -103,17 +103,19 @@ async fn current(
 
 fn choose(recent: &mut Vec<(String, bool)>, players: HashMap<&str, bool>) -> Option<String> {
     recent.retain(|(name, _)| players.contains_key(name.as_str()));
-    for (&name, &playing) in &players {
-        let at = recent.iter().position(|(known, _)| known == name);
-        let played = at.is_some_and(|at| recent[at].1);
-        if playing && !played {
-            at.map(|at| recent.remove(at));
-            recent.insert(0, (name.to_owned(), true));
-        } else if let Some(at) = at {
-            recent[at].1 = playing;
-        } else {
+    for &name in players.keys() {
+        if !recent.iter().any(|(known, _)| known == name) {
             recent.push((name.to_owned(), false));
         }
+    }
+    // Whoever paused the last one wants to go on with that.
+    recent.sort_by_key(|(name, played)| match (*played, players[name.as_str()]) {
+        (false, true) => 0,
+        (true, false) => 1,
+        _ => 2,
+    });
+    for (name, playing) in recent.iter_mut() {
+        *playing = players[name.as_str()];
     }
     let playing = recent.iter().find(|(_, playing)| *playing);
     playing.or(recent.first()).map(|(name, _)| name.clone())
@@ -560,6 +562,13 @@ mod tests {
         assert_eq!(choose(&[("music", true), ("video", true)]), "video");
         // Silence needs both of them paused, one after the other.
         assert_eq!(choose(&[("music", true), ("video", false)]), "music");
+        assert_eq!(choose(&[("music", false), ("video", false)]), "music");
+        // The other way round, and both at once.
+        assert_eq!(choose(&[("music", true), ("video", true)]).len(), 5);
+        assert_eq!(choose(&[("music", false), ("video", true)]), "video");
+        assert_eq!(choose(&[("music", false), ("video", false)]), "video");
+        assert_eq!(choose(&[("music", true), ("video", false)]), "music");
+        assert_eq!(choose(&[("music", true), ("video", true)]), "video");
         assert_eq!(choose(&[("music", false), ("video", false)]), "video");
         assert_eq!(choose(&[("music", false)]), "music");
     }

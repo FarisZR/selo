@@ -1540,6 +1540,11 @@ async fn a_video_can_be_paused_from_another_device() {
 
     tablet.engine.set_media(None);
     eventually("closed", || plays(&phone).is_none()).await;
+    // Nobody follows the players between two connections.
+    tablet.engine.set_media(Some(video(false, 301_000)));
+    eventually("paused a moment ago", || plays(&phone).is_some()).await;
+    tablet.engine.set_media(None);
+    eventually("closed again", || plays(&phone).is_none()).await;
     // It was paused before anyone could see it.
     let mut old = video(false, 0);
     old.player = "music".into();
