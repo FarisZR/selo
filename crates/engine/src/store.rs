@@ -357,6 +357,7 @@ impl Store {
             share: record.share,
             receives: record.takes_all(),
             battery: None,
+            media: None,
             ring: None,
         };
         self.state.peers.retain(|p| p.id != id);

@@ -141,6 +141,10 @@ or when Selo reopens.
 
 Your other devices see the battery of this one only while Selo is connected.
 
+While Selo is open, what plays on a connected device appears below it with
+buttons to pause or skip. iOS gives apps no access to the players of other apps,
+so your other devices can’t control what plays here.
+
 While running, Selo receives mirrored peer notifications, sends dismissals
 back and shows incoming call alerts. CallKit supplies active call state,
 without caller information. Selo cannot read ordinary notifications posted

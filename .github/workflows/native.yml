@@ -17,6 +17,7 @@ on:
       - 'macos/**'
       - 'windows/**'
       - tests/cli.py
+      - tests/media.py
       - tests/install.sh
       - tests/downloads.mjs
       - tests/reports.mjs
@@ -101,6 +102,8 @@ jobs:
       - run: cargo build --locked -p selo
         if: fromJSON(needs.changes.outputs.checks).cli || fromJSON(needs.changes.outputs.checks).desktop
       - run: python3 tests/cli.py target/debug/selo
+        if: fromJSON(needs.changes.outputs.checks).cli
+      - run: python3 tests/media.py target/debug/selo
         if: fromJSON(needs.changes.outputs.checks).cli
       - uses: ./.github/actions/linux
         if: fromJSON(needs.changes.outputs.checks).desktop

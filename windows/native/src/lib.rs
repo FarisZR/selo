@@ -9,8 +9,8 @@ use std::{
 use anyhow::{Result, ensure};
 use qrcode::{Color, QrCode};
 use selo_engine::{
-    Config, DeviceKind, Direction, EndpointId, Engine, Event, Features, Network,
-    NotificationAction, Phase, Transfer, content, read_clipboard_image,
+    Config, DeviceKind, Direction, EndpointId, Engine, Event, Features, Media, MediaAction,
+    Network, NotificationAction, Phase, Transfer, content, read_clipboard_image,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -35,6 +35,14 @@ enum Command {
     CanRestart,
     Battery {
         battery: Option<selo_engine::Battery>,
+    },
+    Media {
+        media: Option<Media>,
+    },
+    ControlMedia {
+        peer: EndpointId,
+        #[serde(flatten)]
+        action: MediaAction,
     },
     Probe,
     Resume,
@@ -125,6 +133,8 @@ async fn command(engine: &Engine, body: &[u8]) -> Result<Value> {
             return Ok(json!(!busy));
         }
         Battery { battery } => engine.set_battery(battery),
+        Media { media } => engine.set_media(media),
+        ControlMedia { peer, action } => engine.control_media(peer, action).await?,
         Probe => {
             engine.sync();
             engine.probe();
@@ -242,14 +252,14 @@ fn transfer(t: &Transfer) -> Value {
 fn peers(engine: &Engine) -> Value {
     Value::Array(engine.peers().iter().map(|p| json!({
         "id":p.id, "name":p.name, "kind":p.kind, "connected":p.connected, "share":p.share,
-        "receives":p.receives, "battery":p.battery,
+        "receives":p.receives, "battery":p.battery, "media":p.media,
         "ring":p.ring.as_ref().map(|r| json!({"on":r.on, "failed":r.failed, "note":r.note})),
     })).collect())
 }
 
 fn snapshot(engine: &Engine) -> Value {
     json!({"event":"state", "name":engine.name(), "relay":engine.relay_url(),
-        "features":engine.features(), "peers":peers(engine),
+        "features":engine.features(), "peers":peers(engine), "mediaWanted":engine.media_wanted(),
         "transfers":engine.transfers().iter().map(|t| transfer(t)).collect::<Vec<_>>()})
 }
 
@@ -259,7 +269,10 @@ fn event(engine: &Engine, message: Event) -> Option<Value> {
         // This computer's own notifications are not shared.
         Event::NotificationAction(_) => return None,
         Event::Ring(_) => return None, // Computers only ask others to ring.
-        Event::PeersChanged => json!({"event":"peers", "peers":peers(engine)}),
+        Event::PeersChanged => {
+            json!({"event":"peers", "peers":peers(engine), "mediaWanted":engine.media_wanted()})
+        }
+        Event::MediaControl { control, .. } => json!({"event":"mediaControl", "control":control}),
         Event::Paired(p) => json!({"event":"paired", "name":p.name}),
         Event::FeaturesChanged(f) => json!({"event":"features", "features":f}),
         Event::RelayWarning(message) => json!({"event":"warning", "message":message}),
@@ -301,6 +314,8 @@ async fn run(options: Options, callback: Emit) -> Result<()> {
             content::BATTERY,
             content::CLIPBOARD_IMAGE,
             content::RINGING,
+            content::MEDIA,
+            content::MEDIA_CONTROL,
         ]
         .into_iter()
         .map(Into::into)
@@ -323,7 +338,9 @@ async fn run(options: Options, callback: Emit) -> Result<()> {
             // Waking another device can take a minute. Nothing else waits for that.
             let slow = matches!(
                 serde_json::from_slice(&bytes),
-                Ok(Command::Act { .. } | Command::ClipboardImage { .. })
+                Ok(Command::Act { .. }
+                    | Command::ClipboardImage { .. }
+                    | Command::ControlMedia { .. })
             );
             let engine = engine.clone();
             let work = async move {

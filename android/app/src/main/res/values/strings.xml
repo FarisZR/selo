@@ -2,6 +2,7 @@
 <resources>
     <string name="app_name" translatable="false">Selo</string>
     <string name="channel_connection">Connection status</string>
+    <string name="channel_media_desc">What plays on your other devices</string>
     <string name="channel_transfers">Transfers</string>
     <string name="channel_transfers_desc">Progress for files being sent or received</string>
     <string name="channel_received">Received</string>
@@ -16,6 +17,14 @@
     <string name="channel_calls_desc">Calls ringing on your other devices</string>
     <string name="channel_ring">Find this device</string>
     <string name="channel_ring_desc">Shown while another device makes this one ring</string>
+    <string name="grant_notification_access_to_control_media">Grant notification access to control what plays here from other devices</string>
+    <string name="media_controls">Media controls</string>
+    <string name="media_controls_description">Pause or skip what plays on one device from another</string>
+    <string name="media_sharing_description">It also sends what plays here, so your other devices can pause or skip it.</string>
+    <string name="next_track">Next track</string>
+    <string name="pause">Pause</string>
+    <string name="play">Play</string>
+    <string name="previous_track">Previous track</string>
     <string name="tile_clipboard">Send clipboard</string>
     <string name="action_copy_to_devices">Copy to devices</string>
     <string name="shared_clipboard_indicator">Selo · Shared clipboard</string>

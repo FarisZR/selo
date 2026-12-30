@@ -45,6 +45,7 @@ function unpackProperties(dict) {
         clipboardSync: dict.ClipboardSync,
         notificationSync: dict.NotificationSync,
         callAlerts: dict.CallAlerts,
+        mediaControls: dict.MediaControls,
         muteOnCall: dict.MuteOnCall,
     };
 }
@@ -455,10 +456,25 @@ export class SeloClient {
             new GLib.VariantType('(bbb)')
         );
         const [clipboard, notifications, calls] = reply.deepUnpack();
-        return {clipboard, notifications, calls};
+        // An older service does not know about these.
+        const media = await this._call(
+            IFACE_NAME,
+            'GetDeviceMediaControls',
+            new GLib.Variant('(s)', [deviceId]),
+            new GLib.VariantType('(b)')
+        ).then(r => r.deepUnpack()[0], () => undefined);
+        return {clipboard, notifications, calls, media};
     }
 
-    async setDeviceFeatures(deviceId, {clipboard, notifications, calls}) {
+    async setDeviceFeatures(deviceId, {clipboard, notifications, calls, media}) {
+        if (media !== undefined) {
+            await this._call(
+                IFACE_NAME,
+                'SetDeviceMediaControls',
+                new GLib.Variant('(sb)', [deviceId, media]),
+                null
+            );
+        }
         await this._call(
             IFACE_NAME,
             'SetDeviceFeatures',
@@ -492,6 +508,10 @@ export class SeloClient {
 
     async setCallAlerts(enabled) {
         await this._setProperty('CallAlerts', new GLib.Variant('b', enabled));
+    }
+
+    async setMediaControls(enabled) {
+        await this._setProperty('MediaControls', new GLib.Variant('b', enabled));
     }
 
     async setMuteOnCall(enabled) {

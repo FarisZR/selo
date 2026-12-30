@@ -214,6 +214,7 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         },
+                        onMedia = { device, action -> core.controlMedia(device.id, action) },
                         onDeviceFeaturesChange = { device, updated ->
                             scope.launch {
                                 runCatching { core.setDeviceFeatures(device.id, updated) }

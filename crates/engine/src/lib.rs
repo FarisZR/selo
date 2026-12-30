@@ -14,6 +14,7 @@ mod continuity;
 mod data;
 mod engine;
 mod files;
+mod media;
 mod mesh;
 mod once;
 mod pairing;
@@ -37,8 +38,9 @@ pub use engine::{Engine, needs_sync, queued_for_anyone, wake_is_ready_notice};
 pub use files::{Source, spool};
 pub use iroh::{EndpointId, RelayUrl};
 pub use proto::{
-    Battery, CallAlert, CallPhase, Clipboard, DeviceKind, Features, NotificationAction,
-    NotificationButton, RemoteNotification, RingRequest, WakePayload, content,
+    Battery, CallAlert, CallPhase, Clipboard, DeviceKind, Features, Media, MediaAction,
+    MediaControl, NotificationAction, NotificationButton, RemoteNotification, RingRequest,
+    WakePayload, content,
 };
 pub use store::NotificationApps;
 
@@ -65,7 +67,7 @@ pub enum Network {
     Local,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Peer {
     pub id: EndpointId,
     pub name: String,
@@ -79,6 +81,8 @@ pub struct Peer {
     pub receives: BTreeSet<String>,
     /// Only while connected, and only if it has one.
     pub battery: Option<Battery>,
+    /// What plays there, as of now. Only while connected.
+    pub media: Option<Media>,
     /// Set while it rings because we asked it to, and shortly after.
     pub ring: Option<RingStatus>,
 }
@@ -239,6 +243,11 @@ pub enum Event {
     NotificationAction(ActionEvent),
     Call(CallEvent),
     Ring(RingEvent),
+    /// A device that sees our [`Engine::set_media`] pressed a button of it.
+    MediaControl {
+        peer: EndpointId,
+        control: MediaControl,
+    },
     FeaturesChanged(Features),
 }
 

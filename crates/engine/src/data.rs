@@ -499,6 +499,14 @@ impl Inner {
             }
             content::CALL => self.on_call(peer, typed!()),
             content::BATTERY => self.on_battery(peer, typed!()),
+            content::MEDIA => self.on_media(peer, typed!()),
+            content::MEDIA_CONTROL => {
+                let control = typed!();
+                // Nobody wants a pause from an hour ago.
+                if data.queued || data.replay || !self.on_media_control(peer, control) {
+                    return refuse(&mut send).await;
+                }
+            }
             content::RING => {
                 let RingRequest {
                     id,

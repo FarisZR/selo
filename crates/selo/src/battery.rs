@@ -30,7 +30,7 @@ const CHARGING: u32 = 1;
 pub async fn watch(engine: &Engine) -> zbus::Result<()> {
     let mut events = engine.events();
     loop {
-        until_wanted(engine, &mut events, true).await;
+        until(&mut events, || engine.battery_wanted()).await;
         let system = Connection::system().await?;
         let display = DisplayProxy::new(&system).await?;
         let mut level = display.receive_percentage_changed().await;
@@ -40,15 +40,17 @@ pub async fn watch(engine: &Engine) -> zbus::Result<()> {
             tokio::select! {
                 changed = level.next() => if changed.is_none() { break; },
                 changed = state.next() => if changed.is_none() { break; },
-                _ = until_wanted(engine, &mut events, false) => break,
+                _ = until(&mut events, || !engine.battery_wanted()) => break,
             }
         }
         engine.set_battery(None);
     }
 }
 
-async fn until_wanted(engine: &Engine, events: &mut Receiver<Event>, wanted: bool) {
-    while engine.battery_wanted() != wanted {
+/// Waits for something that changes with the devices, such as whether one of
+/// them shows the battery.
+pub async fn until(events: &mut Receiver<Event>, met: impl Fn() -> bool) {
+    while !met() {
         loop {
             match events.recv().await {
                 Ok(Event::PeersChanged) | Err(RecvError::Lagged(_)) => break,

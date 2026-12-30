@@ -94,6 +94,8 @@
                                                     Visibility="{Binding CanReceiveClipboard, Converter={StaticResource Visible}}"/>
                                             <Button DockPanel.Dock="Right" Content="{Binding RingAction}" Click="Ring" Margin="0,0,6,0" ToolTip="{local:Translate 'Ring loudly to find it'}"
                                                     Visibility="{Binding CanRing, Converter={StaticResource Visible}}"/>
+                                            <Button DockPanel.Dock="Right" Content="{Binding MediaAction}" Click="ToggleMedia" Margin="0,0,6,0" ToolTip="{Binding MediaTitle}"
+                                                    Visibility="{Binding CanToggleMedia, Converter={StaticResource Visible}}"/>
                                             <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Margin="0,0,8,0"
                                                     IsEnabled="{Binding CanReceiveDraft}"
                                                     Background="Transparent" BorderThickness="0" Click="SendToDevice"
@@ -105,6 +107,8 @@
                                                     <StackPanel>
                                                         <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                                                         <TextBlock Text="{Binding Status}" TextWrapping="Wrap" Opacity="0.7" FontSize="12"/>
+                                                        <TextBlock Text="{Binding MediaTitle}" TextTrimming="CharacterEllipsis" Opacity="0.7" FontSize="12"
+                                                                   Visibility="{Binding HasMedia, Converter={StaticResource Visible}}"/>
                                                     </StackPanel>
                                                 </DockPanel>
                                             </Button>
@@ -202,6 +206,9 @@
                         <CheckBox x:Name="Alerts" Click="SaveFeatures">
                             <TextBlock TextWrapping="Wrap" Text="{local:Translate 'Show phone calls'}"/>
                         </CheckBox>
+                        <CheckBox x:Name="MediaControls" Click="SaveFeatures">
+                            <TextBlock TextWrapping="Wrap" Text="{local:Translate 'Pause or skip what plays on one device from another'}"/>
+                        </CheckBox>
                         <CheckBox x:Name="Mute" Click="SaveMute">
                             <TextBlock TextWrapping="Wrap" Text="{local:Translate 'Mute this PC and pause media during calls'}"/>
                         </CheckBox>
@@ -243,6 +250,9 @@
                         </CheckBox>
                         <CheckBox x:Name="PeerCalls" Click="SavePeer">
                             <TextBlock TextWrapping="Wrap" Text="{local:Translate 'Calls'}"/>
+                        </CheckBox>
+                        <CheckBox x:Name="PeerMedia" Click="SavePeer">
+                            <TextBlock TextWrapping="Wrap" Text="{local:Translate 'Media controls'}"/>
                         </CheckBox>
                         <TextBlock Text="{local:Translate 'Receive notifications from'}" Style="{StaticResource Section}"/>
                         <TextBlock x:Name="AppHint" Style="{StaticResource Hint}"/>

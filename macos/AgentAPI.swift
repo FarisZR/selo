@@ -22,8 +22,8 @@ struct Snapshot: Codable {
 enum Request: Codable {
     case version, snapshot, devices, transfers, clear, wake
     case send([String], [String], String, String?)
-    case cancel(String), ring(String, Bool)
-    case name(String), relay(String), features(Bool?, Bool?, Bool?, String?)
+    case cancel(String), ring(String, Bool), media(String, MediaAction)
+    case name(String), relay(String), features(Bool?, Bool?, Bool?, Bool?, String?)
     case clipboard(String, [String]?, explicit: Bool), latestClipboard
     case clipboardImage(String, [String]?, explicit: Bool)
     case pair(String), unpair(String), startPairing, stopPairing
@@ -149,6 +149,7 @@ final class AgentSession: @unchecked Sendable {
             }
             engine.cancel(transfer: id)
         case .ring(let device, let on): try engine.ring(device: device, on: on)
+        case .media(let device, let action): try engine.controlMedia(device: device, action: action)
         case .name(let name):
             engine.setName(name: name)
             emit(.settings(engine.name(), engine.relayUrl(), engine.features()))
@@ -157,7 +158,7 @@ final class AgentSession: @unchecked Sendable {
             try engine.setRelayUrl(url: url)
             emit(.settings(engine.name(), engine.relayUrl(), engine.features()))
             return try encoder.encode(engine.relayUrl())
-        case .features(let clipboard, let notifications, let calls, let device):
+        case .features(let clipboard, let notifications, let calls, let media, let device):
             try Self.featureLock.withLock {
                 var value = engine.features()
                 if let device {
@@ -169,6 +170,7 @@ final class AgentSession: @unchecked Sendable {
                 if let clipboard { value.clipboard = clipboard }
                 if let notifications { value.notifications = notifications }
                 if let calls { value.calls = calls }
+                if let media { value.media = media }
                 if let device { try engine.setDeviceFeatures(device: device, features: value) }
                 else { engine.setFeatures(features: value); emit(.settings(engine.name(), engine.relayUrl(), value)) }
             }

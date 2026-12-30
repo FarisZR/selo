@@ -158,6 +158,7 @@ struct QuickSend: View {
                         }.help("Send clipboard").disabled(!device.takesClipboard)
                     }
                     RingNote(device: device)
+                    if let media = device.media { MediaRow(media: media) { client.press($0, on: device) } }
                 }
             }
             ForEach(client.transfers.filter { !$0.finished }, id: \.id) { item in

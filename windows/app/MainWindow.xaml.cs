@@ -20,6 +20,7 @@ public partial class MainWindow : Window
     readonly ObservableCollection<Transfer> transfers = new();
     readonly Toasts toasts;
     readonly CallAudio audio;
+    readonly Players players;
     Peer[] peers = [];
     Peer? sharing;
     CodeWindow? code;
@@ -48,6 +49,7 @@ public partial class MainWindow : Window
         }
         StartUpdates();
         audio = new CallAudio(Report);
+        players = new Players(Dispatcher, media => Run(async () => await engine.Request(new { op = "media", media })));
         toasts = new Toasts(Dispatcher, BringToFront, Report, balloon);
         clipboard = new ClipboardSync(
             this,
@@ -78,6 +80,7 @@ public partial class MainWindow : Window
         pending?.Dispose();
         clipboard.Stop();
         audio.Restore();
+        players.Follow(false);
         toasts.Stop();
     }
 
@@ -152,9 +155,18 @@ public partial class MainWindow : Window
                 foreach (var t in Get<Transfer[]>("transfers")) ShowTransfer(t, false);
                 NoHistory.Visibility = Visible(transfers.Count == 0);
                 SendBattery();
+                players.Follow(Get<bool>("mediaWanted"));
                 if (IsVisible) Refresh();
                 break;
-            case "peers": SetPeers(Get<Peer[]>("peers")); break;
+            case "peers":
+                SetPeers(Get<Peer[]>("peers"));
+                players.Follow(Get<bool>("mediaWanted"));
+                break;
+            case "mediaControl":
+                var press = message.GetProperty("control");
+                players.Press(press.GetProperty("player").GetString()!, press.GetProperty("action").GetString()!,
+                    press.TryGetProperty("position_ms", out var position) ? position.GetInt64() : 0);
+                break;
             case "features": ApplyFeatures(Get<Features>("features")); break;
             case "paired":
                 if (code is { Pairing: true }) code.Close();
@@ -208,12 +220,14 @@ public partial class MainWindow : Window
         AutoClipboard.IsChecked = clipboard.Enabled = features.Clipboard;
         Mirror.IsChecked = features.Notifications;
         Alerts.IsChecked = features.Calls;
+        MediaControls.IsChecked = features.Media;
         PrunePhoneEvents();
     }
 
     void SaveFeatures(object sender, RoutedEventArgs e) => Run(async () =>
     {
-        var features = new Features(AutoClipboard.IsChecked == true, Mirror.IsChecked == true, Alerts.IsChecked == true);
+        var features = new Features(AutoClipboard.IsChecked == true, Mirror.IsChecked == true, Alerts.IsChecked == true,
+            MediaControls.IsChecked == true);
         ApplyFeatures(features);
         await engine.Request(new { op = "features", features });
     });
@@ -390,6 +404,12 @@ public partial class MainWindow : Window
     {
         var peer = (Peer)((Button)sender).DataContext;
         await engine.Request(new { op = "ring", peer = peer.Id, on = !peer.Ringing });
+    });
+
+    void ToggleMedia(object sender, RoutedEventArgs e) => Run(async () =>
+    {
+        var peer = (Peer)((Button)sender).DataContext;
+        await engine.Request(new { op = "controlMedia", peer = peer.Id, action = peer.Media?.Playing == true ? "pause" : "play" });
     });
 
     void SendClipboard(object sender, RoutedEventArgs e) => ShareClipboard(((Peer)((Button)sender).DataContext).Id);

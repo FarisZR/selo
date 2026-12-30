@@ -5,7 +5,7 @@ struct Snapshot {
     var relay = ""
     var devices: [Device] = []
     var transfers: [Transfer] = []
-    var features = Features(clipboard: true, notifications: true, calls: true)
+    var features = Features(clipboard: true, notifications: true, calls: true, media: true)
     var pendingContent: Set<String> = []
     var pendingShare: Bool { !pendingContent.isEmpty }
     var batteryWanted = false
@@ -37,7 +37,7 @@ actor Session {
             let client = try Selo.start(dataDir: root.path, downloadDir: log.inbox.path,
                                         defaultName: tablet ? "iPad" : "iPhone",
                                         kind: tablet ? .tablet : .phone,
-                                        receives: ["file", "text", "clipboard", "clipboard_image", "notification", "notification_dismiss", "call", "ringing", "battery"],
+                                        receives: ["file", "text", "clipboard", "clipboard_image", "notification", "notification_dismiss", "call", "ringing", "battery", "media"],
                                         listener: events)
             lock = fd
             engine = client

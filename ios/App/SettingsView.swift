@@ -106,12 +106,13 @@ struct SettingsView: View {
 private struct FeatureToggles: View {
     @ObservedObject var client: Client
     let device: Device?
-    @State private var choices = Features(clipboard: true, notifications: true, calls: true)
+    @State private var choices = Features(clipboard: true, notifications: true, calls: true, media: true)
 
     var body: some View {
         Toggle(isOn: $choices.clipboard) { label(localized("Shared clipboard"), "doc.on.clipboard", "clipboard") }
         Toggle(isOn: $choices.notifications) { label(localized("Notifications"), "bell", "notification") }
         Toggle(isOn: $choices.calls) { label(localized("Call alerts"), "phone", "call") }
+        Toggle(isOn: $choices.media) { label(localized("Media controls"), "playpause", "media") }
             .onAppear { choices = device?.share ?? client.state.features }
             .onChange(of: choices) {
                 let current = client.state.devices.first { $0.id == device?.id }?.share ?? client.state.features

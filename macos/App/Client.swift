@@ -25,7 +25,7 @@ final class Client: ObservableObject {
     @Published var transfers: [Transfer] = []
     @Published var name = ""
     @Published var relay = ""
-    @Published var features = Features(clipboard: true, notifications: true, calls: true)
+    @Published var features = Features(clipboard: true, notifications: true, calls: true, media: true)
     @Published var panel: Panel?
     @Published var status: String?
     @Published var ready = false
@@ -272,7 +272,11 @@ final class Client: ObservableObject {
             updateClipboard()
             alerts.checkCalls()
         }
-        run { try $0.perform(.features(value.clipboard, value.notifications, value.calls, device)) }
+        run { try $0.perform(.features(value.clipboard, value.notifications, value.calls, value.media, device)) }
+    }
+
+    func press(_ action: MediaAction, on device: Device) {
+        run { try $0.perform(.media(device.id, action)) }
     }
 
     func chooseFiles(for ids: [String] = []) {

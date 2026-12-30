@@ -29,6 +29,7 @@ use crate::{
     battery::Batteries,
     continuity::{Continuity, refuse},
     files,
+    media::Players,
     mesh::{Applied, MeshSync},
     pairing::PairLink,
     proto::{
@@ -129,6 +130,7 @@ pub(crate) struct Inner {
     pairing_secret: Mutex<Option<[u8; 16]>>,
     pub continuity: Continuity,
     pub batteries: Batteries,
+    pub players: Players,
     pub rings: Rings,
     /// What this client can make use of, whatever the user switched off.
     pub receivable: Mutex<BTreeSet<String>>,
@@ -261,6 +263,7 @@ impl Engine {
             pairing_secret: Default::default(),
             continuity: Default::default(),
             batteries: Default::default(),
+            players: Default::default(),
             rings: Default::default(),
             receivable: Mutex::new(receivable),
             inbox_names: inbox.iter().cloned().collect(),
@@ -333,6 +336,7 @@ impl Engine {
 
     pub fn peers(&self) -> Vec<Peer> {
         let shows_battery = self.inner.takes(content::BATTERY);
+        let shows_media = self.inner.takes(content::MEDIA);
         let links = self.inner.links.lock().unwrap();
         let store = self.inner.store.lock().unwrap();
         store
@@ -352,6 +356,7 @@ impl Engine {
                     receives: p.takes_all(),
                     battery: (self.inner.batteries.of(&p.id))
                         .filter(|_| connected && shows_battery),
+                    media: (self.inner.players.of(&p.id)).filter(|_| connected && shows_media),
                 }
             })
             .collect()
@@ -1176,6 +1181,7 @@ impl Inner {
         };
         if visible_change {
             self.batteries.recheck();
+            self.players.recheck();
             self.emit(Event::PeersChanged);
         }
     }
@@ -1350,7 +1356,8 @@ impl Inner {
             .cloned()
     }
 
-    fn expire_idle(&self, id: EndpointId) -> bool {
+    /// Whether links to `id` close when idle: both are computers.
+    pub fn expire_idle(&self, id: EndpointId) -> bool {
         // Phones manage their own connection lifetime according to their mode.
         self.config.resident
             && self
@@ -1367,6 +1374,7 @@ impl Inner {
         let expire_idle = self.expire_idle(id);
         debug!(peer = %id.fmt_short(), "linked");
         self.batteries.forget(&id);
+        self.players.forget(&id);
         {
             let mut links = self.links.lock().unwrap();
             links.insert(id, conn.clone());
@@ -1385,10 +1393,12 @@ impl Inner {
         tokio::spawn(async move {
             let mut idle_since = Instant::now();
             let mut battery = std::pin::pin!(this.share_battery(&conn));
+            let mut media = std::pin::pin!(this.share_media(&conn));
             loop {
                 tokio::select! {
                     _ = this.shutdown.cancelled() => break,
                     _ = &mut battery => break,
+                    _ = &mut media => break,
                     stream = conn.accept_bi() => match stream {
                         Ok((send, recv)) => {
                             idle_since = Instant::now();
@@ -1406,7 +1416,7 @@ impl Inner {
                         }
                     },
                     _ = tokio::time::sleep(IDLE_LINK / 2), if expire_idle => {
-                        if this.is_transferring(&id) {
+                        if this.is_transferring(&id) || this.is_playing(&id) {
                             idle_since = Instant::now();
                         } else if idle_since.elapsed() > IDLE_LINK
                             && this.pending.load(Ordering::Relaxed) == 0
@@ -1935,7 +1945,7 @@ impl Inner {
         }
     }
 
-    fn spawn_link(self: Arc<Self>, id: EndpointId, wake: bool) {
+    pub fn spawn_link(self: Arc<Self>, id: EndpointId, wake: bool) {
         let pending = self.pending();
         tokio::spawn(async move {
             let _pending = pending;

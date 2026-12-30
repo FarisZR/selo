@@ -61,6 +61,8 @@ trait Selo {
         notifications: bool,
         calls: bool,
     ) -> zbus::Result<()>;
+    fn get_device_media_controls(&self, device_id: &str) -> zbus::Result<bool>;
+    fn set_device_media_controls(&self, device_id: &str, enabled: bool) -> zbus::Result<()>;
     #[zbus(property)]
     fn device_name(&self) -> zbus::Result<String>;
     #[zbus(property)]
@@ -79,6 +81,10 @@ trait Selo {
     fn call_alerts(&self) -> zbus::Result<bool>;
     #[zbus(property)]
     fn set_call_alerts(&self, enabled: bool) -> zbus::Result<()>;
+    #[zbus(property)]
+    fn media_controls(&self) -> zbus::Result<bool>;
+    #[zbus(property)]
+    fn set_media_controls(&self, enabled: bool) -> zbus::Result<()>;
     #[zbus(property)]
     fn mute_on_call(&self) -> zbus::Result<bool>;
     #[zbus(property)]
@@ -324,6 +330,7 @@ impl CliClient for Linux<'_> {
         let p = &self.proxy;
         if let Some(id) = device {
             let (clipboard, notifications, calls) = self.call(p.get_device_features(&id))?;
+            let media = self.call(p.get_device_media_controls(&id))?;
             let name = self
                 .devices()?
                 .into_iter()
@@ -338,6 +345,7 @@ impl CliClient for Linux<'_> {
                     clipboard,
                     notifications,
                     calls,
+                    media,
                 },
                 mute_on_call: None,
             });
@@ -350,6 +358,7 @@ impl CliClient for Linux<'_> {
                 clipboard: self.call(p.clipboard_sync())?,
                 notifications: self.call(p.notification_sync())?,
                 calls: self.call(p.call_alerts())?,
+                media: self.call(p.media_controls())?,
             },
             mute_on_call: Some(self.call(p.mute_on_call())?),
         })
@@ -371,7 +380,10 @@ impl CliClient for Linux<'_> {
         }
         if let Some(f) = features {
             if let Some(id) = device {
-                // The per-device D-Bus method still takes all three switches.
+                if let Some(value) = f.media {
+                    self.call(p.set_device_media_controls(&id, value))?;
+                }
+                // The other switches of a device share one method.
                 let (clipboard, notifications, calls) = self.call(p.get_device_features(&id))?;
                 self.call(p.set_device_features(
                     &id,
@@ -388,6 +400,9 @@ impl CliClient for Linux<'_> {
                 }
                 if let Some(value) = f.calls {
                     self.call(p.set_call_alerts(value))?;
+                }
+                if let Some(value) = f.media {
+                    self.call(p.set_media_controls(value))?;
                 }
             }
         }

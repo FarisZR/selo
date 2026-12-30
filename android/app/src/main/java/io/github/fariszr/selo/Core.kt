@@ -20,6 +20,7 @@ import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.Log
 import android.webkit.MimeTypeMap
+import android.widget.Toast
 import io.github.fariszr.selo.engine.Battery
 import io.github.fariszr.selo.engine.CallAlert
 import io.github.fariszr.selo.engine.CallEvent
@@ -29,6 +30,7 @@ import io.github.fariszr.selo.engine.Device
 import io.github.fariszr.selo.engine.DeviceKind
 import io.github.fariszr.selo.engine.Features
 import io.github.fariszr.selo.engine.Listener
+import io.github.fariszr.selo.engine.MediaAction
 import io.github.fariszr.selo.engine.NotificationAction
 import io.github.fariszr.selo.engine.NotificationEvent
 import io.github.fariszr.selo.engine.OpenFile
@@ -76,9 +78,11 @@ private const val FEATURE_CACHE_PREFS = "selo_feature_cache"
 private const val KEY_CLIPBOARD = "clipboard"
 private const val KEY_NOTIFICATIONS = "notifications"
 private const val KEY_CALLS = "calls"
+private const val KEY_MEDIA = "media"
 private const val DEVICE_CACHE_PREFS = "selo_device_cache"
 private const val KEY_DEVICES_JSON = "devices_json"
-private const val NOTIFICATION_ACTION = "notification_action"
+// Both reach into other apps, which takes notification access.
+private val WITH_ACCESS = listOf("notification_action", "media_control")
 
 class Core(context: Context) {
     private val appContext = context.applicationContext
@@ -100,6 +104,12 @@ class Core(context: Context) {
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var networkNotifyJob: Job? = null
     private var batteryReceiver: BroadcastReceiver? = null
+    private val players by lazy {
+        Players(appContext) { media ->
+            scope.launch(lifecycleDispatcher) { engine?.setMedia(media) }
+        }
+    }
+    private val remotePlayers by lazy { RemotePlayers(appContext) }
     private var reconnectJob: Job? = null
     private var restartJob: Job? = null
     @Volatile
@@ -328,7 +338,7 @@ class Core(context: Context) {
                 defaultName = defaultDeviceName(appContext),
                 kind = deviceKind(appContext),
                 receives = if (SeloNotificationListener.isAccessGranted(appContext)) {
-                    receivable() + NOTIFICATION_ACTION
+                    receivable() + WITH_ACCESS
                 } else {
                     receivable()
                 },
@@ -363,6 +373,7 @@ class Core(context: Context) {
         }
         engine = null
         followBattery(false)
+        players.follow(false)
         networkNotifyJob?.cancel()
         networkNotifyJob = null
         unregisterNetworkCallback()
@@ -376,7 +387,8 @@ class Core(context: Context) {
             .onFailure { Log.w(TAG, "close failed", it) }
         releaseBurstWakeLock()
 
-        _devices.value = _devices.value.map { it.copy(connected = false, battery = null, ring = null) }
+        _devices.value = _devices.value.map { it.copy(connected = false, battery = null, media = null, ring = null) }
+        remotePlayers.show(emptyList())
     }
 
     /** Only while a connected device shows it: Android reports every change of the voltage, too. */
@@ -414,6 +426,7 @@ class Core(context: Context) {
         _devices.value = list
         Shortcuts.update(appContext, list)
         writeDeviceCacheIfChanged(appContext, list)
+        remotePlayers.show(list)
         keepWhileRinging(list.any { it.ring?.on == true })
         if (firstPair && isForeground()) ConnectionService.refresh(appContext)
     }
@@ -453,6 +466,7 @@ class Core(context: Context) {
                 val list = runCatching { selo.devices() }.getOrNull() ?: return@launch
                 publishDevices(list)
                 followBattery(selo.batteryWanted())
+                players.follow(selo.mediaWanted())
             }
         }
 
@@ -524,6 +538,8 @@ class Core(context: Context) {
         override fun onRing(event: RingEvent) {
             Ringer.handle(appContext, event)
         }
+
+        override fun onMediaControl(player: String, action: MediaAction) = players.press(player, action)
 
         override fun onFeaturesChanged(features: Features) {
             publishFeatures(features)
@@ -779,8 +795,25 @@ class Core(context: Context) {
     }
 
     /** For when the user grants or withdraws notification access. */
-    fun offerNotificationActions(on: Boolean) {
-        scope.launch(lifecycleDispatcher) { engine?.setReceivable(listOf(NOTIFICATION_ACTION), on) }
+    fun notificationAccessChanged(on: Boolean) {
+        scope.launch(lifecycleDispatcher) {
+            val selo = engine ?: return@launch
+            selo.setReceivable(WITH_ACCESS, on)
+            players.follow(on && selo.mediaWanted())
+        }
+    }
+
+    /** Presses a button of what plays on another device. */
+    fun controlMedia(deviceId: String, action: MediaAction, onDone: () -> Unit = {}) {
+        sendEventBurst(
+            "media",
+            onFailure = { error ->
+                scope.launch(Dispatchers.Main) {
+                    Toast.makeText(appContext, readableError(appContext, error), Toast.LENGTH_SHORT).show()
+                }
+            },
+            onDone = onDone,
+        ) { it.controlMedia(deviceId, action) }
     }
 
     /** Presses a button of a notification on the device it came from. */
@@ -1137,7 +1170,7 @@ class Core(context: Context) {
     companion object {
         val CONTENT = listOf(
             "file", "text", "clipboard", "clipboard_image", "notification",
-            "notification_dismiss", "call", "battery", "ringing",
+            "notification_dismiss", "call", "battery", "ringing", "media",
         )
 
         private val nativeInitialized = AtomicBoolean(false)
@@ -1210,6 +1243,7 @@ class Core(context: Context) {
                                     clipboard = obj.optBoolean("shareClipboard", true),
                                     notifications = obj.optBoolean("shareNotifications", true),
                                     calls = obj.optBoolean("shareCalls", true),
+                                    media = obj.optBoolean("shareMedia", true),
                                 ),
                                 receives = obj.optString("receives", "").split(' ').filter { it.isNotEmpty() },
                             )
@@ -1231,6 +1265,7 @@ class Core(context: Context) {
                         put("shareClipboard", device.share.clipboard)
                         put("shareNotifications", device.share.notifications)
                         put("shareCalls", device.share.calls)
+                        put("shareMedia", device.share.media)
                         put("receives", device.receives.joinToString(" "))
                     }
                 )
@@ -1249,6 +1284,7 @@ class Core(context: Context) {
                 clipboard = prefs.getBoolean(KEY_CLIPBOARD, true),
                 notifications = prefs.getBoolean(KEY_NOTIFICATIONS, true),
                 calls = prefs.getBoolean(KEY_CALLS, true),
+                media = prefs.getBoolean(KEY_MEDIA, true),
             )
         }
 
@@ -1257,6 +1293,7 @@ class Core(context: Context) {
                 .putBoolean(KEY_CLIPBOARD, features.clipboard)
                 .putBoolean(KEY_NOTIFICATIONS, features.notifications)
                 .putBoolean(KEY_CALLS, features.calls)
+                .putBoolean(KEY_MEDIA, features.media)
                 .apply()
         }
 

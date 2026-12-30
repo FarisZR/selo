@@ -13,7 +13,7 @@ def checks(paths, full=False):
 
     engine = changed("crates/engine/", "Cargo.toml", "Cargo.lock", ".cargo/", "rust-toolchain")
     translations = changed("locales/")
-    cli = translations or changed("crates/commands/", "crates/selo/", "tests/cli.py")
+    cli = translations or changed("crates/commands/", "crates/selo/", "tests/cli.py", "tests/media.py")
     ffi = changed("crates/ffi/")
     desktop = translations or changed("linux/", "tests/flatpak", "tests/plasma.sh", ".github/actions/linux/")
     native = changed("windows/native/")

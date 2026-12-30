@@ -18,6 +18,7 @@ use crate::{
     battery,
     bus::{self, Service},
     clipboard::{self, Clipboard},
+    media,
     notify::{Notifier, Replies},
     system,
 };
@@ -74,10 +75,19 @@ pub async fn run() -> Result<()> {
                 }
             }
             // Only now, because a server has no reason to run UPower.
-            if let Err(e) = battery::watch(&engine).await {
-                info!("the battery is not shown on other devices: {e}");
-            }
-            engine.set_battery(None);
+            let battery = async {
+                if let Err(e) = battery::watch(&engine).await {
+                    info!("the battery is not shown on other devices: {e}");
+                }
+                engine.set_battery(None);
+            };
+            let players = async {
+                if let Err(e) = media::watch(&engine, &bus).await {
+                    warn!("other devices do not see what plays here: {e}");
+                }
+                engine.set_media(None);
+            };
+            tokio::join!(battery, players, media::show(&engine));
         }
     });
     let muter = Arc::new(CallMuter::with_bus(bus.clone()));
@@ -143,6 +153,7 @@ async fn forward(
     bus.object_server()
         .at(bus::PATH, Replies(notifier.clone()))
         .await?;
+    let players = bus.clone();
     tokio::spawn({
         let notifier = notifier.clone();
         async move {
@@ -240,11 +251,21 @@ async fn forward(
                 .await?;
                 notifier.call_alert(&e).await;
             }
+            Ok(Event::MediaControl { control, .. }) => {
+                let bus = players.clone();
+                // A player that hangs must not hold up everything else.
+                tokio::spawn(async move {
+                    if let Err(e) = media::press(&bus, &control).await {
+                        warn!("could not control {}: {e}", control.player);
+                    }
+                });
+            }
             Ok(Event::FeaturesChanged(_)) => {
                 let service = service.get().await;
                 service.clipboard_sync_changed(emitter).await?;
                 service.notification_sync_changed(emitter).await?;
                 service.call_alerts_changed(emitter).await?;
+                service.media_controls_changed(emitter).await?;
             }
             // Nothing of this computer's own is sent to other devices.
             Ok(Event::NotificationAction(_)) => {}
@@ -275,11 +296,13 @@ async fn show_image(
 
 /// Nobody sees these on a server, so phones need not send them. A desktop keeps
 /// them through logins and logouts, so that nobody hears about each of those.
-const ON_SCREEN: [&str; 4] = [
+const ON_SCREEN: [&str; 6] = [
     content::NOTIFICATION,
     content::NOTIFICATION_DISMISS,
     content::CALL,
     content::BATTERY,
+    content::MEDIA,
+    content::MEDIA_CONTROL,
 ];
 const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
 

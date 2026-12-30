@@ -29,6 +29,7 @@ public partial class MainWindow
         PeerClipboard.IsChecked = sharing.Share.Clipboard;
         PeerNotifications.IsChecked = sharing.Share.Notifications;
         PeerCalls.IsChecked = sharing.Share.Calls;
+        PeerMedia.IsChecked = sharing.Share.Media;
         LabelSharing();
         Apps.Children.Clear();
         Run(LoadApps);
@@ -38,14 +39,16 @@ public partial class MainWindow
     {
         if (sharing == null) return;
         foreach (var (check, label, content) in new[] { (PeerClipboard, Tr("Clipboard"), "clipboard"),
-            (PeerNotifications, Tr("Notifications"), "notification"), (PeerCalls, Tr("Calls"), "call") })
+            (PeerNotifications, Tr("Notifications"), "notification"), (PeerCalls, Tr("Calls"), "call"),
+            (PeerMedia, Tr("Media controls"), "media") })
             check.Content = (content == "clipboard" ? sharing.CanReceiveClipboard : sharing.Receives.Contains(content)) ? label
                 : Tr("{0} · {1} doesn’t accept this right now", label, sharing.Name);
     }
 
     void SavePeer(object sender, RoutedEventArgs e) => Run(async () =>
     {
-        var features = new Features(PeerClipboard.IsChecked == true, PeerNotifications.IsChecked == true, PeerCalls.IsChecked == true);
+        var features = new Features(PeerClipboard.IsChecked == true, PeerNotifications.IsChecked == true, PeerCalls.IsChecked == true,
+            PeerMedia.IsChecked == true);
         await engine.Request(new { op = "features", peer = sharing!.Id, features });
     });
 

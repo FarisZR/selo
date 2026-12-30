@@ -50,7 +50,7 @@ struct EngineSmoke {
         let link = try b.startPairing()
         let peer = try await app.run { try $0.pair(link: link) }
         precondition(peer.name == "Desktop")
-        let sharing = Features(clipboard: true, notifications: false, calls: true)
+        let sharing = Features(clipboard: true, notifications: false, calls: true, media: true)
         try await app.run { client in
             client.setName(name: "Phone")
             client.setFeatures(features: sharing)

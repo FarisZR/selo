@@ -10,7 +10,8 @@ and free, with no account. Send to a sleeping laptop and the file waits.
 If the connection drops, the transfer picks up where it stopped.
 
 You can also share copied text and images, reply to Android notifications,
-see incoming calls and battery levels, or ring a misplaced Android phone.
+see incoming calls and battery levels, pause a video that plays on another
+device, or ring a misplaced Android phone.
 Choose what to share with each device.
 
 ## Get Selo

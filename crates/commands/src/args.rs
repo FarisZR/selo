@@ -64,6 +64,9 @@ pub enum Command {
         /// Show incoming calls from paired phones
         #[arg(long)]
         calls: Option<Switch>,
+        /// Show what plays on your devices and control it from each of them
+        #[arg(long)]
+        media: Option<Switch>,
         /// Mute this computer while a paired phone rings
         #[arg(long)]
         #[cfg(target_os = "linux")]

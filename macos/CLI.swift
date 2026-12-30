@@ -119,7 +119,7 @@ final class CLI: CliClient, @unchecked Sendable {
         let peer = state.devices.first { $0.id == device }
         if device != nil && peer == nil { throw CliError.Message("Device no longer paired.") }
         let f = peer?.share ?? state.features
-        let features = CliFeatures(clipboard: f.clipboard, notifications: f.notifications, calls: f.calls)
+        let features = CliFeatures(clipboard: f.clipboard, notifications: f.notifications, calls: f.calls, media: f.media)
         let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
         return CliSettings(name: peer?.name ?? state.name, relay: state.relay,
                            folder: downloads?.appending(path: "Selo").path ?? "",
@@ -131,7 +131,7 @@ final class CLI: CliClient, @unchecked Sendable {
             if let relay { try service.perform(.relay(relay)) }
             if let name { try service.perform(.name(name)) }
             if let f = features {
-                try service.perform(.features(f.clipboard, f.notifications, f.calls, device))
+                try service.perform(.features(f.clipboard, f.notifications, f.calls, f.media, device))
             }
         }
     }

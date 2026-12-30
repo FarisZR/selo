@@ -198,6 +198,15 @@ fun SettingsSheet(
                 checked = features.calls,
                 onCheckedChange = { onFeaturesChange(features.copy(calls = it)) },
             )
+            NotificationAccessRow(
+                title = stringResource(R.string.media_controls),
+                subtitle = stringResource(R.string.media_controls_description),
+                accessGranted = setup.notificationAccessGranted,
+                reviewPermissions = reviewPermissions,
+                checked = features.media,
+                onCheckedChange = { onFeaturesChange(features.copy(media = it)) },
+                missingAccess = stringResource(R.string.grant_notification_access_to_control_media),
+            )
             if (!setup.phoneStateGranted) {
                 SettingsRow(
                     title = stringResource(R.string.phone_call_detection),
@@ -408,6 +417,7 @@ private fun NotificationAccessRow(
     reviewPermissions: () -> Unit,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
+    missingAccess: String = stringResource(R.string.grant_notification_access_to_send_from),
 ) {
     fun change(value: Boolean) {
         if (value != checked) onCheckedChange(value)
@@ -418,7 +428,7 @@ private fun NotificationAccessRow(
         subtitle = if (accessGranted) {
             subtitle
         } else {
-            stringResource(R.string.grant_notification_access_to_send_from)
+            missingAccess
         },
         checked = checked,
         onCheckedChange = ::change,

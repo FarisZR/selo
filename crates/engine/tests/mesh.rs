@@ -12,9 +12,9 @@ use iroh::{
 };
 use selo_engine::{
     ActionEvent, Battery, CallAlert, CallPhase, Clipboard, ClipboardImageEvent, Config, DataBody,
-    DeviceKind, EndpointId, Engine, Event, Features, Network, NotificationAction,
-    NotificationButton, Phase, RemoteNotification, Transfer, WakePayload, content,
-    decode_wake_payload, dispatch_inline, needs_sync, wake_is_ready_notice, wake_sender,
+    DeviceKind, EndpointId, Engine, Event, Features, Media, MediaAction, MediaControl, Network,
+    NotificationAction, NotificationButton, Phase, RemoteNotification, Transfer, WakePayload,
+    content, decode_wake_payload, dispatch_inline, needs_sync, wake_is_ready_notice, wake_sender,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -698,6 +698,7 @@ async fn inline_wake_payload_round_trip_and_topic_isolation() {
             clipboard: false,
             notifications: false,
             calls: false,
+            media: false,
         };
         assert!(dispatch_inline(
             &body(&stranger, payload),
@@ -848,6 +849,7 @@ async fn per_device_sharing_filters_continuity_targets() {
                 clipboard: false,
                 notifications: false,
                 calls: false,
+                media: true,
             },
         )
         .unwrap();
@@ -857,6 +859,7 @@ async fn per_device_sharing_filters_continuity_targets() {
             clipboard: false,
             notifications: false,
             calls: false,
+            media: true,
         }
     );
 
@@ -925,6 +928,7 @@ async fn receiver_feature_advertisement_stops_sender() {
         clipboard: true,
         notifications: false,
         calls: false,
+        media: true,
     });
     // Wait briefly for the greeting to arrive on phone.
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -1446,6 +1450,161 @@ async fn a_battery_goes_only_to_devices_that_show_it() {
         .set_receivable(&[content::BATTERY], true)
         .unwrap();
     eventually("caught up", || shown(&server) == battery(50, false)).await;
+}
+
+fn video(playing: bool, position_ms: u64) -> Media {
+    Media {
+        player: "browser".into(),
+        app: "Browser".into(),
+        title: "A long video".into(),
+        artist: String::new(),
+        playing,
+        position_ms: Some(position_ms),
+        duration_ms: Some(600_000),
+        rate: 1.0,
+        can_toggle: true,
+        can_next: false,
+        can_previous: false,
+        can_seek: true,
+    }
+}
+
+/// A phone, a tablet that plays something, and no computer.
+async fn players() -> [Device; 2] {
+    let mut out = Vec::new();
+    for (name, kind) in [("Phone", DeviceKind::Phone), ("Tablet", DeviceKind::Tablet)] {
+        let home = tempfile::tempdir().unwrap();
+        let names = [content::MEDIA, content::MEDIA_CONTROL].map(Into::into);
+        let list = [laptop_content(), names.into()].concat();
+        let engine = start_with(name, home.path(), kind, list).await;
+        out.push(Device { engine, home });
+    }
+    out.try_into().ok().unwrap()
+}
+
+fn plays(device: &Device) -> Option<Media> {
+    device.engine.peers()[0].media.clone()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_video_can_be_paused_from_another_device() {
+    let [phone, tablet] = players().await;
+    pair(&phone, &tablet).await;
+
+    // It is no reason to connect.
+    tablet.engine.set_media(Some(video(true, 5_000)));
+    tokio::time::sleep(QUIET).await;
+    assert!(!phone.engine.peers()[0].connected);
+    assert!(!tablet.engine.media_wanted());
+    let pause = || phone.engine.control_media(tablet.id(), MediaAction::Pause);
+    assert!(pause().await.is_err(), "nothing is on show");
+
+    phone.reaches(&tablet, "hello").await;
+    assert!(tablet.engine.media_wanted());
+    eventually("on connecting", || plays(&phone).is_some()).await;
+    let first = plays(&phone).unwrap();
+    assert!(
+        first.playing && first.position_ms >= Some(5_000),
+        "{first:?}"
+    );
+
+    // Time passes without another message, and small corrections are no news.
+    let mut events = phone.engine.events();
+    tokio::time::sleep(QUIET).await;
+    let position = first.position_ms.unwrap() + QUIET.as_millis() as u64;
+    assert!(plays(&phone).unwrap().position_ms.unwrap() >= position);
+    tablet.engine.set_media(Some(video(true, position + 500)));
+    stays_quiet(&mut events, |_| true).await;
+    tablet.engine.set_media(Some(video(true, 300_000)));
+    eventually("a jump", || {
+        plays(&phone).unwrap().position_ms >= Some(300_000)
+    })
+    .await;
+
+    let mut asked = tablet.engine.events();
+    pause().await.unwrap();
+    let control = until(&mut asked, |e| match e {
+        Event::MediaControl { peer, control } => Some((peer, control)),
+        _ => None,
+    })
+    .await;
+    let expected = MediaControl {
+        player: "browser".into(),
+        action: MediaAction::Pause,
+    };
+    assert_eq!(control, (phone.id(), expected));
+    tablet.engine.set_media(Some(video(false, 301_000)));
+    eventually("paused", || plays(&phone) == Some(video(false, 301_000))).await;
+    let seek = MediaAction::Seek { position_ms: 7 };
+    phone.engine.control_media(tablet.id(), seek).await.unwrap();
+
+    tablet.engine.set_media(None);
+    eventually("closed", || plays(&phone).is_none()).await;
+    // It was paused before anyone could see it.
+    let mut old = video(false, 0);
+    old.player = "music".into();
+    tablet.engine.set_media(Some(old));
+    tokio::time::sleep(QUIET).await;
+    assert_eq!(plays(&phone), None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn media_stays_with_the_devices_it_is_shared_with() {
+    let [phone, tablet] = players().await;
+    pair(&phone, &tablet).await;
+    tablet.engine.set_media(Some(video(true, 0)));
+    phone.reaches(&tablet, "hello").await;
+    eventually("shown", || plays(&phone).is_some()).await;
+
+    let off = Features {
+        media: false,
+        ..Features::default()
+    };
+    let control = |player: &str| json!({"player": player, "action": "pause"}).to_string();
+    let press = async |player: &str| {
+        let body = control(player);
+        let sent = phone
+            .engine
+            .send_live(tablet.id(), "media_control", body.as_bytes());
+        sent.await.is_ok()
+    };
+    assert!(press("browser").await);
+    assert!(!press("music").await, "not what is on show");
+
+    tablet.engine.set_peer_features(phone.id(), off).unwrap();
+    eventually("hidden", || plays(&phone).is_none()).await;
+    assert!(!tablet.engine.media_wanted());
+    assert!(!press("browser").await, "not its business any more");
+
+    tablet
+        .engine
+        .set_peer_features(phone.id(), Features::default())
+        .unwrap();
+    eventually("shown again", || plays(&phone).is_some()).await;
+    tablet.engine.set_features(off);
+    eventually("switched off", || plays(&phone).is_none()).await;
+    assert!(!tablet.engine.media_wanted());
+    let takes = |name| phone.engine.peers()[0].receives.contains(name);
+    eventually("no controls", || !takes(content::MEDIA_CONTROL)).await;
+}
+
+/// They have no link most of the time, and no phone looks for them.
+#[tokio::test(flavor = "multi_thread")]
+async fn playing_something_connects_two_computers() {
+    let [mut desk, mut couch] = devices(["Desk", "Couch"]).await;
+    for (device, name) in [(&mut desk, "Desk"), (&mut couch, "Couch")] {
+        device.engine.shutdown().await;
+        let list = [laptop_content(), vec![content::MEDIA.into()]].concat();
+        device.engine = start_with(name, device.home.path(), DeviceKind::Desktop, list).await;
+    }
+    pair(&desk, &couch).await;
+    assert!(!desk.engine.peers()[0].connected);
+    assert!(couch.engine.media_wanted());
+    couch.engine.set_media(Some(video(false, 0)));
+    tokio::time::sleep(QUIET).await;
+    assert!(!desk.engine.peers()[0].connected);
+    couch.engine.set_media(Some(video(true, 0)));
+    eventually("shown", || plays(&desk).is_some()).await;
 }
 
 /// Devices update one by one, so the wire format has to stay.

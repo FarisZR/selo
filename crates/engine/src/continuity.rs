@@ -166,7 +166,10 @@ impl Engine {
             true
         });
         if changed {
+            self.inner.players.recheck();
             self.inner.emit(Event::FeaturesChanged(features));
+            // Whether to follow the battery or a player may have changed too.
+            self.inner.emit(Event::PeersChanged);
         }
     }
 
@@ -210,6 +213,7 @@ impl Engine {
                 .share = share;
             store.save_logged();
         }
+        self.inner.players.recheck();
         self.inner.emit(Event::PeersChanged);
         Ok(())
     }
@@ -779,6 +783,13 @@ impl Inner {
         }
         proto::write_frame(&mut send, msg, body).await?;
         Ok((send, recv))
+    }
+
+    /// Sends a short message and returns the answer, however long that takes.
+    pub(crate) async fn exchange(&self, conn: &Connection, msg: &Msg) -> Result<Msg> {
+        let (mut send, mut recv) = self.open_request(conn, msg, msg.body()).await?;
+        send.finish()?;
+        proto::read_msg(&mut recv).await
     }
 
     /// Sends one message and waits until the peer has handled it.

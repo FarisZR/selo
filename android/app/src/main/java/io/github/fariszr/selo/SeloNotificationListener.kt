@@ -56,13 +56,13 @@ class SeloNotificationListener : NotificationListenerService() {
 
     override fun onListenerConnected() {
         instance = this
-        seloCore.offerNotificationActions(Sharing.NOTIFICATIONS.allowed(this))
+        seloCore.notificationAccessChanged(Sharing.NOTIFICATIONS.allowed(this))
     }
 
     override fun onListenerDisconnected() {
         if (instance === this) instance = null
         // Withdrawn access: the setting itself changes a moment later.
-        seloCore.offerNotificationActions(false)
+        seloCore.notificationAccessChanged(false)
     }
 
     override fun onDestroy() {

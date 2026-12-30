@@ -64,6 +64,9 @@ pub struct Device {
     /// Only while connected, and only if it has one.
     #[uniffi(default = None)]
     pub battery: Option<Battery>,
+    /// What plays there. Only while connected.
+    #[uniffi(default = None)]
+    pub media: Option<Media>,
     /// Set while it rings because we asked it to, and shortly after.
     #[uniffi(default = None)]
     pub ring: Option<RingStatus>,
@@ -84,6 +87,36 @@ pub struct Battery {
     pub percent: u8,
     /// False on a charger that is no longer charging, as when it is full.
     pub charging: bool,
+}
+
+/// What a device is playing, or has paused. The position is as of now, and
+/// moves on by itself at `rate` while it plays.
+#[derive(uniffi::Record)]
+pub struct Media {
+    /// Tells the players of a device apart.
+    pub player: String,
+    pub app: String,
+    pub title: String,
+    pub artist: String,
+    pub playing: bool,
+    pub position_ms: Option<u64>,
+    /// Unknown for a live stream.
+    pub duration_ms: Option<u64>,
+    pub rate: f64,
+    /// It can be paused, or continued if it is.
+    pub can_toggle: bool,
+    pub can_next: bool,
+    pub can_previous: bool,
+    pub can_seek: bool,
+}
+
+#[derive(uniffi::Enum)]
+pub enum MediaAction {
+    Play,
+    Pause,
+    Next,
+    Previous,
+    Seek { position_ms: u64 },
 }
 
 #[derive(Clone, Copy, uniffi::Enum)]
@@ -129,6 +162,7 @@ pub struct Features {
     pub clipboard: bool,
     pub notifications: bool,
     pub calls: bool,
+    pub media: bool,
 }
 
 #[derive(uniffi::Record)]
@@ -245,6 +279,8 @@ pub trait Listener: Send + Sync {
     fn on_call(&self, event: CallEvent);
     /// Only apps that turn on "ring" with `set_receivable` get this.
     fn on_ring(&self, event: RingEvent);
+    /// Another device pressed a button of `player`, from our `set_media`.
+    fn on_media_control(&self, player: String, action: MediaAction);
     fn on_features_changed(&self, features: Features);
 }
 
@@ -286,6 +322,9 @@ fn dispatch(listener: &dyn Listener, event: Event) {
             id: e.id,
             on: e.on,
         }),
+        Event::MediaControl { control, .. } => {
+            listener.on_media_control(control.player, control.action.into());
+        }
         Event::FeaturesChanged(f) => listener.on_features_changed(f.into()),
     }
 }
@@ -499,6 +538,26 @@ impl Selo {
             percent: b.percent,
             charging: b.charging,
         }));
+    }
+
+    /// Whether another device shows what plays here. Follow the players only
+    /// while this is true, and ask again whenever the devices changed.
+    pub fn media_wanted(&self) -> bool {
+        self.engine.media_wanted()
+    }
+
+    /// What plays here, or nothing once that ends or is no longer followed.
+    /// Report every change except the passing of time.
+    pub fn set_media(&self, media: Option<Media>) {
+        let _guard = self.runtime.enter();
+        self.engine.set_media(media.map(Into::into));
+    }
+
+    /// Presses a button of what `Device.media` shows. The new state arrives
+    /// there as well.
+    pub fn control_media(&self, device: String, action: MediaAction) -> Result<()> {
+        let press = self.engine.control_media(parse_id(&device)?, action.into());
+        Ok(self.runtime.block_on(press)?)
     }
 
     pub fn set_device_features(&self, device: String, features: Features) -> Result<()> {
@@ -1015,6 +1074,7 @@ impl From<engine::Peer> for Device {
                 percent: b.percent,
                 charging: b.charging,
             }),
+            media: p.media.map(Into::into),
             ring: p.ring.map(|r| RingStatus {
                 on: r.on,
                 failed: r.failed,
@@ -1062,6 +1122,7 @@ impl From<Features> for engine::Features {
             clipboard: f.clipboard,
             notifications: f.notifications,
             calls: f.calls,
+            media: f.media,
         }
     }
 }
@@ -1072,6 +1133,7 @@ impl From<engine::Features> for Features {
             clipboard: f.clipboard,
             notifications: f.notifications,
             calls: f.calls,
+            media: f.media,
         }
     }
 }
@@ -1185,6 +1247,68 @@ impl From<CallAlert> for engine::CallAlert {
                 CallPhase::Ended => engine::CallPhase::Ended,
             },
             timestamp_ms: c.timestamp_ms,
+        }
+    }
+}
+
+impl From<engine::Media> for Media {
+    fn from(m: engine::Media) -> Self {
+        Self {
+            player: m.player,
+            app: m.app,
+            title: m.title,
+            artist: m.artist,
+            playing: m.playing,
+            position_ms: m.position_ms,
+            duration_ms: m.duration_ms,
+            rate: m.rate,
+            can_toggle: m.can_toggle,
+            can_next: m.can_next,
+            can_previous: m.can_previous,
+            can_seek: m.can_seek,
+        }
+    }
+}
+
+impl From<Media> for engine::Media {
+    fn from(m: Media) -> Self {
+        Self {
+            player: m.player,
+            app: m.app,
+            title: m.title,
+            artist: m.artist,
+            playing: m.playing,
+            position_ms: m.position_ms,
+            duration_ms: m.duration_ms,
+            rate: m.rate,
+            can_toggle: m.can_toggle,
+            can_next: m.can_next,
+            can_previous: m.can_previous,
+            can_seek: m.can_seek,
+        }
+    }
+}
+
+impl From<engine::MediaAction> for MediaAction {
+    fn from(a: engine::MediaAction) -> Self {
+        match a {
+            engine::MediaAction::Play => Self::Play,
+            engine::MediaAction::Pause => Self::Pause,
+            engine::MediaAction::Next => Self::Next,
+            engine::MediaAction::Previous => Self::Previous,
+            engine::MediaAction::Seek { position_ms } => Self::Seek { position_ms },
+        }
+    }
+}
+
+impl From<MediaAction> for engine::MediaAction {
+    fn from(a: MediaAction) -> Self {
+        match a {
+            MediaAction::Play => Self::Play,
+            MediaAction::Pause => Self::Pause,
+            MediaAction::Next => Self::Next,
+            MediaAction::Previous => Self::Previous,
+            MediaAction::Seek { position_ms } => Self::Seek { position_ms },
         }
     }
 }

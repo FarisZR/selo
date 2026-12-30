@@ -102,7 +102,9 @@ before announcing a release.
 - This client receives other devices’ notifications and call alerts, and can
   ring a paired Android device from its menu, the menu bar popover or
   `selo ring`. It does not collect notifications or call state from other Mac
-  apps, and Macs cannot be rung. Call muting uses the current audio output’s
+  apps, and Macs cannot be rung. It controls what plays on other devices from
+  the sidebar and the menu bar, but macOS offers no public way to share what
+  plays on the Mac. Call muting uses the current audio output’s
   mute control when supported.
 
 ## Local checks

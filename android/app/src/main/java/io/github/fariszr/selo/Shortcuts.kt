@@ -123,7 +123,7 @@ object Shortcuts {
                 kind = DeviceKind.PHONE,
                 connected = false,
                 versionNote = "",
-                share = Features(clipboard = true, notifications = true, calls = true),
+                share = Features(clipboard = true, notifications = true, calls = true, media = true),
                 receives = emptyList(),
             )
         }

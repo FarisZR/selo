@@ -176,6 +176,7 @@ pub fn run(args: Args, client: &dyn CliClient) -> Result<String> {
             clipboard,
             notifications,
             calls,
+            media,
             #[cfg(target_os = "linux")]
             mute_on_call,
         } => {
@@ -195,6 +196,7 @@ pub fn run(args: Args, client: &dyn CliClient) -> Result<String> {
                 clipboard: clipboard.map(enabled),
                 notifications: notifications.map(enabled),
                 calls: calls.map(enabled),
+                media: media.map(enabled),
             };
             let changes = (changes != CliChanges::default()).then_some(changes);
             let relay = relay.map(|s| if s == "default" { String::new() } else { s });
@@ -218,10 +220,11 @@ pub fn run(args: Args, client: &dyn CliClient) -> Result<String> {
             };
             let f = settings.features;
             out += &format!(
-                "\nClipboard: {}\nNotifications: {}\nCalls: {}",
+                "\nClipboard: {}\nNotifications: {}\nCalls: {}\nMedia: {}",
                 state(f.clipboard),
                 state(f.notifications),
-                state(f.calls)
+                state(f.calls),
+                state(f.media)
             );
             if let Some(mute) = settings.mute_on_call {
                 out += &format!("\nMute on calls: {}", state(mute));

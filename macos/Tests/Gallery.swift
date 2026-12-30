@@ -28,13 +28,16 @@ enum Gallery {
         await settle()
         await save(window, "welcome")
 
-        let sharing = Features(clipboard: true, notifications: true, calls: true)
+        let sharing = Features(clipboard: true, notifications: true, calls: true, media: true)
         let receives = ["file", "text", "clipboard", "clipboard_image", "notification",
-                        "notification_dismiss", "call", "ringing", "battery"]
+                        "notification_dismiss", "call", "ringing", "battery", "media"]
         client.devices = [
             Device(id: "a", name: "Pixel 9", kind: .phone, connected: true, versionNote: "",
                    share: sharing, receives: receives + ["ring", "notification_action"],
-                   battery: Battery(percent: 84, charging: false)),
+                   battery: Battery(percent: 84, charging: false),
+                   media: Media(player: "1", app: "Music", title: "Low Tide", artist: "The Harbour", playing: true,
+                                positionMs: 61_000, durationMs: 214_000, rate: 1, canToggle: true,
+                                canNext: true, canPrevious: true, canSeek: true)),
             Device(id: "b", name: "Living room", kind: .desktop, connected: true, versionNote: "",
                    share: sharing, receives: receives),
             Device(id: "c", name: "Tablet", kind: .tablet, connected: false, versionNote: "",

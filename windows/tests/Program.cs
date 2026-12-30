@@ -79,7 +79,10 @@ if (child)
     var pc = await Paired();
     Check(pc.Name == "PC", "Pairing failed");
     await engine.Request(new { op = "battery", battery = new Battery(42, true) });
+    await engine.Request(new { op = "media", media = new Media("video", "Browser", "A video", "", true, 1000, 60000, 1, true, false, false, true) });
     await engine.Request(new { op = "probe" });
+    var press = (await Expect("mediaControl")).GetProperty("control");
+    Check(press.GetProperty("player").GetString() == "video" && press.GetProperty("action").GetString() == "pause", "Media button");
     var clip = await Expect("clipboard");
     Check(clip.GetProperty("text").GetString() == "pc copy", "Automatic clipboard");
     await engine.Request(new { op = "clipboard", text = "phone copy", manual = true, peer = pc.Id });
@@ -93,7 +96,7 @@ if (child)
     var folder = Path.Combine(dir, "Photos");
     Directory.CreateDirectory(folder);
     File.WriteAllText(Path.Combine(folder, "file ١.txt"), "contents");
-    await engine.Request(new { op = "features", peer = pc.Id, features = new Features(true, true, false) });
+    await engine.Request(new { op = "features", peer = pc.Id, features = new Features(true, true, false, true) });
     await engine.Request(new { op = "send", peers = new[] { pc.Id }, paths = new[] { folder } });
     await Expect("transfer", e => e.GetProperty("transfer").GetProperty("phase").GetString() == "done");
     return;
@@ -122,8 +125,9 @@ try
     Check(!reader.CanReceiveDraft && !reader.CanReceiveClipboard && !reader.CanRing, "Undeclared actions available");
     var images = reader with { Receives = ["clipboard_image"] };
     Check(images.CanReceiveClipboard && !images.CanReceiveDraft, "Image-only clipboard unavailable");
-    await Expect("peers", m => m.GetProperty("peers")[0].Deserialize<Peer>(json)!.Status
-        == "Connected, battery 42%, charging");
+    await Expect("peers", m => m.GetProperty("peers")[0].Deserialize<Peer>(json)! is
+        { Status: "Connected, battery 42%, charging", MediaTitle: "A video", CanToggleMedia: true, MediaAction: "Pause" });
+    await engine.Request(new { op = "controlMedia", peer = peer.Id, action = "pause" });
     await engine.Request(new { op = "clipboard", text = "pc copy", manual = false });
     var clip = await Expect("clipboard");
     Check(clip.GetProperty("text").GetString() == "phone copy", "Explicit clipboard");
