@@ -11,6 +11,7 @@ import time
 import cli
 
 PLAYER = "org.mpris.MediaPlayer2.Player"
+PREFIX = "org.mpris.MediaPlayer2."
 OBJECT = "/org/mpris/MediaPlayer2"
 
 # Keeps to what a browser does: no property for what it cannot do, and one
@@ -83,7 +84,7 @@ def busctl(env, *args):
 
 def remote(env):
     names = busctl(env, "list") or []
-    return next((n["name"] for n in names if n["name"].startswith("org.mpris.MediaPlayer2.selo.")), None)
+    return next((n["name"] for n in names if n["name"].startswith(PREFIX + "selo.")), None)
 
 
 def state(env, player):
@@ -110,12 +111,15 @@ def check(root):
             laptop("pair", cli.link(invite))
             assert invite.wait(timeout=30) == 0
 
-        def play(name, title, log):
-            return subprocess.Popen([sys.executable, "-W", "ignore", "-c", FAKE, name, title], env=there, stdout=log)
+        def play(name, title, log, env=there):
+            return subprocess.Popen([sys.executable, "-W", "ignore", "-c", FAKE, name, title], env=env, stdout=log)
+
+        def connection():
+            return next((n["connection"] for n in busctl(here, "list") or [] if n["name"] == player), None)
 
         with open(root / "video", "w+") as video_log, open(root / "music", "w+") as music_log:
             video = play("browser", "A video", video_log)
-            music = None
+            music = local = None
             try:
                 player = wait("the video on the laptop", lambda: remote(here))
                 assert remote(there) is None, "The laptop sent the video back"
@@ -152,6 +156,22 @@ def check(root):
                 press(here, player, "Play")
                 wait("the video going on", lambda: is_state(here, player, "PlaybackStatus", "Playing"))
 
+                # What plays on the laptop goes first: the video steps back behind it,
+                # and away once it is paused, until it plays again.
+                before = connection()
+                local = play("local", "Here", subprocess.DEVNULL, here)
+                wait("the video behind the laptop's own player",
+                     lambda: (now := connection()) and now != before or None)
+                press(here, player, "Pause")
+                wait("the paused video to go", lambda: remote(here) is None or None)
+                press(here, PREFIX + "local", "Pause")
+                time.sleep(1)
+                assert remote(here) is None, "The paused video is in the way of the laptop's own player"
+                press(there, PREFIX + "browser", "Play")
+                wait("the video again", lambda: remote(here))
+                local.terminate()
+                local.wait()
+
                 # Switched off for one device, it can neither see nor press anything.
                 assert "Media: off" in tablet("config", "-d", "Laptop", "--media", "off")
                 wait("nothing to show", lambda: remote(here) is None or None)
@@ -159,6 +179,8 @@ def check(root):
                 wait("the video again", lambda: remote(here))
             finally:
                 video.terminate()
+                if local:
+                    local.terminate()
                 if music:
                     music.terminate()
             wait("the end of the players", lambda: remote(here) is None or None)

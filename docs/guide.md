@@ -174,9 +174,13 @@ macOS and iOS offer apps no public way to see or control what other apps play.
 Each device shares one player: the one that plays, or else the last one that
 did. Selo sends the title, artist, app and position, but not the artwork or
 the volume. None of it wakes a sleeping device. Computers connect to each
-other when something starts to play, and stay connected for ten minutes after
-a pause so that you can go on from there. A phone or tablet takes part while it
+other when something starts to play. A phone or tablet takes part while it
 is connected, which with Battery saver is only while you use Selo.
+
+You can go on with something for ten minutes after a pause. Then it disappears
+from your other devices until it plays again. On Linux, what plays on the
+computer itself goes first and keeps the media keys: something paused on another
+device disappears at once.
 
 To keep it to yourself, turn off **Media controls** in Settings, or run
 `selo config --media off`. On devices that share what they play, **Sharing**

@@ -3,13 +3,13 @@
 //! key and `playerctl` already knows how to show and control.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     time::{Duration, Instant},
 };
 
 use futures_util::{FutureExt, StreamExt, stream};
 use selo_engine::{EndpointId, Engine, Event, Media, MediaAction, MediaControl};
-use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::{broadcast::error::RecvError, watch::Receiver, watch::Sender};
 use tracing::{debug, warn};
 use zbus::{
     Connection, MatchRule, MessageStream, OwnedVariant, Variant,
@@ -45,13 +45,14 @@ pub fn is_local(name: &str) -> bool {
         .is_some_and(|name| !STAND_INS.iter().any(|other| name.starts_with(other)))
 }
 
-/// Reports what plays here while another device shows it, and leaves the
-/// players alone the rest of the time.
-pub async fn watch(engine: &Engine, bus: &Connection) -> zbus::Result<()> {
+/// Reports what plays here while another device shows it, and `busy` while
+/// this one shows another. Leaves the players alone the rest of the time.
+pub async fn watch(engine: &Engine, bus: &Connection, busy: &Sender<bool>) -> zbus::Result<()> {
+    let wanted = || engine.media_wanted() || engine.peers().iter().any(|p| p.media.is_some());
     let mut events = engine.events();
     let mut recent = Vec::new();
     loop {
-        until(&mut events, || engine.media_wanted()).await;
+        until(&mut events, wanted).await;
         let owners = MatchRule::builder()
             .msg_type(Type::Signal)
             .sender("org.freedesktop.DBus")
@@ -68,16 +69,23 @@ pub async fn watch(engine: &Engine, bus: &Connection) -> zbus::Result<()> {
             MessageStream::for_match_rule(states, bus, None).await?,
         );
         loop {
-            engine.set_media(current(bus, &mut recent).await?);
+            let media = current(bus, &mut recent).await?;
+            tell(busy, media.as_ref().is_some_and(|m| m.playing));
+            engine.set_media(media);
             tokio::select! {
                 change = changes.next() => if change.is_none() { break; },
-                _ = until(&mut events, || !engine.media_wanted()) => break,
+                _ = until(&mut events, || !wanted()) => break,
             }
             tokio::time::sleep(SETTLE).await;
             while let Some(Some(_)) = changes.next().now_or_never() {}
         }
+        tell(busy, false);
         engine.set_media(None);
     }
+}
+
+fn tell(busy: &Sender<bool>, now: bool) {
+    busy.send_if_modified(|was| std::mem::replace(was, now) != now);
 }
 
 /// The player that started last, or that stopped last if all are quiet.
@@ -248,14 +256,33 @@ fn text_or_path(value: &Variant<'_>) -> String {
     }
 }
 
-/// Offers what plays on other devices as players of this desktop.
-pub async fn show(engine: &Engine) {
+/// Offers what plays on other devices as players of this desktop. Desktops
+/// give the media keys to a player that appears, even if it is paused, and
+/// leave them there while it plays. So what plays here goes first: another
+/// device then steps back behind it, or away until it plays again.
+pub async fn show(engine: &Engine, mut busy: Receiver<bool>) {
     let mut events = engine.events();
     let mut shown: HashMap<EndpointId, Shown> = HashMap::new();
+    let mut away = HashSet::new();
+    let mut was_busy = false;
     loop {
+        let is_busy = *busy.borrow_and_update();
         let mut gone = std::mem::take(&mut shown);
+        if is_busy && !was_busy {
+            for (_, player) in gone.drain() {
+                player.close().await;
+            }
+        }
+        was_busy = is_busy;
         for peer in engine.peers() {
-            let Some(media) = peer.media else { continue };
+            if peer.media.as_ref().is_some_and(|m| m.playing) {
+                away.remove(&peer.id);
+            } else if is_busy {
+                away.insert(peer.id);
+            }
+            let Some(media) = peer.media.filter(|_| !away.contains(&peer.id)) else {
+                continue;
+            };
             let known = match gone.remove(&peer.id) {
                 Some(mut known) => known.update(media).await.map(|()| known),
                 None => Shown::new(engine, peer.id, media).await,
@@ -266,13 +293,19 @@ pub async fn show(engine: &Engine) {
             }
         }
         for (_, player) in gone {
-            let _ = player.bus.close().await;
+            player.close().await;
         }
         loop {
-            match events.recv().await {
-                Ok(Event::PeersChanged) | Err(RecvError::Lagged(_)) => break,
-                Ok(_) => {}
-                Err(RecvError::Closed) => return,
+            tokio::select! {
+                changed = busy.changed() => match changed {
+                    Ok(()) => break,
+                    Err(_) => return,
+                },
+                event = events.recv() => match event {
+                    Ok(Event::PeersChanged) | Err(RecvError::Lagged(_)) => break,
+                    Ok(_) => {}
+                    Err(RecvError::Closed) => return,
+                },
             }
         }
     }
@@ -281,6 +314,7 @@ pub async fn show(engine: &Engine) {
 /// Every player has the same path, so each needs a connection of its own.
 struct Shown {
     bus: Connection,
+    name: String,
     media: Media,
     since: Instant,
 }
@@ -291,18 +325,25 @@ impl Shown {
             engine: engine.clone(),
             peer,
         };
-        let id = peer.to_string();
+        let name = format!("{PREFIX}selo.d{}", &peer.to_string()[..16]);
         let bus = bus::session_builder()
             .serve_at(PATH, Root(remote()))
             .serve_at(PATH, remote())
-            .name(format!("{PREFIX}selo.d{}", &id[..16]))
+            .name(name.as_str())
             .build()
             .await?;
         Ok(Self {
             bus,
+            name,
             media,
             since: Instant::now(),
         })
+    }
+
+    /// The name is free again afterwards, for the next connection.
+    async fn close(self) {
+        let _ = self.bus.release_name(self.name.as_str()).await;
+        let _ = self.bus.close().await;
     }
 
     async fn update(&mut self, media: Media) -> zbus::Result<()> {

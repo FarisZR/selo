@@ -81,13 +81,14 @@ pub async fn run() -> Result<()> {
                 }
                 engine.set_battery(None);
             };
+            let (busy, plays_here) = tokio::sync::watch::channel(false);
             let players = async {
-                if let Err(e) = media::watch(&engine, &bus).await {
+                if let Err(e) = media::watch(&engine, &bus, &busy).await {
                     warn!("other devices do not see what plays here: {e}");
                 }
                 engine.set_media(None);
             };
-            tokio::join!(battery, players, media::show(&engine));
+            tokio::join!(battery, players, media::show(&engine, plays_here));
         }
     });
     let muter = Arc::new(CallMuter::with_bus(bus.clone()));

@@ -210,7 +210,7 @@ For `battery`, it is JSON such as `{"percent":85,"charging":true}`.
 `media_control` presses a button of it, such as
 `{"player":"spotify","action":"pause"}`. A device that lists `media` shows
 the players of others, and one that lists `media_control` has players to
-control. Send both live. A queued or replayed control is refused.
+control. Both sides drop what has been paused for ten minutes. Send both live. A queued or replayed control is refused.
 The `clipboard_image` handler expects an image description in `metadata`.
 The `file` handler expects an array such as
 `[{"path":"one","size":3},{"path":"two","size":2}]`. Concatenate the

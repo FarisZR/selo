@@ -4,7 +4,7 @@
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use anyhow::{Context, Result};
@@ -23,16 +23,17 @@ use crate::{
 const JUMP_MS: u64 = 2_000;
 /// Changing the track changes several things, one after the other.
 const PAUSE: Duration = Duration::from_millis(250);
-/// How long something paused can be continued from another device. Android
-/// keeps a paused player's service for as long.
-const RESUMABLE: Duration = Duration::from_secs(600);
+/// How long something paused can be continued from another device, and then no
+/// longer gets in the way there. Android keeps a paused player's service for
+/// as long.
+const RESUMABLE: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 600 });
 
 #[derive(Default)]
 pub(crate) struct Players {
     own: watch::Sender<Option<Playing>>,
     /// The player here that others last saw playing, and until when. Outlives
     /// the connection, which may drop while it is paused.
-    played: Mutex<Option<(String, Instant)>>,
+    played: Mutex<Option<(String, SystemTime)>>,
     peers: Mutex<HashMap<EndpointId, Playing>>,
 }
 
@@ -41,6 +42,8 @@ pub(crate) struct Players {
 struct Playing {
     media: Media,
     since: Instant,
+    /// Unlike `since`, this goes on while the device sleeps.
+    changed: SystemTime,
 }
 
 impl Playing {
@@ -48,7 +51,12 @@ impl Playing {
         Self {
             media: media.clamped(),
             since: Instant::now(),
+            changed: SystemTime::now(),
         }
+    }
+
+    fn is_current(&self) -> bool {
+        self.media.playing || !left(self.changed).is_zero()
     }
 
     fn now(&self) -> Media {
@@ -66,20 +74,28 @@ impl Playing {
     }
 }
 
+/// How much longer something can be continued that paused at `paused`.
+fn left(paused: SystemTime) -> Duration {
+    let passed = paused.elapsed().unwrap_or_default();
+    RESUMABLE.saturating_sub(passed)
+}
+
 impl Players {
     pub fn of(&self, peer: &EndpointId) -> Option<Media> {
-        self.peers.lock().unwrap().get(peer).map(Playing::now)
+        let peers = self.peers.lock().unwrap();
+        peers.get(peer).filter(|p| p.is_current()).map(Playing::now)
     }
 
     pub fn forget(&self, peer: &EndpointId) {
         self.peers.lock().unwrap().remove(peer);
     }
 
-    /// Whether `player` played a moment ago, and is not one that was paused
-    /// long before anyone looked.
-    fn resumable(&self, player: &str) -> bool {
+    /// How much longer `player` can be continued. Nothing if it was paused long
+    /// before anyone looked.
+    fn resumable(&self, player: &str) -> Duration {
         let played = self.played.lock().unwrap();
-        (played.as_ref()).is_some_and(|(last, at)| last == player && at.elapsed() < RESUMABLE)
+        let played = played.as_ref().filter(|(last, _)| last == player);
+        played.map_or(Duration::ZERO, |(_, at)| left(*at))
     }
 
     /// Has every link check again what its peer may see.
@@ -113,7 +129,7 @@ impl Engine {
             .flatten()
             .find(|p| p.media.playing);
         if let Some(played) = played {
-            let played = (played.media.player.clone(), Instant::now());
+            let played = (played.media.player.clone(), SystemTime::now());
             *self.inner.players.played.lock().unwrap() = Some(played);
         }
         self.inner.players.own.send_replace(media);
@@ -162,12 +178,12 @@ impl Inner {
     /// paused a moment ago and may go on.
     pub fn is_playing(&self, peer: &EndpointId) -> bool {
         let theirs = self.players.peers.lock().unwrap();
-        if (theirs.get(peer)).is_some_and(|p| p.media.playing || p.since.elapsed() < RESUMABLE) {
+        if theirs.get(peer).is_some_and(Playing::is_current) {
             return true;
         }
         drop(theirs);
         let ours = (self.players.own.borrow().as_ref())
-            .is_some_and(|p| p.media.playing || self.players.resumable(&p.media.player));
+            .is_some_and(|p| p.media.playing || !self.players.resumable(&p.media.player).is_zero());
         ours && self.shares_media(peer) && self.check_takes(&[*peer], content::MEDIA).is_ok()
     }
 
@@ -179,16 +195,9 @@ impl Inner {
         let mut hidden = false;
         loop {
             let mut next = own.borrow_and_update().clone();
-            // Something that was paused long ago is no news, unless it is
-            // still on show there.
-            next = next.filter(|p| {
-                let shown = || {
-                    told.as_ref()
-                        .is_some_and(|t| t.media.player == p.media.player)
-                };
-                let current = p.media.playing || self.players.resumable(&p.media.player);
-                self.shares_media(&id) && (current || shown())
-            });
+            let paused = next.as_ref().filter(|p| !p.media.playing);
+            let left = paused.map(|p| self.players.resumable(&p.media.player));
+            next = next.filter(|_| self.shares_media(&id) && left != Some(Duration::ZERO));
             let mut failed = false;
             if self.check_takes(&[id], content::MEDIA).is_err() {
                 // It keeps what it got before, and shows that again later.
@@ -213,11 +222,13 @@ impl Inner {
                 changed = own.changed() => if changed.is_err() { return; },
                 // Old news would offer to pause what stopped long ago.
                 _ = tokio::time::sleep(REPLY_TIMEOUT), if failed => {}
+                _ = tokio::time::sleep(left.unwrap_or_default()), if left.is_some_and(|l| !l.is_zero()) => {}
             }
         }
     }
 
-    pub fn on_media(&self, from: EndpointId, media: Option<Media>) {
+    pub fn on_media(self: &Arc<Self>, from: EndpointId, media: Option<Media>) {
+        let paused = media.as_ref().is_some_and(|m| !m.playing);
         let mut peers = self.players.peers.lock().unwrap();
         match media {
             Some(media) => drop(peers.insert(from, Playing::new(media))),
@@ -225,6 +236,16 @@ impl Inner {
         }
         drop(peers);
         self.emit(Event::PeersChanged);
+        // The other device may be asleep when this has been paused for too long.
+        if paused {
+            let this = Arc::downgrade(self);
+            tokio::spawn(async move {
+                tokio::time::sleep(RESUMABLE + PAUSE).await;
+                if let Some(this) = this.upgrade() {
+                    this.emit(Event::PeersChanged);
+                }
+            });
+        }
     }
 
     /// Returns false if `from` cannot see what it wants to control.
@@ -258,4 +279,66 @@ fn is_news(next: Option<&Playing>, told: Option<&Playing>) -> bool {
     };
     told.position_ms = next.position_ms;
     jumped || told != next
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{DeviceKind, engine::tests::paired_engines};
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn what_was_paused_long_ago_is_no_longer_offered() {
+        let (tablet, laptop, _home) = paired_engines(DeviceKind::Laptop).await;
+        laptop.set_receivable(&[content::MEDIA], true).unwrap();
+        tablet
+            .send_clipboard_now("connect".into(), None, false)
+            .await
+            .unwrap();
+        let video = |playing| Media {
+            player: "browser".into(),
+            app: String::new(),
+            title: "A video".into(),
+            artist: String::new(),
+            playing,
+            position_ms: None,
+            duration_ms: None,
+            rate: 1.0,
+            can_toggle: true,
+            can_next: false,
+            can_previous: false,
+            can_seek: false,
+        };
+        let mut events = laptop.events();
+        let mut shows = async |wanted: Option<bool>| {
+            let changed = async {
+                while laptop.peers()[0].media.as_ref().map(|m| m.playing) != wanted {
+                    events.recv().await.unwrap();
+                }
+            };
+            let limit = RESUMABLE + REPLY_TIMEOUT;
+            tokio::time::timeout(limit, changed).await.expect("news");
+            assert!(laptop.peers()[0].connected);
+        };
+        tablet.set_media(Some(video(true)));
+        shows(Some(true)).await;
+        tablet.set_media(Some(video(false)));
+        shows(Some(false)).await;
+        shows(None).await;
+        // Its app still has it, and may say so.
+        let mut renamed = video(false);
+        renamed.title = "Renamed".into();
+        tablet.set_media(Some(renamed));
+        tokio::time::sleep(PAUSE * 2).await;
+        shows(None).await;
+        tablet.set_media(Some(video(true)));
+        shows(Some(true)).await;
+
+        // One that fell asleep does not say anything.
+        let id = tablet.id();
+        laptop.inner.on_media(id, Some(video(false)));
+        shows(Some(false)).await;
+        shows(None).await;
+        tablet.shutdown().await;
+        laptop.shutdown().await;
+    }
 }
