@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 270" width="200" height="270">
+  <defs>
+    <linearGradient id="frame" x2="0.35" y2="1">
+      <stop stop-color="#343840"/>
+      <stop offset="1" stop-color="#17191e"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="198" height="268" rx="14" fill="url(#frame)" stroke="#12151b" stroke-width="2"/>
+  <rect x="2.5" y="2.5" width="195" height="265" rx="12" fill="none" stroke="#51555a"/>
+  <rect x="13" y="14" width="174" height="231" rx="3" fill="#f3f2ea" stroke="#111419" stroke-width="2"/>
+  <path fill="#2457d6" d="M153 15h15v32l-7.5-6-7.5 6z"/>
+  <g fill="#282b2e" text-anchor="middle" font-family="Georgia, serif">
+    <text x="100" y="40" font-size="12" font-style="italic">The Odyssey</text>
+    <text x="100" y="82" font-size="22">Chapter 3</text>
+    <path d="M69 96h25m12 0h25" stroke="#787976"/>
+    <path d="m100 93 3 3-3 3-3-3z"/>
+  </g>
+  <path stroke="#92938f" stroke-width="3" d="M40 118h129M31 127h138M31 136h138M31 145h138M31 154h90M40 170h129M31 179h138M31 188h138M31 197h109"/>
+  <path stroke="#cecec6" stroke-width="2" d="M31 227h138"/>
+  <path stroke="#515456" stroke-width="2" d="M31 227h17"/>
+</svg>

@@ -485,6 +485,34 @@
             <p class="source">Checked December 29, 2026 on the <a class="link" href="https://www.pushbullet.com/pro" target="_blank" rel="noopener">Pushbullet</a> and <a class="link" href="https://www.airdroid.com/pricing/airdroid-personal/" target="_blank" rel="noopener">AirDroid</a> sites. See the full comparison with <a class="link" href="./vs/pushbullet/">Pushbullet</a>, <a class="link" href="./vs/localsend/">LocalSend</a> or <a class="link" href="./vs/kde-connect/">KDE Connect</a>.</p>
         </section>
 
+        <section class="wrap" id="extend">
+            <div>
+                <h2>Build your own client</h2>
+                <p class="lead">Run it on your own devices and define custom data types with Selo’s open protocol.</p>
+                <pre class="commands"><code><span>let</span> progress = serde_json::json!({
+  <span>"book"</span>: <span>"The Odyssey"</span>,
+  <span>"chapter"</span>: 3
+});
+reader.<b>send_data</b>(
+  peer.id,
+  <span>"org.example.reader.progress.v1"</span>,
+  &amp;serde_json::to_vec(&amp;progress)?,
+)?;</code></pre>
+                <div class="examples">
+                    <a class="link" href="https://github.com/FarisZR/selo/blob/main/crates/engine/examples/reading_progress.rs">Full example <svg aria-hidden="true"><use href="#out"/></svg></a>
+                    <a class="link" href="https://github.com/FarisZR/selo/blob/main/docs/extending.md">Protocol guide <svg aria-hidden="true"><use href="#out"/></svg></a>
+                </div>
+            </div>
+            <figure>
+                <div class="readers" role="img" aria-label="Two e-readers syncing their place at chapter 3 of The Odyssey">
+                    <img src="./reader.svg" width="200" height="270" loading="lazy" alt="">
+                    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 10a8.2 8.2 0 0 0-14-3L4 9m0-5v5h5m-5 5a8.2 8.2 0 0 0 14 3l2-2m0 5v-5h-5"/></svg>
+                    <img src="./reader.svg" width="200" height="270" loading="lazy" alt="">
+                </div>
+                <figcaption>Two Kindles, one bookmark</figcaption>
+            </figure>
+        </section>
+
         <section id="get" class="wrap">
             <h2>Get Selo for your devices</h2>
             <div class="platforms">
