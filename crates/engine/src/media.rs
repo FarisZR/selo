@@ -91,16 +91,11 @@ impl Engine {
     /// silence means, playing or paused. `None` once there is none, or it is
     /// no longer followed. Report every change except the passing of time.
     pub fn set_media(&self, media: Option<Media>) {
-        let started = {
-            let playing = |own: &Option<Playing>| own.as_ref().is_some_and(|p| p.media.playing);
-            let before = playing(&self.inner.players.own.borrow());
-            let own = media.map(Playing::new);
-            let started = playing(&own) && !before;
-            self.inner.players.own.send_replace(own);
-            started
-        };
-        // Two computers have no open link most of the time.
-        if started && self.inner.features().media {
+        let playing = media.as_ref().is_some_and(|m| m.playing);
+        self.inner.players.own.send_replace(media.map(Playing::new));
+        // Two computers have no open link most of the time. The other one may
+        // have been asleep when this started, so each new track tries again.
+        if playing && self.inner.features().media {
             for id in self.inner.targets_for(content::MEDIA, false) {
                 if self.inner.live(&id).is_none() && self.inner.expire_idle(id) {
                     self.inner.clone().spawn_link(id, false);
@@ -156,6 +151,7 @@ impl Inner {
         let id = conn.remote_id();
         let mut own = self.players.own.subscribe();
         let mut told: Option<Playing> = None;
+        let mut hidden = false;
         loop {
             let mut next = own.borrow_and_update().clone();
             // Something that was paused long ago is no news, unless it has
@@ -169,13 +165,17 @@ impl Inner {
             });
             let mut failed = false;
             if self.check_takes(&[id], content::MEDIA).is_err() {
-                told = None;
-            } else if is_news(next.as_ref(), told.as_ref()) {
+                // It keeps what it got before, and shows that again later.
+                hidden = true;
+            } else if hidden || is_news(next.as_ref(), told.as_ref()) {
                 let msg = Msg::data(content::MEDIA, &next.as_ref().map(Playing::now));
                 // As for the battery, this never drops a working link.
                 let report = self.exchange(conn, &msg);
                 match tokio::time::timeout(REPLY_TIMEOUT, report).await {
-                    Ok(Ok(Msg::Ack | Msg::Reject { .. })) => told = next,
+                    Ok(Ok(Msg::Ack | Msg::Reject { .. })) => {
+                        told = next;
+                        hidden = false;
+                    }
                     _ => {
                         debug!(peer = %id.fmt_short(), "media not delivered");
                         failed = true;

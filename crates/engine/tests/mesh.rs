@@ -1546,6 +1546,21 @@ async fn a_video_can_be_paused_from_another_device() {
     tablet.engine.set_media(Some(old));
     tokio::time::sleep(QUIET).await;
     assert_eq!(plays(&phone), None);
+
+    // What ends while the phone has this switched off does not come back.
+    tablet.engine.set_media(Some(video(true, 0)));
+    eventually("shown", || plays(&phone).is_some()).await;
+    let takes = |name| tablet.engine.peers()[0].receives.contains(name);
+    phone.engine.set_features(Features {
+        media: false,
+        ..Features::default()
+    });
+    eventually("not taken", || !takes(content::MEDIA)).await;
+    tablet.engine.set_media(None);
+    tokio::time::sleep(QUIET).await;
+    phone.engine.set_features(Features::default());
+    eventually("still closed", || plays(&phone).is_none()).await;
+    assert!(takes(content::MEDIA));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1605,6 +1620,21 @@ async fn playing_something_connects_two_computers() {
     assert!(!desk.engine.peers()[0].connected);
     couch.engine.set_media(Some(video(true, 0)));
     eventually("shown", || plays(&desk).is_some()).await;
+
+    // One that was off when it started sees the next track.
+    desk.engine.shutdown().await;
+    let list = [laptop_content(), vec![content::MEDIA.into()]].concat();
+    desk.engine = start_with("Desk", desk.home.path(), DeviceKind::Desktop, list).await;
+    // It listens on a new port, and nothing here looks that up.
+    pair(&desk, &couch).await;
+    assert!(!desk.engine.peers()[0].connected);
+    let mut next = video(true, 0);
+    next.title = "The next one".into();
+    couch.engine.set_media(Some(next.clone()));
+    eventually("the next one", || {
+        plays(&desk).is_some_and(|m| m.title == next.title)
+    })
+    .await;
 }
 
 /// Devices update one by one, so the wire format has to stay.
