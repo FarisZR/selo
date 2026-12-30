@@ -140,6 +140,7 @@ object ClipboardSync {
         onDelivered: ((Boolean) -> Unit)? = null,
         recentOnly: Boolean = false,
     ): ReadStatus {
+        if (!explicit && !Sharing.CLIPBOARD_ON_OPEN.allowed(context)) return ReadStatus.Empty
         val targets = core.cachedDevices().filter {
             (explicit || it.share.clipboard) && (deviceIds == null || it.id in deviceIds)
         }

@@ -94,7 +94,7 @@ class MainActivity : ComponentActivity() {
                 fun maybeShowSetup() {
                     val current = inspectSetupState(this@MainActivity)
                     setupState = current
-                    if (current.needsAttention(features)) {
+                    if (BuildConfig.IS_PLAY || current.needsAttention(features)) {
                         showSetup = true
                     }
                 }

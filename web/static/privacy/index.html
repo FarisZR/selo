@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en" data-type="software">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#ffffff">
+    <meta name="description" content="How Selo for Android transfers files, handles optional clipboard and notification sharing, uses push services and relays, and lets you delete local data.">
+    <meta property="og:type" content="article">
+    <meta property="og:title" content="Selo privacy policy">
+    <meta property="og:description" content="What your devices share, what network services can see and how to remove your data.">
+    <meta property="og:url" content="https://getselo.app/privacy/">
+    <meta property="og:image" content="https://getselo.app/og-share-2.jpg">
+    <meta name="referrer" content="no-referrer">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'none'; connect-src 'none'; base-uri 'none'; object-src 'none'; form-action 'none'">
+    <title>Selo privacy policy</title>
+    <link rel="canonical" href="https://getselo.app/privacy/">
+    <link rel="icon" href="/selo.svg">
+    <link rel="preload" href="/figtree.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="/font.css">
+    <link rel="stylesheet" href="/style.css">
+</head>
+<body class="doc-page">
+    <a class="skip" href="#main">Skip to content</a>
+    <header>
+        <a class="brand" href="/"><img src="/selo.svg" width="44" height="44" alt="">Selo</a>
+        <nav aria-label="Main">
+            <a href="/#features">Features</a>
+            <a href="#controls">Your controls</a>
+            <a href="#contact">Contact</a>
+        </nav>
+        <a class="github" href="https://github.com/FarisZR/selo" target="_blank" rel="noopener">GitHub</a>
+        <a class="button" href="/#get">Get Selo</a>
+    </header>
+
+    <main id="main" class="wrap doc-main">
+        <p class="eyebrow">Android · Updated <time datetime="2026-12-29">December 29, 2026</time></p>
+        <h1>Selo privacy policy</h1>
+        <p class="lead">Selo sends files and messages between your devices with end-to-end encryption. You don’t need an account. The developer has no central copy of your transfers.</p>
+        <p>This policy covers Selo for Android from Google Play and the APK distributed on GitHub. The Android app has no ads, usage analytics or automatic crash reporting to the developer. We don’t sell your data.</p>
+
+        <h2>Who can receive your data</h2>
+        <p><strong>Paired devices</strong> exchange names, device types, public identifiers, network addresses, push delivery details and supported features. Pairing can introduce a new device to your other paired devices. They trust each other and accept files and text automatically, even while Selo is in the background. Pair only devices you control.</p>
+        <p><strong>One-time transfers</strong> let anyone with the receive code send one transfer without joining your devices or gaining access to shared features. The code expires after ten minutes. Keep pairing and receive links private. When you scan a code, Selo processes the camera images on your phone.</p>
+
+        <h2>What your devices share</h2>
+        <p>Selo sends the files and text you choose, including file names and sizes. Connected devices can also show each other’s battery level and charging status. <strong>Find this device</strong> lets a paired device make your phone ring without tracking its location.</p>
+        <p>Optional sharing can send private messages and sign-in codes to your other devices. In the Google Play app, you choose separately whether to share notifications and phone state in the background. Each requires both a tap on <strong>Allow</strong> in the <strong>Setup guide</strong> and permission from Android.</p>
+        <ul>
+            <li><strong>Shared clipboard</strong> can put incoming text and images on your clipboard. In the Google Play app, sending copied items when you open Selo is off until you turn on <strong>Send clipboard on open</strong>. You can also use the <strong>Send clipboard</strong> Quick Settings tile. Selo skips items marked sensitive. Other apps may leave private items unmarked.</li>
+            <li><strong>Notification access</strong> lets Selo read notifications in the background. It shares the app name and identifier, title, text, time and available actions for allowed apps. Paired devices can send replies or dismiss notifications on your phone. Selo lists installed apps locally so you can choose which notifications to share.</li>
+            <li><strong>Call alerts</strong> can share the calling app, caller information shown in notifications and call status. With phone permission, Selo can detect incoming and outgoing cellular calls so a paired computer can mute its sound. Selo doesn’t read your contacts or call history or record audio.</li>
+        </ul>
+        <p>In the <strong>direct APK</strong>, shared clipboard can send copied items whenever Selo is in focus. Only this version offers an optional Accessibility service on Android 13 and later. When Android shows a copy preview, the service briefly displays an indicator and reads the new clipboard item for sharing in the background. It doesn’t read screen contents or control other apps. You can disable it in Android’s Accessibility settings.</p>
+
+        <h2>What network services can see</h2>
+        <p>Selo finds devices on your local network and through <strong>iroh’s public discovery service</strong>. Discovery can publish a device’s public identifier and how to reach it, such as its relay address. Selo connects directly when possible. A public iroh relay or a relay you choose can forward encrypted traffic. These services can see IP addresses, device identifiers, timing and traffic volume. A relay can’t read file names or contents.</p>
+        <p>For <strong>Android push messages</strong>, Selo registers with Google’s Firebase Cloud Messaging or a UnifiedPush provider on your phone. Paired devices use this service to wake your phone or deliver small encrypted updates, including clipboard text, notifications and call alerts. Files travel over the device connection. The push service can see subscription identifiers, IP addresses, message topics, sizes and delivery times.</p>
+        <p>Selo asks the push provider to hold undelivered call and ring messages for up to one minute and other undelivered messages for up to three days. Each provider manages its own service records.</p>
+
+        <h2 id="controls">Your controls and stored data</h2>
+        <ul>
+            <li>In a device’s menu, open <strong>Sharing</strong> to choose what it receives or filter notification apps. You can also revoke access in Android settings. Choose <strong>Remove</strong> to unpair a device. Your other devices learn about the removal when they reconnect.</li>
+            <li>In <strong>Settings</strong>, use <strong>Background connection</strong> to choose when Selo stays connected. By default, it keeps connections open on Wi-Fi. Push messages can still arrive when those connections close.</li>
+            <li>Selo keeps queued content and partial files locally so transfers can resume after a restart. Cancel a pending transfer to stop it. <strong>Clear</strong> under <strong>Recent</strong> removes finished entries. Delete received files separately from Downloads.</li>
+            <li>Selo keeps device keys, pairing records, push details, app filters and preferences locally between sessions. <strong>Clear Selo’s storage</strong> in Android settings or uninstall it to remove its private data. Clear the system clipboard, notification history and copies on other devices separately.</li>
+        </ul>
+
+        <h2>The website and browser receiver</h2>
+        <p>Cloudflare hosts getselo.app and receives web requests, including IP addresses. The homepage and guides use Rybbit at ry.fariszr.com to measure visits. This policy page has no analytics script.</p>
+        <p>If you open <a class="link" href="/#receive">Receive files</a>, your browser receives files through an encrypted iroh relay. It stores files and temporary credentials locally to resume transfers. Completion removes the credentials. Choose <strong>Clear files and receive again</strong> or clear site data to erase the browser copy. The receiver also clears expired data the next time it opens after the 24-hour transfer window. Delete saved downloads separately.</p>
+
+        <div class="doc-cta" id="contact">
+            <div>
+                <h3>Privacy and support</h3>
+                <p>Email Selo’s developer, <a class="link" href="https://github.com/FarisZR/selo">FarisZR</a>, about your data or for help with Android.</p>
+                <p>Leave pairing links, codes and private files out of your email.</p>
+            </div>
+            <!--email_off--><a class="button" href="mailto:apps@remal.org">apps@remal.org</a><!--/email_off-->
+        </div>
+    </main>
+
+    <footer class="wrap closing">
+        <a class="brand" href="/"><img loading="lazy" src="/selo.svg" width="36" height="36" alt="">Selo</a>
+        <a href="/#android">Android</a>
+        <a href="/offline-transfers/">Offline transfers</a>
+        <a href="/#receive">Receive files</a>
+        <a href="https://github.com/FarisZR/selo" target="_blank" rel="noopener">GitHub</a>
+        <a href="#main">Back to top</a>
+    </footer>
+</body>
+</html>

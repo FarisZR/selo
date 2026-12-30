@@ -56,7 +56,7 @@ class SeloNotificationListener : NotificationListenerService() {
 
     override fun onListenerConnected() {
         instance = this
-        seloCore.offerNotificationActions(true)
+        seloCore.offerNotificationActions(Sharing.NOTIFICATIONS.allowed(this))
     }
 
     override fun onListenerDisconnected() {
@@ -71,7 +71,7 @@ class SeloNotificationListener : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
-        if (sbn.packageName == packageName) return
+        if (sbn.packageName == packageName || !Sharing.NOTIFICATIONS.allowed(this)) return
         val core = seloCore
         val features = core.features.value
         if (!features.notifications && !features.calls) return
@@ -101,7 +101,8 @@ class SeloNotificationListener : NotificationListenerService() {
     private fun onCallNotification(core: Core, sbn: StatusBarNotification) {
         // Use one call id from ringing to hangup. The dialer can replace or
         // remove its notification as soon as the user answers.
-        if (checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED &&
+        if (Sharing.PHONE_STATE.allowed(this) &&
+            checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED &&
             sbn.packageName == getSystemService(TelecomManager::class.java)?.defaultDialerPackage
         ) return
         val extras = sbn.notification.extras
@@ -209,13 +210,14 @@ class SeloNotificationListener : NotificationListenerService() {
         private var instance: SeloNotificationListener? = null
 
         fun isAccessGranted(context: Context): Boolean =
-            NotificationManagerCompat.getEnabledListenerPackages(context)
-                .contains(context.packageName)
+            Sharing.NOTIFICATIONS.allowed(context) &&
+                context.packageName in NotificationManagerCompat.getEnabledListenerPackages(context)
 
-        fun isConnected(): Boolean = instance != null
+        fun isConnected(): Boolean = instance?.let { Sharing.NOTIFICATIONS.allowed(it) } == true
 
         fun ringingCaller(): String {
             val listener = instance ?: return ""
+            if (!Sharing.NOTIFICATIONS.allowed(listener)) return ""
             val dialer = listener.getSystemService(TelecomManager::class.java)?.defaultDialerPackage
             return runCatching {
                 listener.activeNotifications.firstOrNull {

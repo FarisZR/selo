@@ -39,7 +39,7 @@ function showSelection() {
             suggest('Install on Linux', '#linux');
             break;
         case 'android':
-            if (byId('play').hidden) suggest('Download for Android', byId('apk').href, 'Google Play is coming soon.');
+            if (byId('play').hidden) suggest('Download for Android', byId('apk').href, 'Direct APK download.');
             else suggest('Get it on Google Play', byId('play').href);
             break;
         case 'mac':
@@ -113,7 +113,7 @@ function showDownloads(files) {
     }
     if (files.play) {
         byId('play').hidden = byId('play-ready').hidden = false;
-        byId('play-status').hidden = byId('apk-label').hidden = true;
+        byId('apk-label').hidden = true;
     }
     showSelection();
 }

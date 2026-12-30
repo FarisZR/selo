@@ -1,19 +1,15 @@
 package io.github.fariszr.selo.ui
 
-import android.Manifest
 import android.app.ActivityManager
+import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.ui.res.stringResource
-import androidx.core.content.ContextCompat
+import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -53,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -64,13 +61,11 @@ import io.github.fariszr.selo.ConnectionMode
 import io.github.fariszr.selo.ConnectionService
 import io.github.fariszr.selo.Core
 import io.github.fariszr.selo.R
+import io.github.fariszr.selo.Ringer
+import io.github.fariszr.selo.Sharing
+import io.github.fariszr.selo.engine.Features
 import io.github.fariszr.selo.seloCore
 import kotlinx.coroutines.launch
-import io.github.fariszr.selo.ClipboardAccess
-import io.github.fariszr.selo.Notifications
-import io.github.fariszr.selo.Ringer
-import io.github.fariszr.selo.SeloNotificationListener
-import io.github.fariszr.selo.engine.Features
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -94,32 +89,15 @@ fun SettingsSheet(
     val vendorAutostart = remember(context) { resolveVendorAutostartIntent(context) }
 
     var ringable by remember { mutableStateOf(Ringer.enabled(context)) }
-    var automaticClipboard by remember { mutableStateOf(ClipboardAccess.enabled(context)) }
-    var canReadNotifications by remember {
-        mutableStateOf(SeloNotificationListener.isAccessGranted(context))
-    }
-    var canPostNotifications by remember {
-        mutableStateOf(Notifications.canPost(context))
-    }
-    var canReadPhoneState by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) ==
-                PackageManager.PERMISSION_GRANTED,
-        )
-    }
-    val phonePermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { granted -> canReadPhoneState = granted }
-    // The user may be coming back from granting permissions.
+    var setup by remember(context) { mutableStateOf(inspectSetupState(context)) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         batteryStatus = inspectBatteryStatus(context)
-        automaticClipboard = ClipboardAccess.enabled(context)
-        canReadNotifications = SeloNotificationListener.isAccessGranted(context)
-        canPostNotifications = Notifications.canPost(context)
-        canReadPhoneState = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.READ_PHONE_STATE,
-        ) == PackageManager.PERMISSION_GRANTED
+        setup = inspectSetupState(context)
+    }
+
+    val reviewPermissions = {
+        onDismiss()
+        onOpenSetup()
     }
 
     ModalBottomSheet(
@@ -152,13 +130,10 @@ fun SettingsSheet(
             SettingsRow(
                 title = stringResource(R.string.setup_guide),
                 subtitle = stringResource(R.string.review_permissions_and_clipboard_sharing),
-                onClick = {
-                    onDismiss()
-                    onOpenSetup()
-                },
+                onClick = reviewPermissions,
             )
 
-            if (!canPostNotifications) {
+            if (!setup.notificationsGranted) {
                 SettingsRow(
                     title = stringResource(R.string.allow_notifications),
                     subtitle = stringResource(R.string.turn_on_notifications_to_see_received),
@@ -166,23 +141,11 @@ fun SettingsSheet(
                 )
             }
 
-            if (batteryStatus.needsAttention) {
-                SettingsRow(
-                    title = stringResource(R.string.allow_background_activity),
-                    subtitle = if (batteryStatus.backgroundRestricted) {
-                        stringResource(R.string.android_may_stop_selo_when_you)
-                    } else {
-                        stringResource(R.string.allow_unrestricted_use_to_stay_reachable)
-                    },
-                    onClick = { openBatterySettings(context, batteryStatus.backgroundRestricted) },
-                )
-            } else {
-                SettingsRow(
-                    title = stringResource(R.string.background_activity),
-                    subtitle = stringResource(R.string.allowed),
-                    onClick = { openBatterySettings(context, false) },
-                )
-            }
+            SettingsRow(
+                title = stringResource(R.string.background_activity),
+                subtitle = stringResource(batteryStatus.description),
+                onClick = { openBatterySettings(context, batteryStatus) },
+            )
 
             if (vendorAutostart != null) {
                 SettingsRow(
@@ -205,33 +168,40 @@ fun SettingsSheet(
                 checked = features.clipboard,
                 onCheckedChange = { onFeaturesChange(features.copy(clipboard = it)) },
             )
-            if (features.clipboard && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (features.clipboard && BuildConfig.IS_PLAY) {
+                SendOnOpenRow()
+            } else if (features.clipboard && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 SettingsRow(
                     title = stringResource(R.string.automatic_clipboard_title),
-                    subtitle = if (automaticClipboard) stringResource(R.string.automatic_clipboard_on)
+                    subtitle = if (setup.automaticClipboard) stringResource(R.string.automatic_clipboard_on)
                     else stringResource(R.string.enable_selo_automatic_clipboard_in_accessibility),
                     onClick = { openClipboardAccess(context) },
                 )
             }
             NotificationAccessRow(
-                title = stringResource(R.string.mirror_notifications),
+                title = stringResource(
+                    if (setup.notificationAccessGranted) R.string.mirror_notifications else R.string.show_notifications,
+                ),
                 subtitle = stringResource(R.string.choose_apps_under_sharing_for_each),
-                accessGranted = canReadNotifications,
+                accessGranted = setup.notificationAccessGranted,
+                reviewPermissions = reviewPermissions,
                 checked = features.notifications,
                 onCheckedChange = { onFeaturesChange(features.copy(notifications = it)) },
             )
+            val canShareCalls = setup.notificationAccessGranted || setup.phoneStateGranted
             NotificationAccessRow(
-                title = stringResource(R.string.call_alerts),
+                title = stringResource(if (canShareCalls) R.string.call_alerts else R.string.show_calls),
                 subtitle = stringResource(R.string.notify_and_mute_computers_during_incoming),
-                accessGranted = canReadNotifications || canReadPhoneState,
+                accessGranted = canShareCalls,
+                reviewPermissions = reviewPermissions,
                 checked = features.calls,
                 onCheckedChange = { onFeaturesChange(features.copy(calls = it)) },
             )
-            if (!canReadPhoneState) {
+            if (!setup.phoneStateGranted) {
                 SettingsRow(
                     title = stringResource(R.string.phone_call_detection),
                     subtitle = stringResource(R.string.allow_phone_state_access_to_mute),
-                    onClick = { phonePermissionLauncher.launch(Manifest.permission.READ_PHONE_STATE) },
+                    onClick = reviewPermissions,
                 )
             }
             SwitchRow(
@@ -246,13 +216,23 @@ fun SettingsSheet(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 SettingsRow(
                     title = stringResource(R.string.quick_settings_clipboard_tile),
-                    subtitle = stringResource(R.string.optional_fallback_if_a_copy_doesnt),
+                    subtitle = stringResource(R.string.tile_description),
                     onClick = { requestClipboardTileTracked(context) },
                 )
             }
 
             SectionLabel(stringResource(R.string.about))
 
+            SettingsRow(
+                title = stringResource(R.string.privacy_policy),
+                subtitle = "getselo.app/privacy",
+                onClick = { openPolicy(context) },
+            )
+            SettingsRow(
+                title = stringResource(R.string.contact_support),
+                subtitle = "apps@remal.org",
+                onClick = { openPolicy(context, "#contact") },
+            )
             SettingsRow(
                 title = stringResource(R.string.open_source_licences),
                 subtitle = stringResource(R.string.version_label, BuildConfig.VERSION_NAME),
@@ -410,13 +390,13 @@ private fun NotificationAccessRow(
     title: String,
     subtitle: String,
     accessGranted: Boolean,
+    reviewPermissions: () -> Unit,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
-    val context = LocalContext.current
     fun change(value: Boolean) {
         if (value != checked) onCheckedChange(value)
-        if (value && !accessGranted) openNotificationAccess(context)
+        if (value && !accessGranted) reviewPermissions()
     }
     SwitchRow(
         title = title,
@@ -432,6 +412,30 @@ private fun NotificationAccessRow(
 }
 
 @Composable
+internal fun SendOnOpenRow() {
+    val context = LocalContext.current
+    var enabled by remember { mutableStateOf(Sharing.CLIPBOARD_ON_OPEN.allowed(context)) }
+    SwitchRow(
+        title = stringResource(R.string.send_on_open),
+        subtitle = stringResource(R.string.clipboard_on_open_description),
+        checked = enabled,
+        onCheckedChange = {
+            enabled = it
+            Sharing.CLIPBOARD_ON_OPEN.setAllowed(context, it)
+        },
+    )
+}
+
+private fun openPolicy(context: Context, fragment: String = "") {
+    val url = Uri.parse("https://getselo.app/privacy/$fragment")
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, url))
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(context, url.toString(), Toast.LENGTH_LONG).show()
+    }
+}
+
+@Composable
 private fun LicenceItem(name: String, licence: String) {
     Column {
         Text(text = name, style = MaterialTheme.typography.titleSmall)
@@ -443,19 +447,20 @@ private fun LicenceItem(name: String, licence: String) {
     }
 }
 
-internal data class BatteryStatus(
-    val backgroundRestricted: Boolean,
-    val ignoringOptimizations: Boolean,
-) {
-    val needsAttention: Boolean get() = backgroundRestricted || !ignoringOptimizations
+private enum class BatteryStatus(val description: Int) {
+    RESTRICTED(R.string.android_may_stop_selo_when_you),
+    OPTIMIZED(R.string.check_battery_settings),
+    UNRESTRICTED(R.string.allowed),
 }
 
-internal fun inspectBatteryStatus(context: Context): BatteryStatus {
+private fun inspectBatteryStatus(context: Context): BatteryStatus {
     val am = context.getSystemService(ActivityManager::class.java)
     val pm = context.getSystemService(PowerManager::class.java)
-    val restricted = am?.isBackgroundRestricted == true
-    val ignoring = pm?.isIgnoringBatteryOptimizations(context.packageName) == true
-    return BatteryStatus(restricted, ignoring)
+    return when {
+        am?.isBackgroundRestricted == true -> BatteryStatus.RESTRICTED
+        pm?.isIgnoringBatteryOptimizations(context.packageName) == true -> BatteryStatus.UNRESTRICTED
+        else -> BatteryStatus.OPTIMIZED
+    }
 }
 
 internal fun openNotificationAccess(context: Context) {
@@ -476,29 +481,16 @@ internal fun openAppNotificationSettings(context: Context) {
     }
 }
 
-internal fun openBatterySettings(context: Context, restricted: Boolean) {
-    val appDetails = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-        data = Uri.fromParts("package", context.packageName, null)
-    }
-    if (restricted) {
+private fun openBatterySettings(context: Context, status: BatteryStatus) {
+    if (status != BatteryStatus.RESTRICTED) {
         try {
-            context.startActivity(appDetails)
-        } catch (_: Throwable) {
-        }
-        return
-    }
-    val batteryList = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-    if (batteryList.resolveActivity(context.packageManager) != null) {
-        try {
-            context.startActivity(batteryList)
-        } catch (_: Throwable) {
-        }
-    } else {
-        try {
-            context.startActivity(appDetails)
-        } catch (_: Throwable) {
+            context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            return
+        } catch (_: RuntimeException) {
+            // Some phones only offer battery controls on the app info screen.
         }
     }
+    openAppDetailsSettings(context)
 }
 
 private fun resolveVendorAutostartIntent(context: Context): Intent? {

@@ -52,6 +52,7 @@ def checks(paths, full=False):
         "mac": translations or changed("macos/"),
         "ios": ios or None,
         "android": ffi or translations or changed("android/"),
+        "listing": changed("store-assets/"),
         "windows": app or bridge or updates,
         # The engine's Windows-specific reads and path handling live here.
         "win_engine": changed("crates/engine/src/files.rs"),

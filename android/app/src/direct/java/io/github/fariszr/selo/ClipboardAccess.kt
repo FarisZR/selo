@@ -1,16 +1,13 @@
 package io.github.fariszr.selo
 
 import android.accessibilityservice.AccessibilityService
-import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.KeyguardManager
-import android.content.Context
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.view.Gravity
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
-import android.view.accessibility.AccessibilityManager
 import android.widget.TextView
 
 /** Optional, system-bound. No polling, window inspection or persistent network connection. */
@@ -89,12 +86,5 @@ class ClipboardAccess : AccessibilityService() {
     override fun onDestroy() {
         closeIndicator()
         super.onDestroy()
-    }
-
-    companion object {
-        fun enabled(context: Context): Boolean =
-            context.getSystemService(AccessibilityManager::class.java)
-                .getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
-                .any { it.resolveInfo.serviceInfo.name == ClipboardAccess::class.java.name }
     }
 }

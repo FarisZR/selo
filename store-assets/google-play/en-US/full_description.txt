@@ -1,0 +1,17 @@
+Move photos from your phone to your laptop, send a PDF back or pick up a link on another screen. Selo connects your devices without an account. Transfers are end-to-end encrypted.
+
+Pair the devices you own
+Scan a QR code or use a pairing link. After that, choose a device in Selo or send a file from the Android share menu. Paired devices receive files automatically, so only pair devices you trust.
+
+Send now, even if your laptop is asleep
+Selo keeps the file in your queue until the other device comes back online. If a transfer stops, it picks up where it left off. You can share on the same Wi-Fi without internet or across different networks.
+
+Share once with someone else
+Choose files or type a message, then scan the recipient’s one-time code or paste their link. They can receive files in a browser on the Selo website without installing the app. A one-time transfer keeps your devices separate.
+
+Choose what else to share
+• Send copied text or images from Selo or the Android Quick Settings tile. You can also sync your clipboard when you open Selo.
+• See phone notifications and incoming call alerts on your computer. Reply to supported messages or dismiss alerts from either device. If you enable sharing, Selo reads notifications in the background and sends messages, actions and caller details from allowed apps to your paired devices.
+• Check a connected device’s battery level and see if it’s charging. If you misplace your Android phone, ring it from another paired device.
+
+Selo is open source and available for Android, Windows, Linux, macOS, iPhone and iPad. Features vary by platform.

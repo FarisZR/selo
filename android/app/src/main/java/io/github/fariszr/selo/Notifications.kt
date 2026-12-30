@@ -675,9 +675,7 @@ object Notifications {
             // Newer versions let the user swipe it away regardless.
             .setDeleteIntent(stop)
             .setContentIntent(open)
-            // The lock screen may shrink a notification to its icon. Without the permission for
-            // this, which the user can take away, Android shows it on top for a minute.
-            .setFullScreenIntent(open, true)
+            .apply { if (!BuildConfig.IS_PLAY) setFullScreenIntent(open, true) }
             .addAction(0, context.getString(R.string.stop), stop)
             .build()
     }

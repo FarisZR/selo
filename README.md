@@ -147,13 +147,14 @@ show a quiet status notification if you enable **Settings → Allow
 notifications**. The service stops when you remove the last paired device.
 
 If a paired phone stays offline after an update or a force stop, open Selo
-once. Android may suspend networking while asleep. Allow background activity
-in the setup guide if deliveries are delayed.
+once. If transfers arrive late while the screen is off, open **Settings →
+Background activity** in Selo to review Android’s battery settings.
 
-You can update one device at a time. After the devices connect, Android,
-GNOME and `selo devices` show a note if their versions differ. Older releases
-do not report a version number. If the two versions cannot connect, update
-both devices. Paired transfers stay queued and resume after reconnection.
+If you’re upgrading from v0.9.0 or earlier, update Selo on both devices.
+The new version uses a [different protocol](docs/extension-audit.md#upgrade-and-verification)
+for paired transfers. Your devices stay paired and queued transfers resume
+when both devices reconnect. Android, GNOME and `selo devices` show a note
+if connected devices report different versions.
 
 For transfers without internet, keep both devices on the same local network.
 Open Selo on any device using Battery saver. On Android
@@ -196,6 +197,8 @@ Choose **Ring** on a paired Android phone from another phone or computer, or run
 silent. It plays on the built-in speaker at full alarm volume until you tap
 **Stop** on the phone, stop it from the device that asked (or press Ctrl+C in
 the terminal), or five minutes pass, then puts the alarm volume back.
+On Google Play, tap the ringing notification to open the controls or tap
+**Stop** directly on the notification.
 
 If the phone is asleep, Selo wakes it through push. A wake-up older than two
 minutes is ignored so an offline phone does not ring hours later. Ringing over
@@ -217,19 +220,23 @@ Apple’s critical alerts entitlement, and computers cannot be woken from sleep.
   through the GNOME Shell extension or the KDE Plasma widget (Wayland). Images
   up to 16 MiB sync automatically and up to 64 MiB when sent manually; an
   automatic image never wakes a sleeping phone, and images are not re-sent on
-  reconnect. On Android 13 and later, choose **Settings → Automatic
-  clipboard**, then enable
-  **Selo automatic clipboard** in Accessibility. When Android shows a copy
+  reconnect. On Android, the **Send clipboard** Quick Settings tile sends a
+  copy without opening the main window. The Google Play build receives
+  automatically and can send while you use Selo if you turn on **Settings →
+  Send clipboard on open**.
+  The direct APK also offers **Settings → Automatic clipboard** on Android 13
+  and later. Enable **Selo automatic clipboard** in Accessibility to send
+  while you use other apps. When Android shows a copy
   preview, the service briefly displays a clipboard indicator and sends what
   you just copied to the paired devices you enabled. Android keeps the optional
   service bound. It does not inspect screen contents, poll, or keep a network
   connection open. Some keyboards and Android versions suppress the preview.
-  Open Selo or use the **Send clipboard** Quick Settings tile if a copy was
-  missed. Automatic sync skips items marked sensitive and Selo invitation links.
+  Automatic sync skips items marked sensitive and Selo invitation links.
   Only the device where you copied the text offers it when another device
   reconnects. To send clipboard text to a named device, update Selo there
   and reconnect first. Older versions can forward received text to other devices.
-- **Notifications and calls:** opt in to Android Notification Access to mirror
+- **Notifications and calls:** open **Settings → Setup guide** and allow
+  **Notification access** to mirror
   notifications and incoming call alerts (including VoIP apps) to your other
   devices. Dismissing a notification dismisses it on the other side, and
   answering or ending a call clears the ringing alert. No call-log or contacts
@@ -506,6 +513,9 @@ Download the latest signed APK from
 [GitHub Releases](https://github.com/FarisZR/selo/releases/latest), or track
 `https://github.com/FarisZR/selo` in
 [Obtainium](https://github.com/ImranR98/Obtainium) for automatic updates.
+The [Android download page](https://getselo.app/#android) shows Google Play
+when the listing is available. See the [privacy policy](https://getselo.app/privacy/)
+for sharing and storage controls.
 
 ### Build from source
 
@@ -516,6 +526,9 @@ rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-and
 cd android
 ./gradlew assembleRelease
 ```
+
+See [Google Play releases](docs/google-play.md) for signing, bundle checks,
+listing assets and reviewer instructions.
 
 ## Building your own client
 
