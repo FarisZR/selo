@@ -10,10 +10,14 @@ using static Selo.Strings;
 
 namespace Selo;
 
-record Features(bool Clipboard, bool Notifications, bool Calls);
+record Features(bool Clipboard, bool Notifications, bool Calls, bool Media);
 record RingStatus(bool On, bool Failed, string Note);
 record Battery(int Percent, bool Charging);
-record Peer(string Id, string Name, string Kind, bool Connected, Features Share, string[] Receives, Battery? Battery, RingStatus? Ring)
+record Media(string Player, string App, string Title, string Artist, bool Playing,
+    [property: JsonPropertyName("position_ms")] long? Position, [property: JsonPropertyName("duration_ms")] long? Duration, double Rate,
+    [property: JsonPropertyName("can_toggle")] bool CanToggle, [property: JsonPropertyName("can_next")] bool CanNext,
+    [property: JsonPropertyName("can_previous")] bool CanPrevious, [property: JsonPropertyName("can_seek")] bool CanSeek);
+record Peer(string Id, string Name, string Kind, bool Connected, Features Share, string[] Receives, Battery? Battery, RingStatus? Ring, Media? Media)
 {
     public string Status => Ring?.Note ?? (!Connected ? Tr("Available on demand")
         : Battery == null ? Tr("Connected")
@@ -24,6 +28,11 @@ record Peer(string Id, string Name, string Kind, bool Connected, Features Share,
     public bool CanReceiveDraft => Receives.Contains("file") || Receives.Contains("text");
     public bool CanReceiveClipboard => Receives.Contains("clipboard") || Receives.Contains("clipboard_image");
     public string RingAction => Ringing ? Tr("Stop ringing") : Tr("Ring");
+    public bool HasMedia => Media != null;
+    public bool CanToggleMedia => Media?.CanToggle == true && Receives.Contains("media_control");
+    public string MediaAction => Media?.Playing == true ? Tr("Pause") : Tr("Play");
+    public string MediaTitle => Media == null ? ""
+        : string.Join(" · ", new[] { Media.Title.Length > 0 ? Media.Title : Media.App, Media.Artist }.Where(s => s.Length > 0));
     public string Icon => Kind switch { "phone" => "\uE8EA", "tablet" => "\uE70A", "laptop" => "\uE7F8", _ => "\uE7F4" };
 }
 

@@ -206,6 +206,11 @@ Typed handlers define their own schemas and limits. Text and JSON
 handlers decode up to 4 MiB in memory. The inbox can stream larger
 bodies under those same names. For `text`, the body is UTF-8 text.
 For `battery`, it is JSON such as `{"percent":85,"charging":true}`.
+`media` carries what plays on the sender, or `null` once that ends, and
+`media_control` presses a button of it, such as
+`{"player":"spotify","action":"pause"}`. A device that lists `media` shows
+the players of others, and one that lists `media_control` has players to
+control. Both sides drop what has been paused for ten minutes. Send both live. A queued or replayed control is refused.
 The `clipboard_image` handler expects an image description in `metadata`.
 The `file` handler expects an array such as
 `[{"path":"one","size":3},{"path":"two","size":2}]`. Concatenate the

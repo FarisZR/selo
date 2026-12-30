@@ -148,7 +148,15 @@ struct HomeView: View {
             }
             if !devices.isEmpty {
                 Section {
-                    ForEach(devices, id: \.id) { device in destination([device]) }
+                    ForEach(devices, id: \.id) { device in
+                        destination([device])
+                        if let media = device.media {
+                            MediaRow(media: media) { action in
+                                client.perform { try $0.controlMedia(device: device.id, action: action) }
+                            }
+                            .listRowSeparator(.hidden, edges: .top)
+                        }
+                    }
                     if devices.count > 1 { destination(devices) }
                 } header: {
                     Text("Devices")
@@ -278,6 +286,31 @@ struct BatteryLevel: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(localized(battery.charging ? "Battery {0}%, charging" : "Battery {0}%", battery.percent))
+    }
+}
+
+struct MediaRow: View {
+    let media: Media
+    let press: (MediaAction) -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(verbatim: [media.title.isEmpty ? media.app : media.title, media.artist]
+                .filter { !$0.isEmpty }.joined(separator: " · "))
+                .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+            Spacer(minLength: 0)
+            if media.canPrevious { button(localized("Previous track"), "backward.fill", .previous) }
+            if media.canToggle {
+                button(media.playing ? localized("Pause") : localized("Play"), media.playing ? "pause.fill" : "play.fill",
+                       media.playing ? .pause : .play)
+            }
+            if media.canNext { button(localized("Next track"), "forward.fill", .next) }
+        }
+        .buttonStyle(.borderless).labelStyle(.iconOnly)
+    }
+
+    private func button(_ title: String, _ symbol: String, _ action: MediaAction) -> some View {
+        Button { press(action) } label: { Label(title, systemImage: symbol).frame(width: 44, height: 44) }
     }
 }
 

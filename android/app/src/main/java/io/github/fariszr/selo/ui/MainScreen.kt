@@ -76,8 +76,10 @@ import io.github.fariszr.selo.R
 import io.github.fariszr.selo.Shortcuts
 import io.github.fariszr.selo.engine.Device
 import io.github.fariszr.selo.engine.Features
+import io.github.fariszr.selo.engine.MediaAction
 import io.github.fariszr.selo.engine.Phase
 import io.github.fariszr.selo.engine.Transfer
+import io.github.fariszr.selo.heading
 import io.github.fariszr.selo.isFinal
 import io.github.fariszr.selo.seloCore
 import kotlinx.coroutines.delay
@@ -99,6 +101,7 @@ fun MainScreen(
     onSendClipboard: (Device) -> Unit,
     onSendClipboardToAll: () -> Unit,
     onRing: (Device, Boolean) -> Unit,
+    onMedia: (Device, MediaAction) -> Unit,
     onDeviceFeaturesChange: (Device, Features) -> Unit,
     onRemoveDevice: (Device) -> Unit,
     onCancelTransfer: (Transfer) -> Unit,
@@ -262,6 +265,7 @@ fun MainScreen(
                         onSendTextClick = { sendTextTarget = device },
                         onSendClipboardClick = { onSendClipboard(device) },
                         onRingClick = { on -> onRing(device, on) },
+                        onMediaClick = { action -> onMedia(device, action) },
                         onSharingClick = { sharingTargetId = device.id },
                         onRemoveClick = { removeTarget = device },
                     )
@@ -406,6 +410,14 @@ fun MainScreen(
                             checked = share.calls,
                             onCheckedChange = {
                                 onDeviceFeaturesChange(target, share.copy(calls = it))
+                            },
+                        )
+                        SharingSwitchRow(
+                            title = stringResource(R.string.media_controls),
+                            note = unavailable.takeUnless { "media" in target.receives },
+                            checked = share.media,
+                            onCheckedChange = {
+                                onDeviceFeaturesChange(target, share.copy(media = it))
                             },
                         )
                     }
@@ -586,6 +598,7 @@ internal fun DeviceTile(
     onSendTextClick: (() -> Unit)? = null,
     onSendClipboardClick: (() -> Unit)? = null,
     onRingClick: ((Boolean) -> Unit)? = null,
+    onMediaClick: ((MediaAction) -> Unit)? = null,
     onSharingClick: (() -> Unit)? = null,
     onRemoveClick: (() -> Unit)? = null,
 ) {
@@ -656,6 +669,15 @@ internal fun DeviceTile(
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }
+                device.media?.let { media ->
+                    Text(
+                        text = listOf(media.heading(), media.artist).filter { it.isNotBlank() }.joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 device.ring?.let { ring ->
                     Text(
                         text = ring.note,
@@ -672,6 +694,16 @@ internal fun DeviceTile(
                         text = device.versionNote,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            val media = device.media
+            if (onMediaClick != null && media?.canToggle == true) {
+                IconButton(onClick = { onMediaClick(if (media.playing) MediaAction.Pause else MediaAction.Play) }) {
+                    Icon(
+                        painter = painterResource(if (media.playing) R.drawable.ic_pause else R.drawable.ic_play),
+                        contentDescription = stringResource(if (media.playing) R.string.pause else R.string.play),
                     )
                 }
             }

@@ -13,6 +13,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.drawable.Icon
+import android.media.session.MediaSession
 import android.net.Uri
 import android.os.Build
 import android.text.format.Formatter
@@ -25,6 +27,9 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import io.github.fariszr.selo.engine.CallAlert
 import io.github.fariszr.selo.engine.CallPhase
+import io.github.fariszr.selo.engine.Device
+import io.github.fariszr.selo.engine.Media
+import io.github.fariszr.selo.engine.MediaAction
 import io.github.fariszr.selo.engine.NotificationAction
 import io.github.fariszr.selo.engine.NotificationButton
 import io.github.fariszr.selo.engine.Phase
@@ -44,6 +49,7 @@ object Notifications {
     const val CHANNEL_MIRRORED = "mirrored"
     const val CHANNEL_CALLS = "calls"
     private const val CHANNEL_RING = "ring"
+    private const val CHANNEL_MEDIA = "media"
 
     const val ONGOING_ID = 1001
     private const val CLIPBOARD_ID = 1002
@@ -52,6 +58,7 @@ object Notifications {
     private const val CALL_ID = 1004
     private const val PRESSED_ID = 1006
     const val RING_ID = 1007
+    const val MEDIA_ID = 1008
     private const val RESULT_ID_BASE = 2000
     private const val WAITING_ID_BASE = 3000
 
@@ -60,6 +67,7 @@ object Notifications {
     const val ACTION_DISMISS_MIRRORED = "io.github.fariszr.selo.action.DISMISS_MIRRORED"
     const val ACTION_PRESS_BUTTON = "io.github.fariszr.selo.action.PRESS_BUTTON"
     const val ACTION_STOP_RINGING = "io.github.fariszr.selo.action.STOP_RINGING"
+    const val ACTION_MEDIA = "io.github.fariszr.selo.action.MEDIA"
     const val EXTRA_DEVICE_ID = "device_id"
     const val EXTRA_REMOTE_ID = "remote_id"
     const val EXTRA_TRANSFER_ID = "transfer_id"
@@ -153,6 +161,14 @@ object Notifications {
                     description = context.getString(R.string.channel_ring_desc)
                     // The ringing itself is louder.
                     setSound(null, null)
+                    setShowBadge(false)
+                },
+                NotificationChannel(
+                    CHANNEL_MEDIA,
+                    context.getString(R.string.media_controls),
+                    NotificationManager.IMPORTANCE_LOW,
+                ).apply {
+                    description = context.getString(R.string.channel_media_desc)
                     setShowBadge(false)
                 },
             )
@@ -688,6 +704,62 @@ object Notifications {
         NotificationManagerCompat.from(context).cancel(RING_ID)
     }
 
+    fun showMedia(context: Context, device: Device, media: Media, session: MediaSession.Token) {
+        val builder = Notification.Builder(context, CHANNEL_MEDIA)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(media.heading())
+            .setContentText(media.artist)
+            .setSubText(device.name)
+            .setCategory(Notification.CATEGORY_TRANSPORT)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setLocalOnly(true)
+            .setShowWhen(false)
+            .setOngoing(media.playing)
+            .setContentIntent(openAppPendingIntent(context))
+        // From Android 13 on, the system draws its own buttons for the session.
+        val buttons = buildList {
+            if (media.canPrevious) add(MediaButton.PREVIOUS)
+            if (media.canToggle) add(if (media.playing) MediaButton.PAUSE else MediaButton.PLAY)
+            if (media.canNext) add(MediaButton.NEXT)
+        }
+        for (button in buttons) {
+            val press = Intent(context, NotificationActionReceiver::class.java).apply {
+                action = ACTION_MEDIA
+                identifier = "${device.id}|$button"
+                putExtra(EXTRA_DEVICE_ID, device.id)
+                putExtra(EXTRA_BUTTON_ID, button.name)
+            }
+            builder.addAction(
+                Notification.Action.Builder(
+                    Icon.createWithResource(context, button.icon),
+                    context.getString(button.label),
+                    PendingIntent.getBroadcast(context, 0, press, PendingIntent.FLAG_IMMUTABLE),
+                ).build()
+            )
+        }
+        builder.style = Notification.MediaStyle()
+            .setMediaSession(session)
+            .setShowActionsInCompactView(*buttons.indices.toList().toIntArray())
+        notifySafe(context, MEDIA_ID, builder.build(), device.id)
+    }
+
+    fun cancelMedia(context: Context, deviceId: String) {
+        NotificationManagerCompat.from(context).cancel(deviceId, MEDIA_ID)
+    }
+
+    fun pressMediaButton(context: Context, intent: Intent, onDone: () -> Unit) {
+        val deviceId = intent.getStringExtra(EXTRA_DEVICE_ID) ?: return onDone()
+        val button = MediaButton.entries.find { it.name == intent.getStringExtra(EXTRA_BUTTON_ID) } ?: return onDone()
+        context.seloCore.controlMedia(deviceId, button.action, onDone)
+    }
+
+    private enum class MediaButton(val action: MediaAction, val icon: Int, val label: Int) {
+        PREVIOUS(MediaAction.Previous, R.drawable.ic_previous, R.string.previous_track),
+        PAUSE(MediaAction.Pause, R.drawable.ic_pause, R.string.pause),
+        PLAY(MediaAction.Play, R.drawable.ic_play, R.string.play),
+        NEXT(MediaAction.Next, R.drawable.ic_next, R.string.next_track),
+    }
+
     private fun remoteTag(deviceId: String, id: String) = "$deviceId|$id"
 
     fun itemSummary(context: Context, transfer: Transfer): String {
@@ -840,6 +912,10 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 context.seloCore.dismissRemoteNotification(deviceId, remoteId) {
                     pending.finish()
                 }
+            }
+            Notifications.ACTION_MEDIA -> {
+                val pending = goAsync()
+                Notifications.pressMediaButton(context, intent) { pending.finish() }
             }
             Notifications.ACTION_PRESS_BUTTON -> Notifications.pressRemoteButton(context, intent)
             Notifications.ACTION_COPY_TEXT -> {

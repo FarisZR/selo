@@ -68,6 +68,12 @@ const CONTINUITY = [
         save: (client, enabled) => client.setCallAlerts(enabled),
     },
     {
+        key: 'mediaControls',
+        title: tr('Media controls'),
+        subtitle: tr('Pause or skip what plays on one device from another'),
+        save: (client, enabled) => client.setMediaControls(enabled),
+    },
+    {
         key: 'muteOnCall',
         title: tr('Mute during calls'),
         subtitle: tr('Mute audio and pause media during calls'),
@@ -1485,7 +1491,7 @@ class SeloWindow extends Adw.ApplicationWindow {
         const group = new Adw.PreferencesGroup({
             title: tr('Share with this device'),
         });
-        const current = {clipboard: true, notifications: true, calls: true};
+        const current = {clipboard: true, notifications: true, calls: true, media: true};
         const images = device.receives.includes('clipboard_image');
         const text = device.receives.includes('clipboard');
         const items = [
@@ -1494,6 +1500,7 @@ class SeloWindow extends Adw.ApplicationWindow {
                     : images ? tr('Image') : tr('Send copied text to this device')},
             {key: 'notifications', content: 'notification', title: tr('Notifications'), subtitle: tr('Send notifications to this device')},
             {key: 'calls', content: 'call', title: tr('Call alerts'), subtitle: tr('Send incoming call alerts to this device')},
+            {key: 'media', content: 'media', title: tr('Media controls'), subtitle: tr('Let this device see and control what plays here')},
         ];
         const rows = new Map();
         let syncing = true;
@@ -1527,10 +1534,10 @@ class SeloWindow extends Adw.ApplicationWindow {
             .then(features => {
                 syncing = true;
                 for (const {key} of items) {
-                    current[key] = Boolean(features[key]);
+                    current[key] = features[key];
                     const row = rows.get(key);
-                    row.active = current[key];
-                    row.sensitive = true;
+                    row.active = Boolean(current[key]);
+                    row.sensitive = current[key] !== undefined;
                 }
                 syncing = false;
             })

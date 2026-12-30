@@ -31,6 +31,8 @@ final class Events: Listener {
     func onNotificationAction(deviceId: String, action: NotificationAction) -> String? { "This Mac can’t do that." }
     func onCall(event: CallEvent) { emit(.call(event)) }
     func onRing(event: RingEvent) {} // Computers only ask others to ring.
+    // No public API reaches the players of other apps on a Mac.
+    func onMediaControl(player: String, action: MediaAction) {}
     func onFeaturesChanged(features: Features) {}
     func onWakeKeyChanged() {}
 }

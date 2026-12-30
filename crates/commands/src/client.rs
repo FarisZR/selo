@@ -65,6 +65,8 @@ pub struct CliFeatures {
     pub clipboard: bool,
     pub notifications: bool,
     pub calls: bool,
+    /// `None` where there is nothing to switch.
+    pub media: Option<bool>,
 }
 
 #[derive(Default, PartialEq)]
@@ -73,6 +75,7 @@ pub struct CliChanges {
     pub clipboard: Option<bool>,
     pub notifications: Option<bool>,
     pub calls: Option<bool>,
+    pub media: Option<bool>,
 }
 
 #[cfg_attr(feature = "swift", derive(uniffi::Record))]

@@ -520,16 +520,29 @@ impl Service {
         notifications: bool,
         calls: bool,
     ) -> fdo::Result<()> {
-        self.engine
-            .set_peer_features(
-                device(device_id)?,
-                Features {
-                    clipboard,
-                    notifications,
-                    calls,
-                },
-            )
-            .map_err(failed)
+        let id = device(device_id)?;
+        let features = Features {
+            clipboard,
+            notifications,
+            calls,
+            ..self.engine.peer_features(id).map_err(failed)?
+        };
+        self.engine.set_peer_features(id, features).map_err(failed)
+    }
+
+    // On its own, because an app from before this still calls the two above.
+    fn get_device_media_controls(&self, device_id: &str) -> fdo::Result<bool> {
+        let features = self.engine.peer_features(device(device_id)?);
+        Ok(features.map_err(failed)?.media)
+    }
+
+    fn set_device_media_controls(&self, device_id: &str, enabled: bool) -> fdo::Result<()> {
+        let id = device(device_id)?;
+        let features = Features {
+            media: enabled,
+            ..self.engine.peer_features(id).map_err(failed)?
+        };
+        self.engine.set_peer_features(id, features).map_err(failed)
     }
 
     #[zbus(property)]
@@ -592,6 +605,20 @@ impl Service {
     fn set_call_alerts(&mut self, enabled: bool) {
         self.engine.set_features(Features {
             calls: enabled,
+            ..self.engine.features()
+        });
+    }
+
+    /// Shows what plays on other devices, and lets them control the players here.
+    #[zbus(property)]
+    fn media_controls(&self) -> bool {
+        self.engine.features().media
+    }
+
+    #[zbus(property)]
+    fn set_media_controls(&mut self, enabled: bool) {
+        self.engine.set_features(Features {
+            media: enabled,
             ..self.engine.features()
         });
     }

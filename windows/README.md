@@ -19,7 +19,7 @@ before running the installer.
   opens your Windows Downloads folder.
 - Open **Phone** for mirrored notifications and calls. Use **Sharing** beside
   each device to choose what to sync and which apps can notify you. **Settings**
-  controls automatic clipboard sync, call muting and media pause.
+  controls automatic clipboard sync, media controls, call muting and media pause.
 - Closing the window leaves Selo in the system tray. Enable automatic startup
   and File Explorer’s **Send to → Selo** shortcut in **Settings**. Choose
   **Quit Selo** before uninstalling. Pairings, keys and queued transfers stay

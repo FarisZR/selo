@@ -233,6 +233,7 @@ struct DeviceRow: View {
                         Text(device.versionNote).font(.caption).foregroundStyle(.secondary)
                     }
                     RingNote(device: device)
+                    if let media = device.media { MediaRow(media: media) { client.press($0, on: device) } }
                 }
             } icon: { Image(systemName: device.icon) }
             Spacer(minLength: 0)
@@ -284,6 +285,32 @@ struct RingNote: View {
         if let ring = device.ring {
             Text(ring.note).font(.caption).foregroundStyle(ring.failed ? Color.red : Color.secondary)
         }
+    }
+}
+
+struct MediaRow: View {
+    let media: Media
+    let press: (MediaAction) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(verbatim: [media.title.isEmpty ? media.app : media.title, media.artist]
+                .filter { !$0.isEmpty }.joined(separator: " · "))
+                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            HStack(spacing: 10) {
+                if media.canPrevious { button(localized("Previous track"), "backward.fill", .previous) }
+                if media.canToggle {
+                    button(media.playing ? localized("Pause") : localized("Play"), media.playing ? "pause.fill" : "play.fill",
+                           media.playing ? .pause : .play)
+                }
+                if media.canNext { button(localized("Next track"), "forward.fill", .next) }
+            }
+        }
+        .buttonStyle(.borderless).labelStyle(.iconOnly)
+    }
+
+    private func button(_ title: String, _ symbol: String, _ action: MediaAction) -> some View {
+        Button { press(action) } label: { Label(title, systemImage: symbol) }.help(title)
     }
 }
 

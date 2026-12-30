@@ -93,6 +93,10 @@ pub mod content {
     pub const RING: &str = "ring";
     pub const NOTIFICATION_DISMISS: &str = "notification_dismiss";
     pub const RINGING: &str = "ringing";
+    /// What a device is playing. Like the battery, only over an open link.
+    pub const MEDIA: &str = "media";
+    /// Presses of a button on what this device is playing.
+    pub const MEDIA_CONTROL: &str = "media_control";
     /// Something newer than this version. Nobody takes it.
     pub(crate) const UNKNOWN: &str = "";
 
@@ -226,6 +230,8 @@ pub struct Features {
     pub notifications: bool,
     #[serde(default = "default_true")]
     pub calls: bool,
+    #[serde(default = "default_true")]
+    pub media: bool,
 }
 
 fn default_true() -> bool {
@@ -238,6 +244,7 @@ impl Default for Features {
             clipboard: true,
             notifications: true,
             calls: true,
+            media: true,
         }
     }
 }
@@ -249,6 +256,7 @@ impl Features {
             content::CLIPBOARD | content::CLIPBOARD_IMAGE => self.clipboard,
             content::NOTIFICATION | content::NOTIFICATION_ACTION => self.notifications,
             content::CALL => self.calls,
+            content::MEDIA | content::MEDIA_CONTROL => self.media,
             // Ungrouped capabilities follow the client's explicit list.
             _ => true,
         }
@@ -387,6 +395,76 @@ pub struct Battery {
     pub percent: u8,
     /// False on a charger that is no longer charging, as when it is full.
     pub charging: bool,
+}
+
+/// The player that matters most on a device right now. Its owner may have
+/// several, but only one that they mean by "pause".
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Media {
+    /// Tells players apart. Only means something to the device it is from.
+    pub player: String,
+    /// For the user, such as "YouTube".
+    #[serde(default)]
+    pub app: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub artist: String,
+    pub playing: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position_ms: Option<u64>,
+    /// Unknown for a live stream.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    /// 2 for double speed.
+    #[serde(default = "normal_rate")]
+    pub rate: f64,
+    /// It can be paused, or continued if it is.
+    #[serde(default)]
+    pub can_toggle: bool,
+    #[serde(default)]
+    pub can_next: bool,
+    #[serde(default)]
+    pub can_previous: bool,
+    #[serde(default)]
+    pub can_seek: bool,
+}
+
+fn normal_rate() -> f64 {
+    1.0
+}
+
+impl Media {
+    pub(crate) fn clamped(mut self) -> Self {
+        for text in [&mut self.app, &mut self.title, &mut self.artist] {
+            text.retain(|c| !c.is_control());
+            clamp(text, 200);
+        }
+        if !(0.0..=100.0).contains(&self.rate) {
+            self.rate = normal_rate();
+        }
+        self
+    }
+}
+
+/// Says what to do rather than "the other of the two", so that pressing twice
+/// does not start it again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum MediaAction {
+    Play,
+    Pause,
+    Next,
+    Previous,
+    Seek { position_ms: u64 },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MediaControl {
+    /// From [`Media::player`].
+    pub player: String,
+    #[serde(flatten)]
+    pub action: MediaAction,
 }
 
 pub fn clamp(text: &mut String, max_chars: usize) {

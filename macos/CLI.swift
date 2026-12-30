@@ -119,7 +119,9 @@ final class CLI: CliClient, @unchecked Sendable {
         let peer = state.devices.first { $0.id == device }
         if device != nil && peer == nil { throw CliError.Message("Device no longer paired.") }
         let f = peer?.share ?? state.features
-        let features = CliFeatures(clipboard: f.clipboard, notifications: f.notifications, calls: f.calls)
+        // No player of this Mac is shared, so one device has nothing to switch.
+        let features = CliFeatures(clipboard: f.clipboard, notifications: f.notifications, calls: f.calls,
+                                   media: peer == nil ? f.media : nil)
         let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
         return CliSettings(name: peer?.name ?? state.name, relay: state.relay,
                            folder: downloads?.appending(path: "Selo").path ?? "",
@@ -127,11 +129,14 @@ final class CLI: CliClient, @unchecked Sendable {
     }
 
     func configure(device: String?, name: String?, relay: String?, features: CliChanges?, mute: Bool?) throws {
+        if device != nil && features?.media != nil {
+            throw CliError.Message("On a Mac, --media applies to all devices. Leave out --device.")
+        }
         try request { service in
             if let relay { try service.perform(.relay(relay)) }
             if let name { try service.perform(.name(name)) }
             if let f = features {
-                try service.perform(.features(f.clipboard, f.notifications, f.calls, device))
+                try service.perform(.features(f.clipboard, f.notifications, f.calls, f.media, device))
             }
         }
     }

@@ -23,7 +23,7 @@ cargo run --locked -p selo-ffi --features bindgen --bin uniffi-bindgen -- \
 { cat "$out/SeloFFI.modulemap"; echo; cat "$out/SeloCLIFFI.modulemap"; } > "$out/module.modulemap"
 # Encode UniFFI records directly for the app and agent, without duplicating their fields.
 sed -E -e 's/^public struct ([A-Za-z]+): Equatable, Hashable \{/public struct \1: Codable, Equatable, Hashable {/' \
-    -e 's/^public enum DataBody: Equatable, Hashable \{/public enum DataBody: Codable, Equatable, Hashable {/' \
+    -e 's/^public enum (DataBody|MediaAction): Equatable, Hashable \{/public enum \1: Codable, Equatable, Hashable {/' \
     -e 's/^public enum (DeviceKind|Phase|CallPhase): Equatable, Hashable \{/public enum \1: String, Codable, Equatable, Hashable {/' \
     "$out/SeloEngine.swift" > "$out/Records.tmp"
 mv "$out/Records.tmp" "$out/SeloEngine.swift"

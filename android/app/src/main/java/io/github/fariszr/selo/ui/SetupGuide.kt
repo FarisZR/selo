@@ -266,14 +266,15 @@ fun SetupSheet(
 
             SetupPermissionCard(
                 title = stringResource(R.string.notification_access),
-                subtitle = stringResource(R.string.notification_sharing_description),
+                subtitle = stringResource(R.string.notification_sharing_description) + " " +
+                    stringResource(R.string.media_sharing_description),
                 done = state.notificationAccessGranted,
                 doneLabel = stringResource(R.string.allowed),
                 actionLabel = stringResource(R.string.allow),
                 onAction = {
                     Sharing.NOTIFICATIONS.setAllowed(context, true)
                     if (SeloNotificationListener.isAccessGranted(context)) {
-                        context.seloCore.offerNotificationActions(true)
+                        context.seloCore.notificationAccessChanged(true)
                         refresh()
                     } else {
                         openNotificationAccess(context)

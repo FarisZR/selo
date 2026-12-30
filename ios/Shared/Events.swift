@@ -30,6 +30,8 @@ final class Events: Listener {
     func onCall(event: CallEvent) { emit(.call(event)) }
     // iOS gives apps no way to ring from the background, so this one only asks others.
     func onRing(event: RingEvent) {}
+    // iOS keeps the players of other apps to itself, so this one only controls others.
+    func onMediaControl(player: String, action: MediaAction) {}
 }
 
 func isImageAddress(_ text: String) -> Bool {

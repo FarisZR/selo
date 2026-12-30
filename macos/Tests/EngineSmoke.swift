@@ -70,7 +70,7 @@ enum EngineSmoke {
             let data = root.appendingPathComponent(name)
             return try Selo.start(dataDir: data.path, downloadDir: data.appendingPathComponent("Downloads").path,
                                   defaultName: name, kind: .laptop,
-                                  receives: ["file", "text", "clipboard", "clipboard_image", "notification", "notification_dismiss", "call", "ringing", "notification_action"],
+                                  receives: ["file", "text", "clipboard", "clipboard_image", "notification", "notification_dismiss", "call", "ringing", "notification_action", "media"],
                                   listener: events)
         }
         let notified = DispatchSemaphore(value: 0)
@@ -211,6 +211,15 @@ enum EngineSmoke {
         } catch SeloError.Message(let reason) { precondition(reason.hasPrefix("Not sent.")) }
         try mac.dismissNotification(device: peer.id, id: message.dismissId ?? message.id)
         precondition(dismissed.wait(timeout: .now() + 10) == .success)
+        phone.setMedia(media: Media(player: "1", app: "Music", title: "Low Tide", artist: "", playing: true, positionMs: 1_000,
+                                    durationMs: nil, rate: 1, canToggle: true, canNext: false, canPrevious: false, canSeek: true))
+        try wait("media") { mac.devices()[0].media?.title == "Low Tide" }
+        do {
+            _ = try app.reply(JSONEncoder().encode(Request.media(peer.id, .seek(positionMs: 5_000))))
+            throw Failure("Controlled a device that takes no media controls")
+        } catch SeloError.Message(let reason) { precondition(reason.contains("accept this")) }
+        phone.setMedia(media: nil)
+        try wait("media end") { mac.devices()[0].media == nil }
         phone.pushCall(call: CallAlert(id: "call", caller: "Dana", app: "Phone", phase: .ringing, timestampMs: 1))
         precondition(called.wait(timeout: .now() + 10) == .success)
 

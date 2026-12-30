@@ -8,7 +8,7 @@
   <description>
     <p>Send files, folders, text and links between your phone and computer over Wi-Fi or mobile data. Transfers are end-to-end encrypted. You don’t need an account.</p>
     <p>Pair your devices once with a QR code or link. Files wait for offline devices and interrupted transfers resume automatically. For a single transfer without pairing, use a one-time code.</p>
-    <p>Share your clipboard, reply to Android notifications, see incoming call alerts or ring a misplaced Android phone. Choose what to share with each device.</p>
+    <p>Share your clipboard, reply to Android notifications, see incoming call alerts, pause what plays on another device or ring a misplaced Android phone. Choose what to share with each device.</p>
     <p>Install the Selo background service alongside this app. Selo integrates with GNOME Quick Settings and Files or the KDE Plasma system tray and Dolphin.</p>
   </description>
   <developer id="io.github.fariszr">

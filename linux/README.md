@@ -106,6 +106,9 @@ off before uninstalling the Flatpak to remove the links.
   clipboard** is on. In Dolphin, right-click local files
   or folders, choose **Send with Selo…** and select a device in Selo.
 
+What plays on your other devices appears as a player of its own over MPRIS, so
+the media controls of GNOME and Plasma, media keys and `playerctl` work on it.
+
 ## Headless servers and scripts
 
 To keep the service running after logout and pair a server, run
@@ -121,7 +124,7 @@ example, keeping call alerts off for a server while leaving them on for a
 laptop), and toggle automatic muting during incoming phone calls on Linux:
 
 ```sh
-selo config --device "Dev Server" --calls off --notifications off
+selo config --device "Dev Server" --calls off --notifications off --media off
 selo config --mute-on-call on|off
 ```
 

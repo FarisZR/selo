@@ -11,12 +11,15 @@ enum Gallery {
         if screen == "Welcome" { return true }
         let sharing = client.state.features
         let desktop = ["file", "text", "clipboard", "clipboard_image", "notification",
-                       "notification_dismiss", "call", "ringing", "battery"]
+                       "notification_dismiss", "call", "ringing", "battery", "media"]
         let laptop = Device(id: "1", name: "ThinkPad", kind: .laptop, connected: true, versionNote: "",
                             share: sharing, receives: desktop, battery: Battery(percent: 62, charging: true))
         let phone = Device(id: "2", name: "Pixel 10", kind: .phone, connected: true, versionNote: "",
                            share: sharing, receives: desktop + ["ring", "notification_action"],
-                           battery: Battery(percent: 84, charging: false))
+                           battery: Battery(percent: 84, charging: false),
+                           media: Media(player: "1", app: "Music", title: "Low Tide", artist: "The Harbour", playing: true,
+                                        positionMs: 61_000, durationMs: 214_000, rate: 1, canToggle: true,
+                                        canNext: true, canPrevious: true, canSeek: true))
         let computer = Device(id: "3", name: "Studio PC", kind: .desktop, connected: false, versionNote: "",
                               share: sharing, receives: desktop)
         client.state.devices = [laptop, phone, computer]

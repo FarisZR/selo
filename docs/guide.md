@@ -155,6 +155,37 @@ clients can ring a paired Android device, but cannot be rung themselves: iOS
 does not wake this client in the background or allow loud alerts without
 Apple’s critical alerts entitlement, and computers cannot be woken from sleep.
 
+## Control media
+
+A video playing on your tablet shows up on your phone and computer. Pause or
+play it there, skip to another track or move to another position, as far as
+its player allows.
+
+| Device | Shares what it plays | Where you control the others |
+| --- | --- | --- |
+| Android | Yes, with **Notification access** | Media controls in the notification shade and on the lock screen, or beside the device in Selo |
+| Linux | Yes, from any player that supports MPRIS | GNOME’s and Plasma’s own media controls, media keys, `playerctl` |
+| Windows | Yes, from any player in the Windows media controls | Beside the device in Selo |
+| macOS | No | Beside the device in Selo and in the menu bar |
+| iPhone and iPad | No | Beside the device while Selo is open |
+
+macOS and iOS offer apps no public way to see or control what other apps play.
+
+Each device shares one player: the one that plays, or else the last one that
+did. Selo sends the title, artist, app and position, but not the artwork or
+the volume. None of it wakes a sleeping device. Computers connect to each
+other when something starts to play. A phone or tablet takes part while it
+is connected, which with Battery saver is only while you use Selo.
+
+You can go on with something for ten minutes after a pause. Then it disappears
+from your other devices until it plays again. On Linux, what plays on the
+computer itself goes first and keeps the media keys: something paused on another
+device disappears at once.
+
+To keep it to yourself, turn off **Media controls** in Settings, or run
+`selo config --media off`. On devices that share what they play, **Sharing**
+has the same switch for a single device.
+
 ## Continuity
 
 - **Shared clipboard** syncs text and images on Windows, macOS, Android, iOS, and
@@ -187,8 +218,10 @@ Apple’s critical alerts entitlement, and computers cannot be woken from sleep.
   connected device and whether it is charging. The level only travels over a
   connection that is open anyway and goes away with it. Servers do not get it.
   Linux computers need UPower to share theirs.
+- **Media controls:** see what plays on a connected device and pause it from
+  another one. See [Control media](#control-media).
 - **Per-device toggles and call muting:** turn clipboard sync, notification
-  mirroring, or call alerts on or off for this device or per paired device in
+  mirroring, call alerts or media controls on or off for this device or per paired device in
   Settings (Android), the device row's sharing settings (Linux), or
   `selo config --device <NAME>`. On Linux, audio mutes automatically while a
   paired phone rings and restores afterward (`selo config --mute-on-call off`

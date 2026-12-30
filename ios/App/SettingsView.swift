@@ -106,11 +106,15 @@ struct SettingsView: View {
 private struct FeatureToggles: View {
     @ObservedObject var client: Client
     let device: Device?
-    @State private var choices = Features(clipboard: true, notifications: true, calls: true)
+    @State private var choices = Features(clipboard: true, notifications: true, calls: true, media: true)
 
     var body: some View {
         Toggle(isOn: $choices.clipboard) { label(localized("Shared clipboard"), "doc.on.clipboard", "clipboard") }
         Toggle(isOn: $choices.notifications) { label(localized("Notifications"), "bell", "notification") }
+        // Nothing that plays here is shared, so one device has nothing to switch.
+        if device == nil {
+            Toggle(isOn: $choices.media) { label(localized("Media controls"), "playpause", "media") }
+        }
         Toggle(isOn: $choices.calls) { label(localized("Call alerts"), "phone", "call") }
             .onAppear { choices = device?.share ?? client.state.features }
             .onChange(of: choices) {

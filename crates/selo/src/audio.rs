@@ -13,14 +13,14 @@ use tokio::{sync::Mutex, task::JoinHandle};
 use tracing::{debug, info, warn};
 use zbus::{Connection, OwnedVariant, fdo::DBusProxy};
 
-use crate::system;
+use crate::{
+    media::{self, PATH as MPRIS_PATH, PLAYER as MPRIS_PLAYER_IFACE},
+    system,
+};
 
 const NO_CALL_MUTE_MARKER: &str = "no-call-mute";
 const RINGING_SAFETY_TIMEOUT: Duration = Duration::from_secs(90);
 const TALKING_SAFETY_TIMEOUT: Duration = Duration::from_secs(2 * 60 * 60);
-const MPRIS_PREFIX: &str = "org.mpris.MediaPlayer2.";
-const MPRIS_PATH: &str = "/org/mpris/MediaPlayer2";
-const MPRIS_PLAYER_IFACE: &str = "org.mpris.MediaPlayer2.Player";
 const PROPS_IFACE: &str = "org.freedesktop.DBus.Properties";
 
 fn marker_path() -> std::path::PathBuf {
@@ -128,7 +128,8 @@ async fn pause_playing_media(bus: &Connection) -> Vec<String> {
     let mut paused = Vec::new();
     for name in names {
         let name = name.as_str();
-        if !name.starts_with(MPRIS_PREFIX) {
+        // A call is no reason to stop the video on the tablet.
+        if !media::is_local(name) {
             continue;
         }
         let status = bus
