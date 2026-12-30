@@ -12,8 +12,9 @@ service and full-screen ringing. Neither build requests a battery exemption.
    and confirm that `apps@remal.org` receives Selo support requests.
 2. Deploy the site and check the [privacy policy](https://getselo.app/privacy/)
    and [support contact](https://getselo.app/privacy/#contact) in a signed-out
-   browser. Use the policy URL in Play Console. The Android download page
-   checks for the public Play listing automatically.
+   browser. Use the policy URL in Play Console. The [Android downloads](https://getselo.app/#android)
+   link directly to the [Google Play listing](https://play.google.com/store/apps/details?id=io.github.fariszr.selo)
+   using the app ID.
 3. In [Play App Signing](https://support.google.com/googleplay/android-developer/answer/9842756),
    choose the option to provide the existing app signing key. Follow the
    Console's PEPK instructions privately. **Verify the app signing certificate
@@ -41,7 +42,7 @@ Actions artifact for seven days. Download and unzip it, then use
 `app-play.aab` in the internal track. There is no automatic Play upload.
 Prereleases skip Play. CI uses a disposable key and a single ABI for checks.
 
-For a local bundle, follow the [Android build prerequisites](../README.md#install-on-android).
+For a local bundle, follow the [Android build prerequisites](../android/README.md#build-from-source).
 Provide `SELO_KEYSTORE_FILE`, `SELO_KEYSTORE_PASSWORD`, `SELO_KEY_ALIAS`
 and `SELO_KEY_PASSWORD` in the environment. The Gradle build also accepts
 `storeFile`, `storePassword`, `keyAlias` and `keyPassword` in the ignored
@@ -51,7 +52,7 @@ and `SELO_KEY_PASSWORD` in the environment. The Gradle build also accepts
 node store-assets/check.mjs
 cd android
 # Example only. Check the highest code on every track before choosing a version.
-export SELO_VERSION_NAME=0.9.1 SELO_VERSION_CODE=901
+export SELO_VERSION_NAME=0.10.0 SELO_VERSION_CODE=1000
 ./gradlew --no-configuration-cache verifyPlayBundle lintPlay
 jarsigner -verify -strict -keystore "$SELO_KEYSTORE_FILE" -storepass:env SELO_KEYSTORE_PASSWORD \
   app/build/outputs/bundle/play/app-play.aab "$SELO_KEY_ALIAS"
@@ -104,6 +105,7 @@ to review the final build and providers before attesting.
 
 | Data or permission | Handling to review |
 | --- | --- |
+| Crash logs | Declare optional collection under **App info and performance → Crash logs**, for **Analytics** (diagnosing crashes). Signed production builds send the exception type, Selo code locations and version to Sentry over HTTPS. Reports are retained. Review the service-provider exception for sharing. Verify **Settings → About → Share crash reports** stops delivery. |
 | Device or other IDs | Treat public discovery identifiers and push subscription identifiers as collected for app functionality. Review IP addresses, relay discovery, delivery metadata, provider retention and whether each provider qualifies as a service provider. Discovery can publish reachability information. Push registration occurs for paired devices. Do not mark the entire app as collecting nothing. |
 | Files, text, clipboard, battery, notifications and calls | Only the sending and receiving devices can read end-to-end encrypted payloads. Apply the encrypted-content exception only to those contents. Relays and push services can see metadata. Verify the bundled UnifiedPush connector and embedded FCM distributor independently. |
 | Optional phone and notification access | **Setup guide** explains background sharing before the system request. Phone state reports call status. Notification access can include messages, caller details, replies and dismissal actions. Users can filter apps under **Sharing**. No contacts, SMS or call-log permission is requested. |

@@ -60,6 +60,7 @@ import io.github.fariszr.selo.BuildConfig
 import io.github.fariszr.selo.ConnectionMode
 import io.github.fariszr.selo.ConnectionService
 import io.github.fariszr.selo.Core
+import io.github.fariszr.selo.CrashReports
 import io.github.fariszr.selo.R
 import io.github.fariszr.selo.Ringer
 import io.github.fariszr.selo.Sharing
@@ -223,6 +224,18 @@ fun SettingsSheet(
 
             SectionLabel(stringResource(R.string.about))
 
+            if (BuildConfig.SENTRY_DSN.isNotEmpty()) {
+                var sharing by remember { mutableStateOf(CrashReports.enabled(context)) }
+                SwitchRow(
+                    title = stringResource(R.string.share_crash_reports),
+                    subtitle = stringResource(R.string.share_crash_reports_detail),
+                    checked = sharing,
+                    onCheckedChange = {
+                        CrashReports.setEnabled(context, it)
+                        sharing = it
+                    },
+                )
+            }
             SettingsRow(
                 title = stringResource(R.string.privacy_policy),
                 subtitle = "getselo.app/privacy",
@@ -297,6 +310,8 @@ fun SettingsSheet(
                     LicenceItem("AndroidX, Jetpack Compose & CameraX", "Apache-2.0")
                     HorizontalDivider()
                     LicenceItem("Kotlin & Kotlinx Coroutines", "Apache-2.0")
+                    HorizontalDivider()
+                    LicenceItem("Sentry Java SDK", "MIT")
                 }
             },
             confirmButton = {

@@ -61,7 +61,8 @@ final class Client: ObservableObject {
         get { UserDefaults.standard.integer(forKey: "lastChange") }
         set { UserDefaults.standard.set(newValue, forKey: "lastChange") }
     }
-    private var clipboardSeq = 0
+    private var pendingImage: (id: UUID, device: String)?
+    private var automaticImage: Task<Void, Never>?
     private var settingPasteboard = false
 
     nonisolated private static let autoImageLimit = 16 * 1024 * 1024
@@ -150,6 +151,8 @@ final class Client: ObservableObject {
     func deactivate() {
         guard !preview else { return }
         foreground = false
+        pendingImage = nil
+        cancelAutomaticImage()
         calls.observe(false)
         monitor?.cancel()
         monitor = nil
@@ -298,8 +301,10 @@ final class Client: ObservableObject {
                 try? FileManager.default.removeItem(atPath: item.path)
                 return
             }
-            clipboardSeq += 1
-            let seq = clipboardSeq
+            let id = UUID()
+            pendingImage = (id, item.deviceId)
+            let board = UIPasteboard.general
+            let revision = board.changeCount
             let path = item.path
             let mime = item.mime
             let fromName = item.deviceName
@@ -308,10 +313,15 @@ final class Client: ObservableObject {
                     defer { try? FileManager.default.removeItem(atPath: path) }
                     return try? Data(contentsOf: URL(fileURLWithPath: path))
                 }.value
-                guard foreground, seq == clipboardSeq, let data else { return }
+                guard pendingImage?.id == id else { return }
+                pendingImage = nil
+                // A local copy or a change in sharing can overtake a large read.
+                guard foreground, board.changeCount == revision, state.features.clipboard,
+                      state.devices.contains(where: { $0.id == item.deviceId && $0.share.clipboard }),
+                      let data else { return }
                 let type = mime == "image/jpeg" ? UTType.jpeg.identifier : UTType.png.identifier
                 settingPasteboard = true
-                UIPasteboard.general.setData(data, forPasteboardType: type)
+                board.setData(data, forPasteboardType: type)
                 settingPasteboard = false
                 noteCopy()
                 message(localized("Copied from {0}", fromName))
@@ -377,12 +387,17 @@ final class Client: ObservableObject {
 
     func setFeatures(_ features: Features, device: Device?) {
         if let device {
+            if !features.clipboard, pendingImage?.device == device.id { pendingImage = nil }
             let ending = features.calls ? [] : calls.alerts
             perform { client in
                 for id in ending { try client.endCallOn(device: device.id, id: id) }
                 try client.setDeviceFeatures(device: device.id, features: features)
             }
         } else {
+            if !features.clipboard {
+                pendingImage = nil
+                cancelAutomaticImage()
+            }
             state.features = features
             calls.observe(features.calls && !state.devices.isEmpty)
             perform { $0.setFeatures(features: features) }
@@ -471,14 +486,20 @@ final class Client: ObservableObject {
     }
 
     func copy(_ text: String) {
-        clipboardSeq += 1
+        pendingImage = nil
         settingPasteboard = true
         UIPasteboard.general.string = text
         settingPasteboard = false
         noteCopy()
     }
 
+    func cancelAutomaticImage() {
+        automaticImage?.cancel()
+        automaticImage = nil
+    }
+
     private func noteCopy() {
+        cancelAutomaticImage()
         lastChange = UIPasteboard.general.changeCount
         UserDefaults.standard.set(Date.now.timeIntervalSince1970 * 1000, forKey: "clipTime")
     }
@@ -571,7 +592,8 @@ final class Client: ObservableObject {
 
     func shareOnFocus() {
         let board = UIPasteboard.general
-        guard foreground, ready, !settingPasteboard, lastChange != board.changeCount else { return }
+        let revision = board.changeCount
+        guard foreground, ready, !settingPasteboard, lastChange != revision else { return }
         noteCopy()
         guard state.features.clipboard, UserDefaults.standard.bool(forKey: "automaticClipboard") else { return }
         let wantsText = state.devices.contains { $0.share.clipboard && $0.receives.contains("clipboard") }
@@ -591,14 +613,19 @@ final class Client: ObservableObject {
             }
             sendImage = hasImages && isImageAddress(text)
         }
-        guard sendImage, let raw = readImageData(from: board) else { return }
-        Task {
+        guard sendImage, let raw = readImageData(from: board), board.changeCount == revision else { return }
+        automaticImage = Task {
             let fileTask = Task.detached(priority: .utility) {
                 try Self.writeClipboardImageFile(data: raw.0, typeIdentifier: raw.1, maxBytes: Self.autoImageLimit)
             }
             guard let url = try? await fileTask.value else { return }
             defer { try? FileManager.default.removeItem(at: url) }
-            try? await session.run { try $0.setClipboardImage(path: url.path, devices: nil, explicit: false) }
+            guard !Task.isCancelled, board.changeCount == revision else { return }
+            try? await session.run {
+                // Pairing can block the session after conversion finishes.
+                guard !Task.isCancelled, UserDefaults.standard.bool(forKey: "automaticClipboard") else { return }
+                try $0.setClipboardImage(path: url.path, devices: nil, explicit: false)
+            }
         }
     }
 

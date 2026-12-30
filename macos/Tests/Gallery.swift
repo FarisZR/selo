@@ -8,11 +8,20 @@ enum Gallery {
         print("Gallery launched")
         fflush(stdout)
         client.name = "Studio Mac"
-        client.ready = true
+        // A Services request may arrive while the agent still needs approval.
+        client.panel = .send([], "Test selection")
+        client.startupFailure = "Waiting for approval"
         await settle()
         guard let window = NSApp.windows.first(where: { $0.isVisible && $0.frame.width > 700 }) else {
             fatalError("No Selo window")
         }
+        precondition(window.attachedSheet == nil, "A sheet is blocking startup recovery")
+        client.startupFailure = nil
+        client.ready = true
+        await settle()
+        precondition(window.attachedSheet != nil, "The pending send was lost on retry")
+        client.panel = nil
+        await settle()
         window.setContentSize(NSSize(width: 920, height: 660))
         window.center()
         window.makeKeyAndOrderFront(nil)
@@ -79,11 +88,13 @@ enum Gallery {
         let url = folder.appending(path: "\(name).png")
         print("Capturing \(name)")
         fflush(stdout)
-        // Let the runner take the screenshot while the window keeps drawing.
-        try! "\(window.windowNumber) \(name)".write(to: folder.appending(path: "request"), atomically: true, encoding: .utf8)
-        for _ in 0..<50 {
-            if FileManager.default.fileExists(atPath: url.path) { return }
-            try? await Task.sleep(for: .milliseconds(100))
+        // Stage Manager can return a sidebar thumbnail or a blank sheet for a background app.
+        if NSApp.isActive && window.occlusionState.contains(.visible) {
+            try! "\(window.windowNumber) \(name)".write(to: folder.appending(path: "request"), atomically: true, encoding: .utf8)
+            for _ in 0..<50 {
+                if FileManager.default.fileExists(atPath: url.path) { return }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
         }
         // Off-screen drawing also works without screen recording permission.
         let view = window.contentView!.superview!

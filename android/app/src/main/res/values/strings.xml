@@ -248,6 +248,8 @@
     <string name="setup_guide">Setup guide</string>
     <string name="share">Share</string>
     <string name="share_copied_text_with_your_paired">Share copied text with your paired devices. Text marked sensitive stays here.</string>
+    <string name="share_crash_reports">Share crash reports</string>
+    <string name="share_crash_reports_detail">Send crash type, app version and code locations to Sentry. No file contents or names.</string>
     <string name="share_with">Share with %1$s</string>
     <string name="shared_clipboard">Shared clipboard</string>
     <string name="shared_files">Shared files</string>

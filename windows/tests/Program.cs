@@ -6,6 +6,7 @@ using System.Threading.Channels;
 using Selo;
 
 var child = args.Length != 0;
+if (!child) CrashReportTest.Check();
 var root = child ? args[0] : Directory.CreateTempSubdirectory("selo-bridge-").FullName;
 var dir = Path.Combine(root, child ? "phone" : "pc");
 var events = Channel.CreateUnbounded<JsonElement>();

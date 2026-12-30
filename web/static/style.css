@@ -468,6 +468,10 @@ header .button svg { width: 17px; }
 #device-list button[aria-pressed="true"] strong { color: var(--blue); }
 #availability { color: var(--text); font-size: .98rem; margin-top: 12px; }
 #receiver { display: grid; width: 100%; justify-items: center; }
+.report-choice, .report-choice label { display: flex; align-items: center; gap: 8px; }
+.report-choice { color: var(--text); font-size: .92rem; gap: 16px; margin-top: 12px; }
+.report-choice input { accent-color: var(--blue); margin: 0; }
+.report-choice label { min-height: 44px; cursor: pointer; }
 #return {
     position: fixed;
     bottom: 24px;
@@ -1144,7 +1148,7 @@ summary {
 }
 summary::-webkit-details-marker { display: none; }
 summary:hover { color: var(--blue); }
-#questions summary::after, .platform::after { content: "+"; font-weight: 390; font-size: 1.65rem; line-height: 1; }
+#questions summary::after, summary.platform::after { content: "+"; font-weight: 390; font-size: 1.65rem; line-height: 1; }
 #questions details[open] summary::after, details[open] .platform::after { content: "−"; }
 #questions details p { padding: 0 24px 24px 0; }
 details a.link, .platform a { display: inline; font-weight: inherit; text-decoration: underline; text-underline-offset: .18em; }
@@ -1157,7 +1161,7 @@ details a.link, .platform a { display: inline; font-weight: inherit; text-decora
 .source .link, .table-wrap + .source .link { display: inline; min-height: 0; }
 .table-wrap + .source { font-size: .98rem; margin-top: 16px; }
 
-/* Installation guides */
+/* Downloads */
 #get { padding-block: var(--space); }
 .platforms { margin-top: 40px; }
 .platforms > * + * { border-top: 1px solid var(--edge); }
@@ -1187,6 +1191,8 @@ details a.link, .platform a { display: inline; font-weight: inherit; text-decora
 .platform > span, .guide { font-size: 1.125rem; color: var(--text); }
 .platform > span + span { display: flex; align-items: center; gap: 8px; font-size: 1rem; font-weight: 550; }
 .platform > span img + img { margin-left: 8px; }
+:where(#mac) > span + span { grid-column: 3 / -1; }
+#dmg { display: inline-flex; }
 .platform:is(:hover, :focus-visible) strong, details[open] .platform strong { color: var(--blue); }
 .platform::after { justify-self: end; color: var(--blue); }
 .guide { margin: 0 0 32px calc(22% + 20px); max-width: 66ch; }
@@ -1204,7 +1210,7 @@ details a.link, .platform a { display: inline; font-weight: inherit; text-decora
 #get :is(details, .platform) { scroll-margin-top: 24px; }
 #get #windows { scroll-margin-top: 190px; }
 .guide > * + p, .guide p + .button { margin-top: 14px; }
-.guide a.button { margin-right: 12px; }
+.guide a.button { margin-right: 12px; margin-bottom: 8px; }
 .platforms ol { padding-left: 1.3em; }
 .platforms li + li { margin-top: .55em; }
 .commands {
@@ -1217,7 +1223,7 @@ details a.link, .platform a { display: inline; font-weight: inherit; text-decora
     border-radius: 8px;
     overflow-wrap: anywhere;
 }
-.commands code { display: block; padding-left: 2ch; text-indent: -2ch; }
+.commands code { display: block; user-select: all; }
 footer { gap: 24px; flex-wrap: wrap; padding-block: 25px; border-top: 1px solid var(--edge); }
 footer .brand { margin-right: auto; font-size: 1.5rem; }
 

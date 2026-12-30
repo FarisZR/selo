@@ -13,6 +13,7 @@ jna = "5.19.1"
 unifiedpush-connector = "3.3.6"
 unifiedpush-fcm = "3.1.0"
 coroutines = "1.11.0"
+sentry = "8.69.1"
 
 [libraries]
 junit = { group = "junit", name = "junit", version.ref = "junit" }
@@ -33,6 +34,7 @@ jna = { group = "net.java.dev.jna", name = "jna", version.ref = "jna" }
 unifiedpush-connector = { group = "org.unifiedpush.android", name = "connector", version.ref = "unifiedpush-connector" }
 unifiedpush-fcm = { group = "org.unifiedpush.android", name = "embedded-fcm-distributor", version.ref = "unifiedpush-fcm" }
 coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
+sentry = { group = "io.sentry", name = "sentry", version.ref = "sentry" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

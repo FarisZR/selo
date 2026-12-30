@@ -17,12 +17,15 @@ mod i18n;
 #[cfg(target_os = "linux")]
 mod notify;
 #[cfg(target_os = "linux")]
+mod reports;
+#[cfg(target_os = "linux")]
 mod service;
 #[cfg(target_os = "linux")]
 mod system;
 
 #[cfg(target_os = "linux")]
 fn main() -> std::process::ExitCode {
+    reports::install();
     cli::main()
 }
 

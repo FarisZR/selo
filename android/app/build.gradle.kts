@@ -160,6 +160,7 @@ android {
         versionCode = releaseVersionCode
         versionName = releaseVersionName
         buildConfigField("boolean", "IS_PLAY", "false")
+        buildConfigField("String", "SENTRY_DSN", "\"\"")
 
         ndk {
             abiFilters.addAll(requestedAbis.get())
@@ -184,6 +185,9 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            if (hasReleaseSigning && System.getenv("SELO_PRODUCTION") == "true") {
+                buildConfigField("String", "SENTRY_DSN", "\"https://08daaa367533b758f178cee63bc5a44c@o4511192693014528.ingest.de.sentry.io/4512687544139856\"")
+            }
             signingConfig = if (hasReleaseSigning) {
                 signingConfigs.getByName("release")
             } else {
@@ -324,4 +328,6 @@ dependencies {
     implementation(libs.unifiedpush.fcm)
 
     implementation(libs.coroutines.android)
+    // The core SDK has no Android startup provider or installation identifier.
+    implementation(libs.sentry)
 }

@@ -193,6 +193,23 @@ fn qr_modules(link: &str) -> fdo::Result<(u32, Vec<u8>)> {
 
 #[interface(name = "io.github.fariszr.Selo1")]
 impl Service {
+    fn get_crash_reporting(&self) -> fdo::Result<bool> {
+        if !crate::reports::available() {
+            return Err(fdo::Error::NotSupported(
+                "Crash reporting unavailable".into(),
+            ));
+        }
+        Ok(crate::reports::enabled())
+    }
+
+    fn set_crash_reporting(&self, enabled: bool) -> fdo::Result<()> {
+        crate::reports::set_enabled(enabled).map_err(|error| failed(error.into()))
+    }
+
+    fn report_gui_error(&self, component: &str, line: u32) {
+        crate::reports::gui_error(component, line);
+    }
+
     fn list_devices(&self) -> Vec<DeviceRow> {
         self.engine
             .peers()

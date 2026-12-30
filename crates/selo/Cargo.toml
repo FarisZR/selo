@@ -1,6 +1,6 @@
 [package]
 name = "selo"
-description = "Send files to your paired devices"
+description = "Send files between your devices"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -16,6 +16,7 @@ tracing-subscriber.workspace = true
 selo-engine.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+sentry = { version = "0.49.6", default-features = false, features = ["reqwest", "rustls"] }
 serde_json.workspace = true
 futures-util = { version = "0.3", default-features = false }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }

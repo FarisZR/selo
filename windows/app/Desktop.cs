@@ -57,6 +57,12 @@ static class Desktop
         set => Registry.SetValue(@"HKEY_CURRENT_USER\" + Settings, "Mute", value ? 1 : 0);
     }
 
+    public static bool ShareCrashReports
+    {
+        get => Registry.GetValue(@"HKEY_CURRENT_USER\" + Settings, "ShareCrashReports", 1) is not 0;
+        set => Registry.SetValue(@"HKEY_CURRENT_USER\" + Settings, "ShareCrashReports", value ? 1 : 0);
+    }
+
     public static bool Explorer
     {
         get => File.Exists(Shortcut);

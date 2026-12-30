@@ -16,7 +16,12 @@ case ${1:-simulator} in
 esac
 profile=${2:-debug}
 flags=(--locked)
-if [[ $profile = release ]]; then flags+=(--release); fi
+# UniFFI reads its metadata symbols from the device archive before Xcode links it.
+if [[ $profile = release ]]; then
+  # Keep the Rust line tables in the archive until Xcode builds the app dSYM.
+  flags+=(--release --config 'profile.release.strip="none"' --config 'profile.release.debug="line-tables-only"'
+          --config 'profile.release.split-debuginfo="off"')
+fi
 build=${CARGO_TARGET_DIR:-target}
 if [[ $sdk != host ]]; then
   export IPHONEOS_DEPLOYMENT_TARGET=26.0

@@ -1,6 +1,5 @@
 // Pages only runs this for the public installer list. File transfers never pass through it.
 const releases = 'https://github.com/FarisZR/selo/releases';
-const play = 'https://play.google.com/store/apps/details?id=io.github.fariszr.selo';
 
 // Avoid the GitHub API's anonymous rate limit on shared Cloudflare addresses.
 async function installers() {
@@ -15,7 +14,7 @@ async function installers() {
         if (version !== tag) continue;
         if (name === 'selo-android-' + tag + '.apk') files.apk = name;
         if (name === 'Selo-macOS.dmg') files.dmg = name;
-        if (/^selo(?:-[\w.-]+)?\.ipa$/i.test(name)) files.ipa = name;
+        if (name === 'Selo-iOS.ipa') files.ipa = name;
         if (name === 'selo-windows-x86_64-setup.exe') files.exe = name;
     }
     return files;
@@ -29,12 +28,8 @@ export default {
         const cached = await caches.default.match(key);
         if (cached) return cached;
 
-        const [files, listing] = await Promise.all([
-            installers().catch(() => ({})),
-            fetch(play, { method: 'HEAD', redirect: 'manual' })
-                .then(r => r.status === 200).catch(() => false),
-        ]);
-        const response = Response.json({ ...files, play: listing }, {
+        const files = await installers().catch(() => ({}));
+        const response = Response.json(files, {
             headers: { 'Cache-Control': 'public, max-age=' + (files.tag ? 900 : 60) },
         });
         ctx.waitUntil(caches.default.put(key, response.clone()));

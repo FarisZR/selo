@@ -8,6 +8,7 @@ class SeloApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        if (BuildConfig.SENTRY_DSN.isNotEmpty()) CrashReports.install(this)
         Notifications.createChannels(this)
         Ringer.recover(this)
     }

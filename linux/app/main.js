@@ -5,6 +5,7 @@ import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk?version=4.0';
 import System from 'system';
 
+import {SeloClient} from './bus.js';
 import {tr} from './i18n.js';
 import {ReplyWindow} from './reply.js';
 import {SeloWindow} from './window.js';
@@ -115,5 +116,47 @@ app.connect('activate', () => {
     win.present();
 });
 
-const status = app.run([System.programInvocationName, ...ARGV]);
+// GJS puts the exception text and stack in one field. Only retain a known
+// module from this installation and its line number.
+function errorLocation(message) {
+    const directory = import.meta.url.slice(0, -'main.js'.length);
+    for (const frame of message.split('\n').slice(1)) {
+        const source = frame.split(`@${directory}`)[1];
+        const match = source?.match(/^((?:main|window|reply|bus|qr|i18n)\.js):(\d{1,5}):\d+$/);
+        if (match)
+            return [match[1], Number(match[2])];
+    }
+    return ['gtk', 0];
+}
+
+async function reportError(component, line) {
+    // A failed command-line handler may have left us without a window.
+    app.hold();
+    try {
+        await new SeloClient({}).reportGuiError(component, line);
+    } catch {
+        // Reporting is optional, including on an older or stopped service.
+    } finally {
+        app.release();
+    }
+}
+
+GLib.log_set_writer_func((level, fields) => {
+    if (level & GLib.LogLevelFlags.LEVEL_CRITICAL) {
+        const decoder = new TextDecoder();
+        if (decoder.decode(fields.GLIB_DOMAIN) === 'Gjs') {
+            const message = decoder.decode(fields.MESSAGE);
+            if (message.startsWith('JS ERROR:'))
+                reportError(...errorLocation(message));
+        }
+    }
+    return GLib.LogWriterOutput.UNHANDLED;
+});
+
+let status;
+try {
+    status = app.run([System.programInvocationName, ...ARGV]);
+} finally {
+    GLib.log_set_writer_default();
+}
 System.exit(status);

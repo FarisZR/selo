@@ -2,6 +2,25 @@ const $ = selector => document.querySelector(selector);
 
 let worker, link, clock, notice, cancelTimer, phase, total;
 const urls = [];
+const sharing = $('#share-errors');
+let reported = false;
+
+function report(kind) {
+    if (reported || !sharing.checked) return;
+    reported = true;
+    import('./reports.js').then(({ sendReport }) => sendReport(kind, () => sharing.checked))
+        .catch(() => {}); // Diagnostics must never interrupt reception or retry.
+}
+
+sharing.onchange = () => {
+    try {
+        if (sharing.checked) localStorage.removeItem('selo-no-reports');
+        else localStorage.setItem('selo-no-reports', '1');
+    } catch { /* The preference still applies to this tab. */ }
+};
+addEventListener('storage', event => {
+    if (event.key === 'selo-no-reports' && event.newValue) sharing.checked = false;
+});
 
 // Keep the reader's place when files arrive while they're further down the page.
 const back = $('#return');
@@ -141,6 +160,7 @@ function update({ data }) {
             downloads(data.files, data.blob);
             break;
         case 'error':
+            if (data.crashed) report('wasm');
             showError(data.message, data.partial);
             break;
     }
@@ -162,10 +182,20 @@ function start(clear = false) {
     $('#status').textContent = 'Connecting…';
     $('#timer').textContent = 'Creating code…';
     phase = 'starting';
-    worker = new Worker('./worker.js', { type: 'module' });
-    worker.onmessage = update;
-    worker.onerror = () => showError('Could not start Selo. Check your connection and reload the page.');
-    worker.postMessage(clear ? 'clear' : 'start');
+    const fail = kind => {
+        report(kind);
+        showError('Could not start Selo. Check your connection and reload the page.');
+    };
+    try {
+        worker = new Worker('./worker.js', { type: 'module' });
+        worker.onmessage = event => {
+            try { update(event); } catch { fail('update'); }
+        };
+        worker.onerror = () => fail('worker');
+        worker.postMessage(clear ? 'clear' : 'start');
+    } catch {
+        fail('start');
+    }
 }
 
 $('#copy').onclick = async () => {
@@ -200,6 +230,13 @@ $('#clear').onclick = () => {
 let release;
 function openReceiver() {
     if (release) return;
+    // Read only the user's opt-out. No tracking identifier or session cookie.
+    if (!sharing.dataset.ready) {
+        sharing.dataset.ready = 'true';
+        try {
+            sharing.checked = location.origin === 'https://getselo.app' && !localStorage.getItem('selo-no-reports');
+        } catch { sharing.checked = false; }
+    }
     if (!isSecureContext || !navigator.storage?.getDirectory || !navigator.locks) {
         showError('Open this page over HTTPS in a browser with site storage enabled.');
         return;

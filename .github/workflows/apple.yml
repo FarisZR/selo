@@ -1,0 +1,90 @@
+name: Apple packages
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: false
+      stable_tag:
+        type: string
+        required: false
+    secrets:
+      SELO_MACOS_PRIVATE_KEY:
+        required: false
+      SELO_SENTRY_AUTH_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos
+            targets: aarch64-apple-darwin,x86_64-apple-darwin
+            file: Selo-macOS.dmg
+          - platform: ios
+            targets: aarch64-apple-ios
+            file: Selo-iOS.ipa
+    runs-on: ${{ github.event_name == 'pull_request' && 'macos-26-intel' || 'macos-26' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.targets }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.platform }}
+      - uses: ./.github/actions/xcodegen
+        if: matrix.platform == 'ios'
+      - name: Build and verify ${{ matrix.file }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
+          version=${version%%[-+]*}
+          if [[ "${{ matrix.platform }}" == ios ]]; then
+            ios/package.sh "$version" "$GITHUB_RUN_NUMBER"
+          else
+            macos/package.sh "$version"
+          fi
+      - name: Test Mac updates with a disposable key
+        if: matrix.platform == 'macos' && !inputs.stable_tag
+        run: python3 -B macos/Tests/check_update.py
+      - name: Sign and verify the Mac update
+        if: matrix.platform == 'macos' && inputs.stable_tag
+        env:
+          TAG: ${{ inputs.stable_tag }}
+          SELO_MACOS_PRIVATE_KEY: ${{ secrets.SELO_MACOS_PRIVATE_KEY }}
+        run: macos/release.py "$TAG"
+      # Only Release passes a tagged commit. Pull requests and manual package
+      # tests build and verify the same symbols without credentials or uploads.
+      - name: Install the pinned Sentry CLI
+        if: inputs.ref
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 'https://github.com/getsentry/toolkit/releases/download/cli@4.9.0/sentry-darwin-arm64.gz' -o sentry.gz
+          echo 'bd497f96dae91de54e0693d3c5ac7f42a56100a75efddc35872b80a5cec8debc  sentry.gz' | shasum -a 256 -c -
+          gunzip sentry.gz
+          chmod +x sentry
+      - name: Upload matching debug symbols to Sentry
+        if: inputs.ref
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SELO_SENTRY_AUTH_TOKEN }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          : "${SENTRY_AUTH_TOKEN:?Set SELO_SENTRY_AUTH_TOKEN in repository secrets}"
+          "$RUNNER_TEMP/sentry" debug-file upload "fariszr/selo-$PLATFORM" "$PLATFORM/build/dSYMs" --type dsym --wait
+      - uses: actions/upload-artifact@v4
+        with:
+          name: selo-${{ matrix.platform }}
+          path: |
+            dist/${{ matrix.file }}
+            dist/appcast.xml
+          if-no-files-found: error
+          compression-level: 0

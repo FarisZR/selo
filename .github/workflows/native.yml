@@ -17,9 +17,22 @@ on:
       - 'macos/**'
       - 'windows/**'
       - tests/cli.py
+      - tests/install.sh
+      - tests/downloads.mjs
+      - tests/reports.mjs
+      - web/build.sh
+      - web/static/app.js
+      - web/static/worker.js
+      - web/static/reports.js
+      - web/static/_worker.js
+      - web/static/downloads.js
+      - web/static/index.html
       - 'tests/flatpak*'
       - tests/plasma.sh
       - '.github/actions/linux/**'
+      - '.github/actions/xcodegen/**'
+      - .github/workflows/apple.yml
+      - .github/workflows/release.yml
       - .github/ci.py
       - .github/test_ci.py
       - .github/workflows/native.yml
@@ -49,8 +62,17 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 2
-          sparse-checkout: .github
+          sparse-checkout: |
+            .github
+            linux
+            tests
+            web/static
       - run: python3 -B .github/test_ci.py
+      - run: bash tests/install.sh
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test tests/downloads.mjs tests/reports.mjs
       - id: select
         env:
           GH_TOKEN: ${{ github.token }}
@@ -93,6 +115,11 @@ jobs:
     with:
       runners: ${{ toJSON(fromJSON(needs.changes.outputs.checks).ios) }}
 
+  apple:
+    needs: changes
+    if: fromJSON(needs.changes.outputs.checks).apple
+    uses: ./.github/workflows/apple.yml
+
   macos:
     needs: changes
     if: fromJSON(needs.changes.outputs.checks).mac
@@ -107,7 +134,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with: *test-cache
-      - run: cargo test --locked -p selo-engine
+      # Concurrent 300 MB restart tests can saturate the Intel runner.
+      - run: cargo test --locked -p selo-engine -- --test-threads=1
         if: fromJSON(needs.changes.outputs.checks).engine
       - name: Build the app, agent and CLI
         run: macos/build.sh
@@ -127,7 +155,7 @@ jobs:
           path: ${{ runner.temp }}/selo_windows.dll
           key: win-x64-dev-${{ hashFiles('Cargo.*', '.cargo/**', 'rust-toolchain*', 'crates/engine/**', 'windows/native/**') }}
       - uses: dtolnay/rust-toolchain@stable
-        if: &rust fromJSON(needs.changes.outputs.checks).win_engine || fromJSON(needs.changes.outputs.checks).win_native || (fromJSON(needs.changes.outputs.checks).win_dll && steps.dll.outputs.cache-hit != 'true')
+        if: &rust fromJSON(needs.changes.outputs.checks).win_package || fromJSON(needs.changes.outputs.checks).win_engine || fromJSON(needs.changes.outputs.checks).win_native || (fromJSON(needs.changes.outputs.checks).win_dll && steps.dll.outputs.cache-hit != 'true')
       - uses: Swatinem/rust-cache@v2
         if: *rust
         with: *test-cache
@@ -156,25 +184,25 @@ jobs:
         if: fromJSON(needs.changes.outputs.checks).win_app
         run: |
           $options = @{}
-          if ('${{ github.event_name }}' -ne 'workflow_dispatch') {
+          if ('${{ fromJSON(needs.changes.outputs.checks).win_dll }}' -eq 'true') {
             $options.TestLibrary = "$env:RUNNER_TEMP/selo_windows.dll"
             $options.Version = '1.2.3'
           }
           ./windows/build.ps1 @options ${{ fromJSON(needs.changes.outputs.checks).win_package && '-Installer' || '' }}
       - name: Check signed updates
         if: fromJSON(needs.changes.outputs.checks).win_updates
-        run: dotnet run --project windows/sign -- --test
+        run: dotnet run --project windows/sign -- ${{ fromJSON(needs.changes.outputs.checks).win_package && 'dist 1.2.3' || '' }} --test
       - name: Exercise transfers between two processes
         if: fromJSON(needs.changes.outputs.checks).win_bridge
         run: |
-          $dll = if ('${{ github.event_name }}' -eq 'workflow_dispatch') { "target/release" } else { $env:RUNNER_TEMP }
+          $dll = if ('${{ fromJSON(needs.changes.outputs.checks).win_package }}' -eq 'true') { "target/release" } else { $env:RUNNER_TEMP }
           dotnet run --project windows/tests "-p:NativeLibrary=$((Resolve-Path $dll).Path)/selo_windows.dll"
       - name: Check startup and shutdown
         if: fromJSON(needs.changes.outputs.checks).win_app
-        run: ./windows/tests/Smoke.ps1 ${{ github.event_name != 'workflow_dispatch' && '-Check' || '' }} ${{ !fromJSON(needs.changes.outputs.checks).win_package && '-SkipInstaller' || '' }}
+        run: ./windows/tests/Smoke.ps1 ${{ !fromJSON(needs.changes.outputs.checks).win_package && '-Check -SkipInstaller' || '' }}
         shell: powershell
       - uses: actions/upload-artifact@v4
-        if: github.event_name == 'workflow_dispatch'
+        if: fromJSON(needs.changes.outputs.checks).win_package
         with:
           name: selo-windows-x86_64
           path: dist/selo-windows*

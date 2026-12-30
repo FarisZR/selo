@@ -6,6 +6,7 @@ import UserNotifications
 final class Alerts: NSObject, UNUserNotificationCenterDelegate {
     private weak var client: Client?
     private let center = UNUserNotificationCenter.current()
+    private var pendingResponses: [(action: String, info: [String: String], typed: String?)] = []
     private var calls: [String: Timer] = [:]
     private var categories: [String: UNNotificationCategory] = [:]
     private var output: AudioDeviceID?
@@ -26,9 +27,12 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    func install() {
+        center.delegate = self
+    }
+
     func start(_ client: Client) {
         self.client = client
-        center.delegate = self
         AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &outputAddress, .main, outputChanged)
         // A previous process cannot know whether the user has since changed mute.
         if UserDefaults.standard.bool(forKey: "mutedDuringCall") {
@@ -58,12 +62,14 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
             }
         }
         center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        handleResponses()
     }
 
     func stop() {
         for key in Array(calls.keys) { end(key) }
         AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &outputAddress, .main, outputChanged)
         checkCalls()
+        client = nil
     }
 
     private func mirrorCategory(_ id: String, _ buttons: [NotificationButton]) -> UNNotificationCategory {
@@ -182,10 +188,20 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
         let action = response.actionIdentifier
         let typed = (response as? UNTextInputNotificationResponse)?.userText
         Task { @MainActor in
-            defer { completion() }
-            guard let client else { return }
+            pendingResponses.append((action, info, typed))
+            handleResponses()
+        }
+        completion()
+    }
+
+    // A click may launch Selo before XPC has returned the devices and transfer history.
+    private func handleResponses() {
+        guard let client, client.ready else { return }
+        let responses = pendingResponses
+        pendingResponses.removeAll()
+        for (action, info, typed) in responses {
             if action.hasPrefix("button/"), let id = info["id"] {
-                if let typed, typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return }
+                if let typed, typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continue }
                 press(NotificationAction(id: UUID().uuidString, notification: id,
                                          button: String(action.dropFirst("button/".count)), text: typed), info: info)
             } else if action == "retry", let id = info["id"], let button = info["button"], let attempt = info["attempt"] {

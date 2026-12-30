@@ -6,7 +6,7 @@ settings:
   base:
     SELO_ID: io.github.fariszr.selo
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.9.0"
+    MARKETING_VERSION: "0.10.0"
     CURRENT_PROJECT_VERSION: 1
     TARGETED_DEVICE_FAMILY: "1,2"
     SUPPORTS_MACCATALYST: NO
@@ -55,8 +55,13 @@ targets:
         UIBackgroundModes: [processing]
         BGTaskSchedulerPermittedIdentifiers: ["$(SELO_ID).retry", "$(SELO_ID).transfer.*"]
     settings:
-      PRODUCT_BUNDLE_IDENTIFIER: $(SELO_ID)
-      ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(SELO_ID)
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+      configs:
+        Release:
+          "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphoneos*]": "$(inherited) SELO_CRASH_REPORTS"
+          DEBUG_INFORMATION_FORMAT: dwarf-with-dsym
     dependencies:
       - target: SeloShare
   SeloShare:

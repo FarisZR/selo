@@ -24,7 +24,7 @@ final class BatteryWatch: @unchecked Sendable {
                 self.token = nil
                 engine.setBattery(battery: nil)
             } else {
-                // Covers the percentage and the charger too. The agent has no run loop for the usual source.
+                // Covers the percentage and the charger too.
                 var token: Int32 = 0
                 if notify_register_dispatch(kIOPSNotifyTimeRemaining, &token, queue, { [weak self] _ in self?.send() }) == 0 {
                     self.token = token

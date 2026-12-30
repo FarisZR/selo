@@ -4,12 +4,12 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#ffffff">
-    <meta name="description" content="How Selo for Android transfers files, handles optional clipboard and notification sharing, uses push services and relays, and lets you delete local data.">
+    <meta name="description" content="How Selo transfers files, handles clipboard and notification sharing, reports crashes and lets you control your data.">
     <meta property="og:type" content="article">
     <meta property="og:title" content="Selo privacy policy">
     <meta property="og:description" content="What your devices share, what network services can see and how to remove your data.">
     <meta property="og:url" content="https://getselo.app/privacy/">
-    <meta property="og:image" content="https://getselo.app/og-share-2.jpg">
+    <meta property="og:image" content="https://getselo.app/selo-banner.png">
     <meta name="referrer" content="no-referrer">
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'none'; connect-src 'none'; base-uri 'none'; object-src 'none'; form-action 'none'">
     <title>Selo privacy policy</title>
@@ -33,10 +33,10 @@
     </header>
 
     <main id="main" class="wrap doc-main">
-        <p class="eyebrow">Android · Updated <time datetime="2026-12-29">December 29, 2026</time></p>
+        <p class="eyebrow">Updated <time datetime="2026-12-29">December 29, 2026</time></p>
         <h1>Selo privacy policy</h1>
         <p class="lead">Selo sends files and messages between your devices with end-to-end encryption. You don’t need an account. The developer has no central copy of your transfers.</p>
-        <p>This policy covers Selo for Android from Google Play and the APK distributed on GitHub. The Android app has no ads, usage analytics or automatic crash reporting to the developer. We don’t sell your data.</p>
+        <p>This policy covers Selo for Android (Google Play and GitHub), iPhone, iPad, Mac, Windows and Linux, and the website. Selo’s apps have no ads or usage analytics. We don’t sell your data. You can turn off <a class="link" href="#diagnostics">crash reports</a> at any time.</p>
 
         <h2>Who can receive your data</h2>
         <p><strong>Paired devices</strong> exchange names, device types, public identifiers, network addresses, push delivery details and supported features. Pairing can introduce a new device to your other paired devices. They trust each other and accept files and text automatically, even while Selo is in the background. Pair only devices you control.</p>
@@ -57,6 +57,15 @@
         <p>For <strong>Android push messages</strong>, Selo registers with Google’s Firebase Cloud Messaging or a UnifiedPush provider on your phone. Paired devices use this service to wake your phone or deliver small encrypted updates, including clipboard text, notifications and call alerts. Files travel over the device connection. The push service can see subscription identifiers, IP addresses, message topics, sizes and delivery times.</p>
         <p>Selo asks the push provider to hold undelivered call and ring messages for up to one minute and other undelivered messages for up to three days. Each provider manages its own service records.</p>
 
+        <h2 id="diagnostics">Crash and error reports</h2>
+        <p>To find and fix faults, release builds and the browser receiver send a short report to <a class="link" href="https://sentry.io/privacy/">Sentry</a> when they encounter an unexpected failure. This is on by default. Our legitimate interest is keeping Selo reliable. You can object and stop future reports without losing any features.</p>
+        <ul>
+            <li>Turn off <strong>Share crash reports</strong> in the app’s settings or preferences. The desktop setting also covers Selo’s helper processes. On a headless Linux machine, create <code>~/.config/selo/no-crash-reports</code> in your user configuration directory.</li>
+            <li>In <a class="link" href="/#receive">Receive files</a>, clear <strong>Share error reports</strong>. The browser remembers that choice in local storage. Clearing site data resets it.</li>
+        </ul>
+        <p>Reports can include the failure type, platform, app and reporting library versions, build identifiers, time, a random report ID and locations in Selo’s code. Apple devices may deliver crash diagnostics later. Selo leaves out transferred files and their names, messages, clipboard contents, pairing links, device names, persistent user identifiers and raw error text. We don’t send logs, screenshots, session recordings or performance traces to Sentry.</p>
+        <p>Reports travel over HTTPS to Sentry’s EU region. Sentry processes the connection’s IP address and standard network headers to receive the report. We configure Sentry to strip IP addresses and derived location from stored events. Sentry’s <a class="link" href="https://docs.sentry.io/security-legal-pii/security/data-retention-periods/">default retention</a> for individual errors is 30 or 90 days, depending on the plan. Summaries of recurring faults may remain longer.</p>
+
         <h2 id="controls">Your controls and stored data</h2>
         <ul>
             <li>In a device’s menu, open <strong>Sharing</strong> to choose what it receives or filter notification apps. You can also revoke access in Android settings. Choose <strong>Remove</strong> to unpair a device. Your other devices learn about the removal when they reconnect.</li>
@@ -66,13 +75,13 @@
         </ul>
 
         <h2>The website and browser receiver</h2>
-        <p>Cloudflare hosts getselo.app and receives web requests, including IP addresses. The homepage and guides use Rybbit at ry.fariszr.com to measure visits. This policy page has no analytics script.</p>
+        <p>Cloudflare hosts getselo.app and receives web requests, including IP addresses. Selo’s developer runs Rybbit at ry.fariszr.com to measure visits to the homepage and guides. This privacy page has no analytics script.</p>
         <p>If you open <a class="link" href="/#receive">Receive files</a>, your browser receives files through an encrypted iroh relay. It stores files and temporary credentials locally to resume transfers. Completion removes the credentials. Choose <strong>Clear files and receive again</strong> or clear site data to erase the browser copy. The receiver also clears expired data the next time it opens after the 24-hour transfer window. Delete saved downloads separately.</p>
 
         <div class="doc-cta" id="contact">
             <div>
                 <h3>Privacy and support</h3>
-                <p>Email Selo’s developer, <a class="link" href="https://github.com/FarisZR/selo">FarisZR</a>, about your data or for help with Android.</p>
+                <p>Email Selo’s developer, <a class="link" href="https://github.com/FarisZR/selo">FarisZR</a>, for help, to object to processing or to request access, correction, restriction or deletion of your data. You can also contact your local data protection authority.</p>
                 <p>Leave pairing links, codes and private files out of your email.</p>
             </div>
             <!--email_off--><a class="button" href="mailto:apps@remal.org">apps@remal.org</a><!--/email_off-->

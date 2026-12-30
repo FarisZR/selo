@@ -4,10 +4,13 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <SentryNative>false</SentryNative>
     <NativeLibrary Condition="'$(NativeLibrary)' == '' and '$(OS)' == 'Windows_NT'">../../target/release/selo_windows.dll</NativeLibrary>
     <NativeLibrary Condition="'$(NativeLibrary)' == ''">../../target/debug/libselo_windows.so</NativeLibrary>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Sentry" Version="7.1.1"/>
+    <Compile Include="../app/CrashReports.cs"/>
     <Compile Include="../app/Engine.cs"/>
     <Compile Include="../app/Strings.cs"/>
     <Content Include="$(NativeLibrary)" CopyToOutputDirectory="PreserveNewest"/>

@@ -24,6 +24,16 @@ class Selection(unittest.TestCase):
         for source in ("ios/Shared/Session.swift", "ios/native.sh"):
             self.assertEqual(checks([source])["ios"], ["ubuntu-latest", "macos-26"])
 
+    def test_apple_packages(self):
+        for path in ("ios/sideload.yml", "ios/package.sh", "ios/project.yml", "macos/build.sh",
+                     "ios/App/CrashEnvelope.swift", "ios/App/CrashReports.swift", "ios/native.sh", "macos/native.sh",
+                     "ios/Tests/CheckCrashes.swift", "ios/Tests/check-symbols.sh",
+                     "macos/package.sh", "macos/release.py", "macos/sparkle.pub", "macos/sparkle.sh",
+                     "macos/App/Updates.swift", "macos/Tests/check_update.py", "macos/Tests/test_release.py",
+                     ".github/actions/xcodegen/action.yml", ".github/workflows/apple.yml",
+                     ".github/workflows/release.yml"):
+            self.assertTrue(checks([path])["apple"], path)
+
     def test_platform_boundaries(self):
         cases = {
             "android/app/Main.kt": {"android"},
@@ -43,7 +53,7 @@ class Selection(unittest.TestCase):
             "windows/app/MainWindow.xaml": {"windows", "win_dll", "win_app"},
             "windows/tests/Program.cs": {"windows", "win_dll", "win_bridge"},
             "windows/native/src/lib.rs": {"windows", "win_dll", "win_native", "win_bridge", "win_app", "fmt", "lint"},
-            "windows/Selo.iss": {"windows", "win_dll", "win_app", "win_package", "win_updates"},
+            "windows/Selo.iss": {"windows", "win_app", "win_package", "win_updates"},
         }
         for path, expected in cases.items():
             with self.subTest(path=path):

@@ -62,34 +62,43 @@ final class Client: ObservableObject {
     nonisolated private static let autoImageLimit = 16 * 1024 * 1024
     nonisolated private static let maxImageLimit = 64 * 1024 * 1024
 
-    func start() {
+    func start() { start(allowRecovery: true) }
+
+    private func start(allowRecovery: Bool) {
         startupFailure = nil
         let agent = SMAppService.agent(plistName: serviceName + ".plist")
         Task {
             do {
                 let defaults = UserDefaults.standard
-                let version = buildVersion
-                if agent.status == .enabled, defaults.string(forKey: "agentVersion") != version {
-                    // Replace the running helper when Sparkle or Homebrew replaced the bundle.
+                // Ad hoc peers must reconnect to the new binaries even on a same-version rebuild.
+                let version = signingRequirement.isEmpty ? clientRequirement() + agentRequirement() : buildVersion
+                let changed = agent.status == .enabled && defaults.string(forKey: "agentVersion") != version
+                if changed {
                     try await agent.unregister()
                 }
-                if agent.status == .notRegistered { try agent.register() }
-                guard agent.status == .enabled else {
+                // On first launch macOS can report .notFound until a registration record exists.
+                let status = agent.status
+                if status == .notRegistered || status == .notFound { try agent.register() }
+                switch agent.status {
+                case .enabled: break
+                case .requiresApproval:
                     throw Problem(localized("Allow Selo in System Settings → Login Items, then try again."))
+                default:
+                    throw Problem(localized("Could not reach the Selo background service."))
                 }
-                defaults.set(version, forKey: "agentVersion")
-                connect()
+                connect(version: version, recover: changed && signingRequirement.isEmpty && allowRecovery)
             } catch {
                 startupFailure = message(error)
             }
         }
     }
 
-    private func connect() {
+    private func connect(version: String, recover: Bool) {
         let id = UUID()
         connectionID = id
         // Hold events behind the initial snapshot only. Pairing can block the request worker.
         let events = DispatchQueue(label: "Selo.incoming", qos: .userInitiated)
+        let recoveryTime = ContinuousClock.now + .seconds(12)
         events.async {
             let connection = AgentConnection(events: { [weak self] event in
                 events.async { [weak self] in
@@ -113,13 +122,15 @@ final class Client: ObservableObject {
                 }
             })
             do {
-                let engine = connection.remote
-                guard try engine.call(.version, as: String.self) == buildVersion else {
+                let startup = connection.startup(until: .now() + 10)
+                guard try startup.call(.version, as: String.self) == buildVersion else {
                     throw Problem(localized("Relaunch Selo to finish updating."))
                 }
-                let snapshot = try engine.call(.snapshot, as: Snapshot.self)
+                let snapshot = try startup.call(.snapshot, as: Snapshot.self)
+                let engine = connection.remote
                 DispatchQueue.main.async {
                     guard self.connectionID == id, !self.stopping else { return }
+                    UserDefaults.standard.set(version, forKey: "agentVersion")
                     self.engine = engine
                     self.name = snapshot.name
                     self.relay = snapshot.relay
@@ -136,7 +147,17 @@ final class Client: ObservableObject {
                     #endif
                 }
             } catch {
-                DispatchQueue.main.async { self.startupFailure = message(error) }
+                Task { @MainActor in
+                    // macOS can keep the previous ad hoc helper's launch constraint
+                    // until it invalidates the old record after a failed launch.
+                    if recover { try? await Task.sleep(until: recoveryTime, clock: .continuous) }
+                    guard self.connectionID == id, !self.stopping else { return }
+                    if recover, SMAppService.agent(plistName: serviceName + ".plist").status == .enabled {
+                        self.start(allowRecovery: false)
+                    } else {
+                        self.startupFailure = message(error)
+                    }
+                }
             }
         }
     }

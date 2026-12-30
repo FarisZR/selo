@@ -4,16 +4,17 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
   <name>Selo</name>
-  <summary>Keep your devices working together</summary>
+  <summary>Send files between your devices</summary>
   <description>
-    <p>Selo connects your own devices over any network. Send files, folders, and text to one device or all of them, share your clipboard, and see phone notifications and incoming calls, without prompts or accounts.</p>
-    <p>Pair a new device with any one you already trust, using a QR code or link, and it joins the rest. Transfers resume where they stopped and wait in a queue when the other device is offline.</p>
-    <p>Install the Selo background service on this computer to send and receive files. Selo automatically integrates with GNOME Quick Settings and Files or the KDE Plasma system tray and Dolphin. You can turn off these extensions in Preferences.</p>
+    <p>Send files, folders, text and links between your phone and computer over Wi-Fi or mobile data. Transfers are end-to-end encrypted. You don’t need an account.</p>
+    <p>Pair your devices once with a QR code or link. Files wait for offline devices and interrupted transfers resume automatically. For a single transfer without pairing, use a one-time code.</p>
+    <p>Share your clipboard, reply to Android notifications, see incoming call alerts or ring a misplaced Android phone. Choose what to share with each device.</p>
+    <p>Install the Selo background service alongside this app. Selo integrates with GNOME Quick Settings and Files or the KDE Plasma system tray and Dolphin.</p>
   </description>
   <developer id="io.github.fariszr">
     <name>FarisZR</name>
   </developer>
-  <url type="homepage">https://github.com/FarisZR/selo</url>
+  <url type="homepage">https://getselo.app/</url>
   <url type="bugtracker">https://github.com/FarisZR/selo/issues</url>
   <launchable type="desktop-id">io.github.fariszr.Selo.desktop</launchable>
   <provides>
@@ -29,6 +30,7 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.10.0" date="2026-12-30"/>
     <release version="0.9.0" date="2026-12-28"/>
     <release version="0.8.0" date="2026-12-28"/>
     <release version="0.7.0" date="2026-12-27"/>

@@ -6,6 +6,10 @@ struct SeloApp: App {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
 
+    #if SELO_CRASH_REPORTS
+    init() { CrashReports.start() }
+    #endif
+
     // The app language can differ from the Mac's language and region.
     static let direction: LayoutDirection = {
         let language = Locale.Language(identifier: Bundle.main.preferredLocalizations.first ?? "en")
@@ -73,21 +77,21 @@ struct SeloApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let client = Client()
 
+    #if !SCREENSHOTS
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        client.alerts.install()
+    }
+    #endif
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         UserDefaults.standard.register(defaults: ["mute": true])
         NSApp.servicesProvider = self
         #if !SCREENSHOTS
-        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(didWake),
-            name: NSWorkspace.didWakeNotification, object: nil)
         #if SPARKLE
         client.updates.start(client)
         #endif
         client.start()
         #endif
-    }
-
-    @objc private func didWake(_ notification: Notification) {
-        client.run { try $0.perform(.wake) }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }

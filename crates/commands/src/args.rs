@@ -2,7 +2,7 @@ pub use clap::Parser;
 use clap::{Subcommand, ValueEnum};
 use std::path::PathBuf;
 
-/// Send files to your paired devices.
+/// Send files between your devices.
 #[derive(Parser)]
 #[command(name = "selo", version)]
 pub struct Args {

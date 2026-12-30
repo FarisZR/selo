@@ -68,7 +68,7 @@ record Transfer(string Id, string Peer, string Name, bool Incoming, string Phase
     };
 }
 
-sealed class Engine(Action<JsonElement> onEvent) : IDisposable
+sealed class Engine(Action<JsonElement> onEvent, Action<Exception>? reportCrash = null) : IDisposable
 {
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     delegate void Callback(int id, IntPtr data, nuint size);
@@ -98,8 +98,11 @@ sealed class Engine(Action<JsonElement> onEvent) : IDisposable
         }, TaskCreationOptions.LongRunning);
     }
 
-    void Fatal(Exception error) =>
+    void Fatal(Exception error)
+    {
+        reportCrash?.Invoke(error);
         onEvent(JsonSerializer.SerializeToElement(new { @event = "fatal", message = error.Message }));
+    }
 
     void Receive(int id, IntPtr data, nuint size)
     {
