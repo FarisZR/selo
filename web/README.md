@@ -67,6 +67,11 @@ so it stays in proportion. The notifications use the apps' real wording.
 entirely in CSS. It never reads the clipboard or starts a transfer. Pause
 it with the control between the devices, or use reduced motion for a still view.
 
+The terminal on the Linux monitor shows the same transfer as the app beside
+it. Select it to open the [Terminal tab](https://getselo.app/#cli). Both
+examples are static HTML. Keep their output in sync with the
+[shared CLI](../crates/commands/src/).
+
 Every screenshot shows the real app with demo data:
 
 - `android-devices.webp` and `android-ringing.webp`: v0.9.0 on an Android 16

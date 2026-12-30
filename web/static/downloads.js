@@ -118,10 +118,11 @@ function showDownloads(files) {
 function showGuide(hash) {
     const guide = byId(hash.slice(1));
     if (guide?.matches('.platforms details')) guide.open = true;
+    if (guide?.matches('input[name="desktop"]')) guide.checked = true;
 }
 
-for (const button of [install, navInstall]) {
-    button?.addEventListener('click', () => showGuide(button.hash));
+for (const link of document.querySelectorAll('#install, #nav-install, a[href="#cli"]')) {
+    link.addEventListener('click', () => showGuide(link.hash));
 }
 addEventListener('hashchange', () => showGuide(location.hash));
 showGuide(location.hash);
