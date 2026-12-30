@@ -28,7 +28,7 @@ function suggest(label, href, note = '') {
 }
 
 function showSelection() {
-    for (const button of list.children) {
+    for (const button of list.querySelectorAll('button')) {
         button.setAttribute('aria-pressed', button.value === selected);
     }
     switch (selected) {
@@ -70,12 +70,12 @@ for (const platform of document.querySelectorAll('.platforms > [id]')) {
     button.onclick = () => {
         selected = button.value;
         showSelection();
-        setOpen(false);
         install.focus({ preventScroll: true });
     };
     list.append(button);
 }
 picker.hidden = false;
+list.onclick = () => setOpen(false);
 toggle.onclick = () => setOpen(list.hidden);
 picker.onkeydown = event => {
     if (event.key === 'Escape' && !list.hidden) {

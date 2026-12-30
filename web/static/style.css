@@ -453,8 +453,8 @@ header .button svg { width: 17px; }
     animation: enter .15s ease-out;
 }
 #device-list.above { top: auto; bottom: calc(100% + 8px); }
-#device-list button { justify-content: space-between; padding-inline: 14px; width: 100%; border-radius: 13px; }
-#device-list button:is(:hover, :focus-visible) { background: #eef4ff; outline-offset: -2px; }
+#device-list > * { justify-content: space-between; padding-inline: 14px; width: 100%; border-radius: 13px; }
+#device-list > :is(:hover, :focus-visible) { background: #eef4ff; outline-offset: -2px; }
 #device-list button[aria-pressed="true"]::after {
     content: "";
     width: 6px;

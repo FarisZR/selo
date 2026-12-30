@@ -2,13 +2,11 @@
 
 [getselo.app](https://getselo.app/) is Selo's landing page. It shows the
 apps and what paired devices do together, and suggests an installer for the
-current device. **Other devices** switches the download. The picker takes its
-order and icons from the download list. The iPhone and iPad app is
-marked as a beta.
+current device. Under **Other devices**, choose **Web** to receive files in
+this browser or pick another installer. The picker takes the installer order
+and icons from the download list. The iPhone and iPad app is marked as a beta.
 
-It can also receive files, for a computer without Selo.
-
-Choose **Receive files** or visit [the receiver](https://getselo.app/#receive)
+You can also choose **Receive files** or visit [the receiver](https://getselo.app/#receive)
 to start a one-time transfer. Opening the homepage alone never starts a
 relay connection, downloads WebAssembly or takes the receiver lock.
 
