@@ -71,7 +71,7 @@ internal object CrashReports {
 
     // Never pass a Throwable to the SDK. Messages, causes and filenames can contain user data.
     private fun event(error: Throwable): SentryEvent {
-        val appClass = Regex("""io\.github\.fariszr\.selo\.[A-Za-z0-9_$.]+""")
+        val appClass = Regex("""com\.fariszr\.selo\.[A-Za-z0-9_$.]+""")
         val method = Regex("""[A-Za-z0-9_$-]+|<init>|<clinit>""")
         val frames = error.stackTrace.asSequence()
             .filter { appClass.matches(it.className) && method.matches(it.methodName) }
