@@ -57,6 +57,31 @@ mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/selo"
 touch "${XDG_CONFIG_HOME:-$HOME/.config}/selo/no-crash-reports"
 ```
 
+### Manual migration
+
+If the old installer put Selo in `~/.local/bin`, its user service takes
+precedence over the system package. To switch without running the script,
+finish any transfers and close the app first.
+
+1. Follow the [APT or DNF instructions](https://getselo.app/#linux). Confirm
+   that `/usr/bin/selo --version` works before moving any files.
+2. Run `systemctl --user cat selo.service`. Check that the user unit starts
+   `~/.local/bin/selo`. If it does, run `systemctl --user disable --now selo.service`.
+3. Move the old binary and its service files to a backup directory. Only
+   move files from the old installer. Leave custom services and Homebrew
+   files in place. The default paths are
+
+   - `~/.local/bin/selo`
+   - `~/.config/systemd/user/selo.service`
+   - `~/.local/share/dbus-1/services/io.github.fariszr.Selo.service`
+   - `~/.local/share/dbus-1/services/io.github.fariszr.Selo.Control.service` (if present)
+
+   If you set `XDG_CONFIG_HOME` or `XDG_DATA_HOME`, use those directories
+   in place of `~/.config` or `~/.local/share`.
+4. Run `/usr/bin/selo service setup` again as your regular user. Open a new
+   terminal and check that `command -v selo` prints `/usr/bin/selo` and
+   `systemctl --user cat selo.service` shows `ExecStart=/usr/bin/selo daemon`.
+
 ## Homebrew and manual setup
 
 If you prefer to manage the CLI with [Homebrew](https://brew.sh) 6+, run the following commands.

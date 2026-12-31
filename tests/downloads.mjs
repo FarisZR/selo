@@ -19,6 +19,8 @@ test('Linux shows the script in the hero and offers manual installation in the g
     const quick = page.match(/<div id="linux-quick"[^>]*>([\s\S]+?)<\/div>/)[1];
     assert.ok(quick.includes('curl -fsSL https://getselo.app/install.sh | bash'));
     assert.ok(linux.includes('href="/install.sh"'));
+    const migration = linux.indexOf('linux/README.md#manual-migration');
+    assert.ok(migration >= 0 && migration < linux.indexOf('name="linux-method"'));
     assert.ok(linux.includes('href="https://flatpak.fariszr.com/selo.flatpakref"'));
     assert.ok(linux.includes('brew trust --cask fariszr/tap/selo'));
     assert.ok(linux.includes('brew install --cask fariszr/tap/selo'));
