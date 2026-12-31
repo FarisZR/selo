@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
-    <share-target android:targetClass="io.github.fariszr.selo.ShareActivity">
+    <share-target android:targetClass="com.fariszr.selo.ShareActivity">
         <data android:mimeType="*/*" />
-        <category android:name="io.github.fariszr.selo.category.SHARE_TARGET" />
+        <category android:name="com.fariszr.selo.category.SHARE_TARGET" />
     </share-target>
-    <share-target android:targetClass="io.github.fariszr.selo.ShareActivity">
+    <share-target android:targetClass="com.fariszr.selo.ShareActivity">
         <data android:mimeType="text/*" />
-        <category android:name="io.github.fariszr.selo.category.SHARE_TEXT" />
+        <category android:name="com.fariszr.selo.category.SHARE_TEXT" />
     </share-target>
 </shortcuts>

@@ -5,8 +5,8 @@
     public <fields>;
     public <init>(...);
 }
--keep class io.github.fariszr.selo.engine.** { *; }
--keep class io.github.fariszr.selo.Native {
+-keep class com.fariszr.selo.engine.** { *; }
+-keep class com.fariszr.selo.Native {
     public static native <methods>;
     native <methods>;
 }
@@ -14,5 +14,5 @@
 -dontwarn java.awt.**
 
 # Keep Selo frames readable without uploading source files or mapping files.
--keep,allowshrinking,allowoptimization class io.github.fariszr.selo.** { <methods>; }
+-keep,allowshrinking,allowoptimization class com.fariszr.selo.** { <methods>; }
 -keepattributes SourceFile,LineNumberTable

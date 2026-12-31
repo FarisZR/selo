@@ -1,5 +1,5 @@
 [bindings.kotlin]
-package_name = "io.github.fariszr.selo.engine"
+package_name = "com.fariszr.selo.engine"
 android = true
 
 [bindings.swift]

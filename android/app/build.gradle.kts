@@ -146,7 +146,7 @@ abstract class GenerateTranslations : DefaultTask() {
 }
 
 android {
-    namespace = "io.github.fariszr.selo"
+    namespace = "com.fariszr.selo"
     compileSdk {
         version = release(37) {
             minorApiLevel = 2
@@ -154,7 +154,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "io.github.fariszr.selo"
+        applicationId = "com.fariszr.selo"
         minSdk = 30
         targetSdk = 36
         versionCode = releaseVersionCode

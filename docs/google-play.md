@@ -1,6 +1,6 @@
 # Google Play release
 
-Selo uses `io.github.fariszr.selo` on both channels. The Play bundle supports
+Selo uses `com.fariszr.selo` on both channels. The Play bundle supports
 Android 11 and later, targets API 36 and includes arm64-v8a, armeabi-v7a and
 x86_64. The direct APK also includes the optional Accessibility clipboard
 service and full-screen ringing. Neither build requests a battery exemption.
@@ -13,13 +13,15 @@ service and full-screen ringing. Neither build requests a battery exemption.
 2. Deploy the site and check the [privacy policy](https://getselo.app/privacy/)
    and [support contact](https://getselo.app/privacy/#contact) in a signed-out
    browser. Use the policy URL in Play Console. The [Android downloads](https://getselo.app/#android)
-   link directly to the [Google Play listing](https://play.google.com/store/apps/details?id=io.github.fariszr.selo)
+   link directly to the [Google Play listing](https://play.google.com/store/apps/details?id=com.fariszr.selo)
    using the app ID.
 3. In [Play App Signing](https://support.google.com/googleplay/android-developer/answer/9842756),
    choose the option to provide the existing app signing key. Follow the
    Console's PEPK instructions privately. **Verify the app signing certificate
    before the first rollout.** Existing APK installs need the same signing
    identity to update without losing pairing and transfer history.
+   APKs up to v0.11.0 used the app ID `io.github.fariszr.selo` and cannot
+   update to the current one.
 
 The public v0.9.0 APK signing certificate has this SHA-256 fingerprint.
 
