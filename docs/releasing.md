@@ -104,10 +104,10 @@ it reaches main. Resume website deployments after the first publish.
    Use the default cache settings. All files are static.
 2. In Selo's GitHub Actions settings, set the variable `CLOUDFLARE_ACCOUNT_ID`
    and the secret `CLOUDFLARE_API_TOKEN` with Pages edit access for that account.
-3. Create a dedicated RSA signing key with GnuPG. Keep an offline backup and
-   store the ASCII-armored private key as `SELO_PACKAGES_GPG_KEY` for unattended
-   signing. Keep the same key across releases. Installed clients retain the
-   public key from their first installation.
+3. Set `SELO_PACKAGES_GPG_KEY` to the ASCII-armored private key matching
+   [Selo’s public key](../linux/packages/selo.asc). Keep a secure backup.
+   The installer checks the public key’s SHA-256 digest and publication
+   checks the exported key. A key change requires a migration for existing clients.
 4. Before switching the website installer, run **Linux repositories** and
    verify [the key](https://packages.getselo.app/selo.asc),
    [APT metadata](https://packages.getselo.app/apt/InRelease) and

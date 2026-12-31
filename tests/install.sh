@@ -9,7 +9,7 @@ export PATH="$root/bin:$HOME/.local/bin:$root/usr/bin:/usr/bin:/bin" TMPDIR="$ro
 mkdir -p "$root/bin" "$TMPDIR" "$release" "$root/usr/bin"
 cp linux/selo.flatpakref "$release/"
 (cd "$release" && sha256sum selo.flatpakref > SHA256SUMS)
-echo '-----BEGIN PGP PUBLIC KEY BLOCK-----' > "$release/selo.asc"
+cp linux/packages/selo.asc "$release/"
 cat > "$release/selo" <<'EOF'
 #!/bin/sh
 echo "$*" >> "$release/commands"
@@ -72,6 +72,18 @@ if ARCH=i686 bash < "$root/setup" 2>/dev/null; then exit 1; fi
 if MOCK_UID=0 bash -s -- --cli < "$root/setup" 2>/dev/null; then exit 1; fi
 test ! -f "$release/sudo"
 
+# A modified key must fail before any privileged operation.
+echo damaged >> "$release/selo.asc"
+if bash < "$root/setup" >/dev/null 2>&1; then exit 1; fi
+test ! -f "$release/sudo"
+cp linux/packages/selo.asc "$release/"
+
+mkdir -p "$root/etc/apt/keyrings"
+echo damaged > "$root/etc/apt/keyrings/selo.asc"
+if bash < "$root/setup" >/dev/null 2>&1; then exit 1; fi
+test ! -f "$release/sudo"
+rm "$root/etc/apt/keyrings/selo.asc"
+
 # Reproduce the old user installation with spaces in the home path.
 linux/install.sh --cli --binary "$release/selo"
 grep -Fxq "ExecStart=\"$bin\" daemon" "$unit"
@@ -93,6 +105,7 @@ test ! -e "$dbus.Control.service"
 cmp "$HOME"/.local/selo-backup.*/selo "$release/selo"
 grep -Fxq 'service setup' "$release/commands"
 test -f "$release/installed"
+cp "$release/installed-selo.asc" "$root/etc/apt/keyrings/selo.asc"
 bash < "$root/setup"
 test -f "$release/updated"
 

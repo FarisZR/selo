@@ -101,6 +101,9 @@ jobs:
             version=${REF#v}
           fi
           linux/packages/repository.sh "$version"
+          if [[ $GITHUB_EVENT_NAME != pull_request ]]; then
+            cmp linux/packages/selo.asc site/selo.asc
+          fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
       - run: tests/linux-packages.sh "$VERSION"
       - name: Publish the static repositories

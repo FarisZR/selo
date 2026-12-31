@@ -20,9 +20,12 @@ install_package() {
     fi
     command -v sudo >/dev/null || fail "Install sudo to add the Selo repository."
     echo "Using sudo to add the Selo repository and install the package with $manager."
-    if [ ! -f "$key" ]; then
+    hash=b16f432e4e5f8661bfd1b9a84be3e11bf233fcb0623b825050123cc4a8aa4634
+    if [ -f "$key" ]; then
+        printf '%s  %s\n' "$hash" "$key" | sha256sum --check --status - || fail "Unexpected signing key in $key."
+    else
         curl -fsSL --retry 3 "$repo/selo.asc" -o selo.asc
-        grep -qx -- '-----BEGIN PGP PUBLIC KEY BLOCK-----' selo.asc || fail "Invalid Selo signing key."
+        echo "$hash  selo.asc" | sha256sum --check --status - || fail "Invalid Selo signing key."
         sudo install -Dm644 selo.asc "$key"
     fi
     if [ "$manager" = apt ]; then
