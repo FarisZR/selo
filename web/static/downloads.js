@@ -31,12 +31,13 @@ function showSelection() {
     for (const button of list.querySelectorAll('button')) {
         button.setAttribute('aria-pressed', button.value === selected);
     }
+    byId('linux-quick').hidden = selected !== 'linux';
     switch (selected) {
         case 'windows':
             suggest('Download for Windows', byId('exe').href);
             break;
         case 'linux':
-            suggest('Install on Linux', '#linux');
+            suggest('Linux install options', '#linux');
             break;
         case 'android':
             suggest('Get Selo for Android', '#android');
@@ -127,18 +128,28 @@ for (const link of document.querySelectorAll('#install, #nav-install, a[href="#c
 addEventListener('hashchange', () => showGuide(location.hash));
 showGuide(location.hash);
 showSelection();
-const copy = byId('copy-install');
+
 if (navigator.clipboard?.writeText) {
-    copy.hidden = false;
-    copy.onclick = async () => {
-        try {
-            await navigator.clipboard.writeText(byId('linux-command').textContent);
-            copy.textContent = 'Command copied';
-        } catch {
-            copy.textContent = 'Select the command to copy it';
-        }
-        setTimeout(() => { copy.textContent = 'Copy command'; }, 2200);
-    };
+    const status = byId('command-status');
+    for (const block of document.querySelectorAll('.install-command')) {
+        const copy = block.querySelector('button');
+        const icon = copy.querySelector('use');
+        const command = block.querySelector('code');
+        copy.hidden = false;
+        copy.title = copy.getAttribute('aria-label');
+        copy.onclick = async () => {
+            status.textContent = '';
+            try {
+                await navigator.clipboard.writeText(command.textContent);
+                status.textContent = 'Copied to clipboard';
+                icon.setAttribute('href', '#copied');
+                setTimeout(() => icon.setAttribute('href', '#copy-command'), 2000);
+            } catch {
+                getSelection().selectAllChildren(command);
+                status.textContent = 'Text selected. Copy it manually.';
+            }
+        };
+    }
 }
 
 // Static hosts and failed lookups keep the release links and guides.

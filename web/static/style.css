@@ -425,6 +425,37 @@ header .button svg { width: 17px; }
 .exchange:has(+ .pause input:checked) *, .exchange:has(+ .pause input:checked) *::after { animation-play-state: paused; }
 .choices { display: flex; align-items: center; justify-content: center; gap: 14px; font-size: 1.1rem; }
 #install { padding-inline: 1.5em; }
+#install[href="#linux"] svg, #nav-install[href="#linux"] svg { display: none; }
+#linux-quick {
+    display: flex;
+    width: fit-content;
+    max-width: 42vw;
+    gap: 4px;
+    padding-inline: 12px 3px;
+    margin: 0 auto 16px;
+    align-items: center;
+    font-size: clamp(.75rem, 1.23vw, 1rem);
+    letter-spacing: -.025em;
+    text-wrap: balance;
+}
+.install-command {
+    background: #f0f5ff;
+    border: 1px solid #dfe9fb;
+    color: var(--ink);
+    border-radius: 12px;
+    text-align: left;
+    padding: 4px 16px;
+    font-size: .92rem;
+}
+.install-command code {
+    display: block;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    user-select: all;
+    padding-block: 9px;
+}
+.install-command button { min-width: 44px; color: var(--blue); border-radius: 8px; }
+.install-command button:hover { background: #dceaff; }
 #picker { position: relative; }
 #alternatives {
     border: 1px solid var(--edge);
@@ -1290,6 +1321,18 @@ details a.link, .platform a { display: inline; font-weight: inherit; text-decora
 #get #windows { scroll-margin-top: 190px; }
 .guide > * + p, .guide p + .button { margin-top: 14px; }
 .guide a.button { margin-right: 12px; margin-bottom: 8px; }
+#linux h3 { color: var(--ink); }
+#linux p + h3 { margin-top: 28px; }
+#linux .guide details { border-bottom: 1px solid var(--edge); }
+#linux .guide details:first-of-type { margin-top: 16px; border-top: 1px solid var(--edge); }
+#linux .guide summary { color: var(--ink); font-size: 1.12rem; padding-block: 16px; }
+#linux .guide summary:is(:hover, :focus-visible), #linux .guide details[open] summary { color: var(--blue); }
+#linux .guide summary::after { content: "+"; color: var(--blue); font-size: 1.4rem; font-weight: 400; }
+#linux .guide details[open] summary::after { content: "−"; }
+#linux .install-command { margin-block: 12px 20px; }
+#linux .install-command button { float: right; margin: 0 -12px 0 8px; }
+#linux .button img { filter: brightness(0) invert(1); }
+#linux .guide > p:last-child { font-size: 1rem; }
 .platforms ol { padding-left: 1.3em; }
 .platforms li + li { margin-top: .55em; }
 .commands {
@@ -1363,6 +1406,8 @@ footer .brand { margin-right: auto; font-size: 1.5rem; }
     .stage { padding: 16px var(--gutter) 36px; }
     .choices { flex-direction: column; gap: 10px; font-size: 1rem; }
     #install, #alternatives { min-width: 220px; }
+    #linux-quick { margin-bottom: 12px; }
+    #linux .install-command { padding-left: 12px; font-size: .83rem; }
     #availability { font-size: .92rem; }
     .ticket { border-radius: 20px; }
     #invite {
@@ -1485,7 +1530,8 @@ footer .brand { margin-right: auto; font-size: 1.5rem; }
         gap: clamp(25px, 5svh, 62px);
         padding: 12px 0 0;
     }
-    #welcome { padding-inline: var(--gutter); align-self: center; }
+    #welcome { padding-inline: var(--gutter); align-self: center; min-width: 0; }
+    #linux-quick { max-width: 100%; font-size: clamp(.75rem, 3.2vw, .875rem); }
     #welcome h1 { font-size: clamp(2.2rem, 9.5vw, min(8svh, 4.6rem)); }
     #welcome p { max-width: 45ch; margin-block: 16px 22px; }
     .exchange {
