@@ -146,21 +146,28 @@ REPO
     fi
 }
 
+# Older installers left the executable path unquoted.
+legacy_command() {
+    grep -Fxq -e "$2=\"$bin\" $3" -e "$2=$bin $3" "$1"
+}
+
 check_legacy() {
     legacy=false
     if "$brewed"; then return; fi
     unit="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/selo.service"
     dbus="${XDG_DATA_HOME:-$HOME/.local/share}/dbus-1/services/io.github.fariszr.Selo"
     if [ -e "$unit" ] || [ -e "$bin" ]; then
-        grep -Fxq "ExecStart=\"$bin\" daemon" "$unit" || fail "Check the custom installation at $bin and $unit."
+        legacy_command "$unit" ExecStart daemon || fail "Check the custom installation at $bin and $unit."
         legacy=true
     fi
-    for file in "$dbus.service" "$dbus.Control.service"; do
-        if [ -e "$file" ]; then
-            grep -Fq "Exec=\"$bin\" " "$file" || fail "Check the custom service in $file before installing Selo."
-            legacy=true
-        fi
-    done
+    if [ -e "$dbus.service" ]; then
+        legacy_command "$dbus.service" Exec daemon || fail "Check the custom service in $dbus.service."
+        legacy=true
+    fi
+    if [ -e "$dbus.Control.service" ]; then
+        legacy_command "$dbus.Control.service" Exec "service control" || fail "Check the custom service in $dbus.Control.service."
+        legacy=true
+    fi
 }
 
 migrate_cli() {

@@ -157,6 +157,22 @@ cp "$release/installed-selo.asc" "$root/etc/apt/keyrings/selo.asc"
 bash < "$root/setup"
 test -f "$release/updated"
 
+# Earlier installers wrote unquoted paths. Only migrate the original commands.
+linux/install.sh --cli --binary "$release/selo"
+sed -i 's/"//g' "$unit" "$dbus.service" "$dbus.Control.service"
+echo "Exec=$bin service control --custom" > "$dbus.Control.service"
+rm "$release/sudo"
+if bash -s -- --cli < "$root/setup" >/dev/null 2>&1; then exit 1; fi
+test ! -f "$release/sudo"
+grep -Fxq "Exec=$bin service control --custom" "$dbus.Control.service"
+echo "Exec=$bin service control" > "$dbus.Control.service"
+bash -s -- --cli < "$root/setup"
+test ! -e "$bin"
+test ! -e "$unit"
+test ! -e "$dbus.service"
+test ! -e "$dbus.Control.service"
+grep -Fxq "ExecStart=$bin daemon" "$HOME"/.local/selo-backup.*/selo.service
+
 # A missing binary can still leave user units shadowing the package.
 linux/install.sh --cli --binary "$release/selo"
 rm "$bin"
