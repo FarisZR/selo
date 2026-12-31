@@ -18,7 +18,7 @@ Choose what to share with each device.
 
 | Device | Install |
 | --- | --- |
-| Android 11+ | [GitHub APK](https://github.com/FarisZR/selo/releases/latest) · [Google Play](https://play.google.com/store/apps/details?id=io.github.fariszr.selo) |
+| Android 11+ | [GitHub APK](https://github.com/FarisZR/selo/releases/latest) · [Google Play](https://play.google.com/store/apps/details?id=com.fariszr.selo) |
 | Windows 10 (2004+) or 11, x64 | [Download the installer](https://github.com/FarisZR/selo/releases/latest/download/selo-windows-x86_64-setup.exe) |
 | macOS 14+, Intel or Apple silicon | [Download the DMG](https://github.com/FarisZR/selo/releases/latest/download/Selo-macOS.dmg) |
 | iPhone and iPad, iOS 26+ | [Sideload the beta with AltStore Classic](ios/README.md#sideload-with-altstore-classic) |

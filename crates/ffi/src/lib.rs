@@ -1332,7 +1332,7 @@ fn init_logging() {
 /// Lets native networking code read the system's DNS settings.
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_io_github_fariszr_selo_Native_init(
+pub extern "system" fn Java_com_fariszr_selo_Native_init(
     env: jni::JNIEnv,
     _class: jni::objects::JObject,
     context: jni::objects::JObject,

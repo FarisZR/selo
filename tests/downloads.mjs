@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import worker from '../web/static/_worker.js';
 
 const releases = 'https://github.com/FarisZR/selo/releases';
-const play = 'https://play.google.com/store/apps/details?id=io.github.fariszr.selo';
+const play = 'https://play.google.com/store/apps/details?id=com.fariszr.selo';
 const page = readFileSync('web/static/index.html', 'utf8');
 
 test('the Linux command and the script link use the same public installer', () => {

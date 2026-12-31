@@ -15,7 +15,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from xml.etree import ElementTree
 
-APP = "io.github.fariszr.selo"
+APP = "com.fariszr.selo"
 BUS = "io.github.fariszr.Selo"
 OBJECT = "/io/github/fariszr/Selo"
 
