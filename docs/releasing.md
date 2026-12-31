@@ -78,3 +78,38 @@ builds never upload symbols. Keep the token out of app builds and public artifac
   If a notification fails, rerun just that job. Verify the [Homebrew cask](https://github.com/FarisZR/homebrew-tap/blob/main/Casks/selo.rb)
   and [signed Flatpak repository](https://flatpak.fariszr.com/release.json)
   show the new version before announcing it.
+
+## Linux package repositories
+
+The [Linux repositories workflow](../.github/workflows/packages.yml) runs
+after each stable release. A manual run on main publishes the latest stable
+tag, including releases made before the workflow existed. It builds the CLI
+on AlmaLinux 9 for x86-64 and ARM64 to keep the glibc requirement at 2.34.
+The Flatpak supplies the desktop libraries separately.
+
+[Packaging](../linux/packages/repository.sh) produces one flat APT repository
+and one DNF repository, each with both architectures. APT verifies InRelease.
+DNF verifies both repomd.xml and each RPM. Pull requests use a disposable
+key and run the same [installation tests](../tests/linux-packages.sh)
+without deploying.
+
+### First deployment
+
+Pause automatic production builds of the `getselo` website before merging
+the installer change. The new workflow is available for manual runs once
+it reaches main. Resume website deployments after the first publish.
+
+1. Create a Cloudflare Pages direct upload project named `selo-packages`
+   with production branch `main` and custom domain `packages.getselo.app`.
+   Use the default cache settings. All files are static.
+2. In Selo's GitHub Actions settings, set the variable `CLOUDFLARE_ACCOUNT_ID`
+   and the secret `CLOUDFLARE_API_TOKEN` with Pages edit access for that account.
+3. Create a dedicated RSA signing key with GnuPG. Keep an offline backup and
+   store the ASCII-armored private key as `SELO_PACKAGES_GPG_KEY` for unattended
+   signing. Keep the same key across releases. Installed clients retain the
+   public key from their first installation.
+4. Before switching the website installer, run **Linux repositories** and
+   verify [the key](https://packages.getselo.app/selo.asc),
+   [APT metadata](https://packages.getselo.app/apt/InRelease) and
+   [DNF metadata](https://packages.getselo.app/rpm/repodata/repomd.xml).
+   Test the installer with a regular user in a systemd session.

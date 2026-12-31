@@ -2,23 +2,38 @@
 
 ## Install or update
 
-On x86-64 or ARM64 Linux with a systemd user session, curl, Bash and
-[Flatpak](https://flatpak.org/setup/), run this as your regular user.
+On Debian 12+, Ubuntu 22.04+, Fedora or RHEL 9+ with x86-64 or ARM64,
+run this as your regular user. You need a systemd user session, sudo, curl,
+Bash and [Flatpak](https://flatpak.org/setup/).
 
 ```sh
 curl -fsSL https://getselo.app/install.sh | bash
 ```
 
-The [installer](setup.sh) verifies the CLI archive and Flatpak installer
-against the release’s SHA256SUMS. It installs `~/.local/bin/selo`, sets up the
-user service and installs the desktop app for your account. Add `~/.local/bin`
-to your `PATH` if needed. Open **Selo** from your applications menu or run
-`flatpak run io.github.fariszr.Selo`.
+The [installer](setup.sh) adds Selo's signed repository to APT or DNF
+and installs the command line and background service in `/usr/bin/selo`.
+It starts the service for your account and installs the desktop app with
+Flatpak. Open **Selo** from your applications menu.
 
-Run the same command to update. A disabled service stays disabled.
-If you use a package manager for the CLI, update it there too. Keep the
-service and desktop app on the same release, especially when upgrading
-from 0.9.0 or earlier.
+**Used the old installer?** Run the command once to switch. After the package
+installs, the script backs up the old `~/.local/bin/selo` and its service
+files under `~/.local/selo-backup.*`. Open a new terminal to clear cached
+command paths. Paired devices, queued transfers and disabled services stay
+as they are. Existing Homebrew installations stay with Homebrew.
+
+System updates now include the CLI. To update right away, use the command
+for your package manager, then restart the service and update the app.
+
+| Package manager | Update the CLI |
+| --- | --- |
+| APT | `sudo apt-get update && sudo apt-get install --only-upgrade selo` |
+| DNF | `sudo dnf upgrade --refresh selo` |
+| Homebrew | `brew update && brew upgrade --cask selo` |
+
+```sh
+selo service setup
+flatpak update --user io.github.fariszr.Selo
+```
 
 For the CLI and service alone, omit Flatpak and run
 
@@ -140,13 +155,6 @@ selo send --all release-notes.txt
 selo text -d Phone "Build finished"
 selo clip "https://example.com"
 selo ring Phone
-```
-
-To update a Homebrew installation and the Flatpak, run
-
-```sh
-brew update && brew upgrade --cask selo
-flatpak update --user io.github.fariszr.Selo  # desktop app
 ```
 
 ## From source

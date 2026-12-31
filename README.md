@@ -29,8 +29,9 @@ and full-screen ringing. [Compare Android downloads](android/README.md).
 
 ### Linux in one command
 
-With [Flatpak](https://flatpak.org/setup/) and a systemd user session, run
-the [installer](linux/setup.sh) as your regular user.
+On Debian 12+, Ubuntu 22.04+, Fedora or RHEL 9+, run the [installer](linux/setup.sh)
+as your regular user in a systemd session. It uses sudo to add Selo's APT or
+DNF repository and installs the app with [Flatpak](https://flatpak.org/setup/).
 
 ```sh
 curl -fsSL https://getselo.app/install.sh | bash

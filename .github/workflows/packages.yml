@@ -1,0 +1,111 @@
+name: Linux repositories
+
+on:
+  workflow_call:
+    secrets:
+      SELO_PACKAGES_GPG_KEY:
+        required: true
+      CLOUDFLARE_API_TOKEN:
+        required: true
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/packages.yml
+      - linux/packages/**
+      - linux/setup.sh
+      - linux/data/*.service
+      - tests/linux-packages.sh
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-repositories-${{ github.event.pull_request.number || 'stable' }}
+  cancel-in-progress: false
+
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    outputs:
+      ref: ${{ steps.select.outputs.ref }}
+    steps:
+      - id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ref=$GITHUB_SHA
+          if [[ $GITHUB_EVENT_NAME != pull_request ]]; then
+            ref=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+            [[ $ref =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: source
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            os: ubuntu-24.04
+          - arch: aarch64
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    # Build natively against glibc 2.34 on both architectures.
+    container: almalinux:9
+    steps:
+      - run: dnf install -y gcc gcc-c++ make perl-core cmake git-core tar gzip which
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.source.outputs.ref }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - run: |
+          cargo build --locked --release -p selo
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
+          test "$(target/release/selo --version)" = "selo $version"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.arch }}
+          path: target/release/selo
+          if-no-files-found: error
+          retention-days: 1
+
+  repository:
+    needs: [source, build]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '{x86_64,aarch64}'
+          path: bin
+      - name: Install packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends apt-utils rpm createrepo-c gnupg
+      - name: Sign packages and repository metadata
+        env:
+          SIGNING_KEY: ${{ github.event_name != 'pull_request' && secrets.SELO_PACKAGES_GPG_KEY || '' }}
+          REF: ${{ needs.source.outputs.ref }}
+        run: |
+          export GNUPGHOME=$(mktemp -d)
+          trap 'gpgconf --kill gpg-agent; rm -rf "$GNUPGHOME"' EXIT
+          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
+            gpg --batch --passphrase '' --quick-generate-key 'Selo test' rsa3072 sign 1d
+            version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
+          else
+            printf '%s\n' "${SIGNING_KEY:?Set SELO_PACKAGES_GPG_KEY}" | gpg --batch --import
+            unset SIGNING_KEY
+            version=${REF#v}
+          fi
+          linux/packages/repository.sh "$version"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - run: tests/linux-packages.sh "$VERSION"
+      - name: Publish the static repositories
+        if: github.event_name != 'pull_request'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@4.151.2 pages deploy site --project-name selo-packages --branch main
