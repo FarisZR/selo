@@ -2,26 +2,31 @@
 
 ## Install or update
 
-On Debian 12+, Ubuntu 22.04+, Fedora or RHEL 9+ with x86-64 or ARM64,
-run this as your regular user. You need a systemd user session, sudo, curl,
-Bash and [Flatpak](https://flatpak.org/setup/).
+On x86-64 or ARM64 Linux, run this as your regular user in a systemd
+session with curl and Bash.
 
 ```sh
 curl -fsSL https://getselo.app/install.sh | bash
 ```
 
-The [installer](setup.sh) adds Selo's signed repository to APT or DNF
-and installs the command line and background service in `/usr/bin/selo`.
-It starts the service for your account and installs the desktop app with
-Flatpak. Open **Selo** from your applications menu.
+The [installer](setup.sh) installs the CLI and background service with
+your package manager and the desktop app with [Flatpak](https://flatpak.org/setup/).
+Open **Selo** from your applications menu.
 
-**Used the old installer?** Run the command once to switch. After the package
-installs, the script backs up the old `~/.local/bin/selo` and its service
+- On Debian 12+ and Ubuntu 22.04+ it uses APT. On Fedora and RHEL 9+ it
+  uses DNF. Both use sudo to add Selo's signed repository, install
+  `/usr/bin/selo` and install Flatpak if needed.
+- On other distributions or if Homebrew already manages Selo, it tells
+  you why it chose Homebrew and how to update the CLI. It asks before
+  installing Homebrew. For the desktop app, install Flatpak first.
+
+**Used the old installer?** Run the command once to switch.
+The script backs up the old `~/.local/bin/selo` and its service
 files under `~/.local/selo-backup.*`. Open a new terminal to clear cached
 command paths. Paired devices, queued transfers and disabled services stay
-as they are. Existing Homebrew installations stay with Homebrew.
+as they are.
 
-System updates now include the CLI. To update right away, use the command
+APT and DNF include the CLI in system updates. To update right away, use the command
 for your package manager, then restart the service and update the app.
 
 | Package manager | Update the CLI |
@@ -34,6 +39,8 @@ for your package manager, then restart the service and update the app.
 selo service setup
 flatpak update --user io.github.fariszr.Selo
 ```
+
+### CLI only
 
 For the CLI and service alone, omit Flatpak and run
 

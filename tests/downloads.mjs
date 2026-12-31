@@ -8,7 +8,9 @@ const play = 'https://play.google.com/store/apps/details?id=com.fariszr.selo';
 const page = readFileSync('web/static/index.html', 'utf8');
 
 test('the Linux command and the script link use the same public installer', () => {
-    assert.ok(page.includes('curl -fsSL https://getselo.app/install.sh | bash'));
+    const linux = page.match(/<details id="linux">([\s\S]+?)<\/details>/)[1];
+    for (const name of ['APT', 'DNF', 'Homebrew', 'Flatpak']) assert.ok(linux.includes(name));
+    assert.ok(linux.includes('curl -fsSL https://getselo.app/install.sh | bash'));
     assert.ok(page.includes('href="/install.sh"'));
 });
 
@@ -44,7 +46,8 @@ test('recognizes the public installers for the latest tag only', async t => {
 test('only the universal DMG is a Mac download', async t => {
     assert.deepEqual(await downloads(t, ['Selo-macOS.zip', 'Selo-macOS-arm64.dmg']), { tag: 'v1.2.3' });
     const mac = page.match(/<div class="platform" id="mac">([\s\S]+?)<\/div>/)[1];
-    assert.doesNotMatch(mac, /beta|zip|install guide|macos\/README/i);
+    assert.doesNotMatch(mac, /beta|zip|install guide/i);
+    assert.ok(mac.includes('macos/README.md#command-line'));
     assert.ok(mac.includes(`id="dmg" href="${releases}/latest/download/Selo-macOS.dmg"`));
     assert.match(mac, /id="mac-fallback" hidden/);
 });
