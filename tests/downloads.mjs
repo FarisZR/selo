@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import worker from '../web/static/_worker.js';
@@ -7,9 +8,39 @@ const releases = 'https://github.com/FarisZR/selo/releases';
 const play = 'https://play.google.com/store/apps/details?id=com.fariszr.selo';
 const page = readFileSync('web/static/index.html', 'utf8');
 
-test('the Linux command and the script link use the same public installer', () => {
-    assert.ok(page.includes('curl -fsSL https://getselo.app/install.sh | bash'));
-    assert.ok(page.includes('href="/install.sh"'));
+const linux = page.slice(page.indexOf('<details id="linux">'), page.indexOf('<details id="android">'));
+
+test('the download controls and receiver have unique IDs', () => {
+    const ids = Array.from(page.matchAll(/ id="([^"]+)"/g), match => match[1]);
+    assert.equal(new Set(ids).size, ids.length);
+});
+
+test('Linux shows the script in the hero and offers manual installation in the guide', () => {
+    const quick = page.match(/<div id="linux-quick"[^>]*>([\s\S]+?)<\/div>/)[1];
+    assert.ok(quick.includes('curl -fsSL https://getselo.app/install.sh | bash'));
+    assert.ok(linux.includes('href="/install.sh"'));
+    const migration = linux.indexOf('linux/README.md#manual-migration');
+    assert.ok(migration >= 0 && migration < linux.indexOf('name="linux-method"'));
+    assert.ok(linux.includes('href="https://flatpak.fariszr.com/selo.flatpakref"'));
+    assert.ok(linux.includes('brew trust --cask fariszr/tap/selo'));
+    assert.ok(linux.includes('brew install --cask fariszr/tap/selo'));
+    assert.ok(!linux.includes('| bash'));
+});
+
+test('both manual repositories verify the published key before using sudo', () => {
+    const key = readFileSync('linux/packages/selo.asc');
+    const digest = createHash('sha256').update(key).digest('hex');
+    const commands = Array.from(linux.matchAll(/<code>([\s\S]*?)<\/code>/g), match => match[1]);
+    for (const manager of ['apt-get', 'dnf']) {
+        const block = commands.find(code => code.includes('sudo ' + manager + ' install'));
+        assert.ok(block.includes('https://packages.getselo.app/selo.asc'));
+        assert.ok(block.includes(digest + '  $key" | sha256sum -c - &amp;&amp;'));
+        assert.ok(block.indexOf('sha256sum') < block.indexOf('sudo '));
+        assert.ok(block.endsWith('/usr/bin/selo service setup'));
+    }
+    assert.ok(linux.includes('deb [signed-by=/etc/apt/keyrings/selo.asc] https://packages.getselo.app/apt ./'));
+    assert.ok(linux.includes('baseurl=https://packages.getselo.app/rpm'));
+    assert.ok(linux.includes('gpgcheck=1\nrepo_gpgcheck=1'));
 });
 
 async function downloads(t, files) {
@@ -44,7 +75,8 @@ test('recognizes the public installers for the latest tag only', async t => {
 test('only the universal DMG is a Mac download', async t => {
     assert.deepEqual(await downloads(t, ['Selo-macOS.zip', 'Selo-macOS-arm64.dmg']), { tag: 'v1.2.3' });
     const mac = page.match(/<div class="platform" id="mac">([\s\S]+?)<\/div>/)[1];
-    assert.doesNotMatch(mac, /beta|zip|install guide|macos\/README/i);
+    assert.doesNotMatch(mac, /beta|zip|install guide/i);
+    assert.ok(mac.includes('macos/README.md#command-line'));
     assert.ok(mac.includes(`id="dmg" href="${releases}/latest/download/Selo-macOS.dmg"`));
     assert.match(mac, /id="mac-fallback" hidden/);
 });

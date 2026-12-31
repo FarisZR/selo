@@ -135,9 +135,12 @@
         <symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v1"/></symbol>
         <symbol id="out" viewBox="0 0 24 24"><path d="M5 19 18 6M6 6h12v12"/></symbol>
         <symbol id="down" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></symbol>
+        <symbol id="copy-command" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2"/></symbol>
+        <symbol id="copied" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
         <symbol id="terminal" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></symbol>
     </svg>
 
+    <div class="sr" id="command-status" role="status"></div>
     <main>
         <section class="opening hero" id="receive" aria-label="Selo" data-enter>
             <header>
@@ -159,6 +162,10 @@
                 <div id="welcome">
                     <h1>Send files between<br>your devices</h1>
                     <p>Pick a device and your file is on its way, whether it’s beside you or across town. If it’s off, the file arrives when it’s back. Free, with no account.</p>
+                    <div id="linux-quick" class="install-command" hidden>
+                        <code>curl -fsSL https://getselo.app/install.sh | bash</code>
+                        <button aria-label="Copy Linux install command" hidden><svg aria-hidden="true"><use href="#copy-command"/></svg></button>
+                    </div>
                     <div class="choices">
                         <a class="button" id="install" href="#get">
                             <svg aria-hidden="true"><use href="#down"/></svg>
@@ -568,11 +575,62 @@ reader.<b>send_data</b>(
                         <span><img loading="lazy" src="./flatpak.svg" width="21" height="21" alt="">App and CLI</span>
                     </summary>
                     <div class="guide">
-                        <p>With <a class="link" href="https://flatpak.org/setup/">Flatpak</a> and a systemd user session, run this in a terminal to install the app, command line and background service.</p>
-                        <div class="commands"><code id="linux-command">curl -fsSL https://getselo.app/install.sh | bash</code></div>
-                        <button class="button secondary" id="copy-install" hidden>Copy command</button>
-                        <p>Open Selo from your apps. GNOME 48–51 and KDE Plasma 6.4+ also get desktop menus.</p>
-                        <p><a class="link" href="/install.sh">Read the script</a> · <a class="link" href="https://github.com/FarisZR/selo/blob/main/linux/README.md">Servers, Homebrew and manual setup</a></p>
+                        <h3>Desktop app</h3>
+                        <a class="button" href="https://flatpak.fariszr.com/selo.flatpakref"><img loading="lazy" src="./flatpak.svg" width="22" height="22" alt="">Install with Flatpak</a>
+                        <p>Open the file in GNOME Software or KDE Discover, then install the service below. <a class="link" href="https://flatpak.org/setup/">Set up Flatpak</a></p>
+
+                        <h3>Command line and background service</h3>
+                        <p><strong>Used the old installer?</strong> Run the <a class="link" href="https://github.com/FarisZR/selo/blob/main/linux/README.md#install-or-update">quick installer</a> once or <a class="link" href="https://github.com/FarisZR/selo/blob/main/linux/README.md#manual-migration">migrate manually</a>. Otherwise the service can keep running the old copy in <code>~/.local/bin</code>.</p>
+                        <p>Choose one method. Run the commands as your regular user in a systemd session. On a server, skip the desktop app.</p>
+                        <details name="linux-method">
+                            <summary>Debian 12+ and Ubuntu 22.04+ · APT</summary>
+                            <p>Verify the signing key, add Selo’s repository and start the service. APT will include Selo in system updates.</p>
+                            <div class="install-command">
+                                <button aria-label="Copy APT commands" hidden><svg aria-hidden="true"><use href="#copy-command"/></svg></button>
+                                <code>key=$(mktemp) &amp;&amp;
+curl -fsSL https://packages.getselo.app/selo.asc -o "$key" &amp;&amp;
+echo "b16f432e4e5f8661bfd1b9a84be3e11bf233fcb0623b825050123cc4a8aa4634  $key" | sha256sum -c - &amp;&amp;
+sudo install -Dm644 "$key" /etc/apt/keyrings/selo.asc &amp;&amp;
+rm "$key" &amp;&amp;
+echo 'deb [signed-by=/etc/apt/keyrings/selo.asc] https://packages.getselo.app/apt ./' | sudo tee /etc/apt/sources.list.d/selo.list &amp;&amp;
+sudo apt-get update &amp;&amp;
+sudo apt-get install selo &amp;&amp;
+/usr/bin/selo service setup</code>
+                            </div>
+                        </details>
+                        <details name="linux-method">
+                            <summary>Fedora and Red Hat Enterprise Linux 9+ · DNF</summary>
+                            <p>Verify the signing key, add Selo’s repository and start the service. DNF checks both the repository and the RPM signature.</p>
+                            <div class="install-command">
+                                <button aria-label="Copy DNF commands" hidden><svg aria-hidden="true"><use href="#copy-command"/></svg></button>
+                                <code>key=$(mktemp) &amp;&amp;
+curl -fsSL https://packages.getselo.app/selo.asc -o "$key" &amp;&amp;
+echo "b16f432e4e5f8661bfd1b9a84be3e11bf233fcb0623b825050123cc4a8aa4634  $key" | sha256sum -c - &amp;&amp;
+sudo install -Dm644 "$key" /etc/pki/rpm-gpg/selo.asc &amp;&amp;
+rm "$key" &amp;&amp;
+echo '[selo]
+name=Selo
+baseurl=https://packages.getselo.app/rpm
+gpgkey=file:///etc/pki/rpm-gpg/selo.asc
+gpgcheck=1
+repo_gpgcheck=1
+includepkgs=selo
+metadata_expire=1h' | sudo tee /etc/yum.repos.d/selo.repo &amp;&amp;
+sudo dnf install --refresh selo &amp;&amp;
+/usr/bin/selo service setup</code>
+                            </div>
+                        </details>
+                        <details name="linux-method" open>
+                            <summary>Homebrew</summary>
+                            <p><a class="link" href="https://brew.sh/">Homebrew</a> 6 or later installs the CLI and starts the service for you.</p>
+                            <div class="install-command">
+                                <button aria-label="Copy Homebrew commands" hidden><svg aria-hidden="true"><use href="#copy-command"/></svg></button>
+                                <code>brew tap fariszr/tap &amp;&amp;
+brew trust --cask fariszr/tap/selo &amp;&amp;
+brew install --cask fariszr/tap/selo</code>
+                            </div>
+                        </details>
+                        <p>The quick install uses sudo to add the APT or DNF repository. It uses Homebrew on other systems or if Homebrew already manages Selo. <a class="link" href="/install.sh">Read the script</a> · <a class="link" href="https://github.com/FarisZR/selo/blob/main/linux/README.md#install-or-update">Updates and migration</a></p>
                     </div>
                 </details>
                 <details id="android">
@@ -591,7 +649,7 @@ reader.<b>send_data</b>(
                 </details>
                 <div class="platform" id="mac">
                     <strong><img loading="lazy" src="./apple.svg" width="26" height="26" alt="">macOS</strong>
-                    <span>macOS 14+ · Apple silicon or Intel</span>
+                    <span>macOS 14+ · Apple silicon or Intel · <a class="link" href="https://github.com/FarisZR/selo/blob/main/macos/README.md#command-line">CLI setup</a></span>
                     <span>
                         <a class="link" id="dmg" href="https://github.com/FarisZR/selo/releases/latest/download/Selo-macOS.dmg">Download DMG <svg aria-hidden="true"><use href="#down"/></svg></a>
                         <span id="mac-fallback" hidden>No DMG in the <a class="link" href="https://github.com/FarisZR/selo/releases/latest">latest release</a> yet.</span>

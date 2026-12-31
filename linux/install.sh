@@ -98,7 +98,16 @@ install_cli() {
         exit 1
     fi
 
-    "$SCRIPT_DIR/setup.sh" --binary "$bin_path"
+    bin="$BIN_DIR/selo"
+    mkdir -p "$BIN_DIR" "$(dirname "$DBUS_SVC_DST")" "$(dirname "$SYSTEMD_DST")"
+    install -m 755 "$bin_path" "$bin"
+
+    path=$(escape_sed "$bin")
+    for dest in "$SYSTEMD_DST" "$DBUS_SVC_DST" "$CONTROL_DST"; do
+        sed "s|/usr/bin/selo|\"$path\"|" "$SCRIPT_DIR/data/${dest##*/}" > "$dest"
+        chmod 644 "$dest"
+    done
+    "$bin" service setup --quiet || true
 
     printf 'Installed Selo CLI and background service.\n'
     printf 'Run `selo pair` to join your device network.\n'

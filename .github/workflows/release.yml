@@ -300,3 +300,11 @@ jobs:
             exit 1
           fi
           gh workflow run "${{ matrix.workflow }}" --repo "FarisZR/${{ matrix.repo }}" --ref main
+
+  linux-packages:
+    needs: [meta, publish]
+    if: github.repository == 'FarisZR/selo' && needs.meta.outputs.version == needs.meta.outputs.windows_version
+    uses: ./.github/workflows/packages.yml
+    secrets:
+      SELO_PACKAGES_GPG_KEY: ${{ secrets.SELO_PACKAGES_GPG_KEY }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

@@ -200,7 +200,7 @@ fn enable() -> Result<()> {
     set_marker(&disabled_marker(), false)?;
     if !unit_installed() {
         bail!(
-            "Selo service is not installed. Reinstall the selo cask or run ./linux/install.sh --cli."
+            "Selo service is not installed. Reinstall Selo with your package manager or run ./linux/install.sh --cli."
         );
     }
     match systemctl(&["daemon-reload"]) {

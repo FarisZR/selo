@@ -2,23 +2,45 @@
 
 ## Install or update
 
-On x86-64 or ARM64 Linux with a systemd user session, curl, Bash and
-[Flatpak](https://flatpak.org/setup/), run this as your regular user.
+On x86-64 or ARM64 Linux, run this as your regular user in a systemd
+session with curl and Bash.
 
 ```sh
 curl -fsSL https://getselo.app/install.sh | bash
 ```
 
-The [installer](setup.sh) verifies the CLI archive and Flatpak installer
-against the release’s SHA256SUMS. It installs `~/.local/bin/selo`, sets up the
-user service and installs the desktop app for your account. Add `~/.local/bin`
-to your `PATH` if needed. Open **Selo** from your applications menu or run
-`flatpak run io.github.fariszr.Selo`.
+The [installer](setup.sh) installs the CLI and background service with
+your package manager and the desktop app with [Flatpak](https://flatpak.org/setup/).
+Open **Selo** from your applications menu.
 
-Run the same command to update. A disabled service stays disabled.
-If you use a package manager for the CLI, update it there too. Keep the
-service and desktop app on the same release, especially when upgrading
-from 0.9.0 or earlier.
+- On Debian 12+ and Ubuntu 22.04+ it uses APT. On Fedora and RHEL 9+ it
+  uses DNF. Both use sudo to add Selo's signed repository, install
+  `/usr/bin/selo` and install Flatpak if needed.
+- On other distributions or if Homebrew already manages Selo, it tells
+  you why it chose Homebrew and how to update the CLI. It asks before
+  installing Homebrew. For the desktop app, install Flatpak first.
+
+**Used the old installer?** Run the command once to switch.
+The script backs up the old `~/.local/bin/selo` and its service
+files under `~/.local/selo-backup.*`. Open a new terminal to clear cached
+command paths. Paired devices, queued transfers and disabled services stay
+as they are.
+
+APT and DNF include the CLI in system updates. To update right away, use the command
+for your package manager, then restart the service and update the app.
+
+| Package manager | Update the CLI |
+| --- | --- |
+| APT | `sudo apt-get update && sudo apt-get install --only-upgrade selo` |
+| DNF | `sudo dnf upgrade --refresh selo` |
+| Homebrew | `brew update && brew upgrade --cask selo` |
+
+```sh
+selo service setup
+flatpak update --user io.github.fariszr.Selo
+```
+
+### CLI only
 
 For the CLI and service alone, omit Flatpak and run
 
@@ -34,6 +56,31 @@ without opening the app, create the preference file. Remove it to turn them back
 mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/selo"
 touch "${XDG_CONFIG_HOME:-$HOME/.config}/selo/no-crash-reports"
 ```
+
+### Manual migration
+
+If the old installer put Selo in `~/.local/bin`, its user service takes
+precedence over the system package. To switch without running the script,
+finish any transfers and close the app first.
+
+1. Follow the [APT or DNF instructions](https://getselo.app/#linux). Confirm
+   that `/usr/bin/selo --version` works before moving any files.
+2. Run `systemctl --user cat selo.service`. Check that the user unit starts
+   `~/.local/bin/selo`. If it does, run `systemctl --user disable --now selo.service`.
+3. Move the old binary and its service files to a backup directory. Only
+   move files from the old installer. Leave custom services and Homebrew
+   files in place. The default paths are
+
+   - `~/.local/bin/selo`
+   - `~/.config/systemd/user/selo.service`
+   - `~/.local/share/dbus-1/services/io.github.fariszr.Selo.service`
+   - `~/.local/share/dbus-1/services/io.github.fariszr.Selo.Control.service` (if present)
+
+   If you set `XDG_CONFIG_HOME` or `XDG_DATA_HOME`, use those directories
+   in place of `~/.config` or `~/.local/share`.
+4. Run `/usr/bin/selo service setup` again as your regular user. Open a new
+   terminal and check that `command -v selo` prints `/usr/bin/selo` and
+   `systemctl --user cat selo.service` shows `ExecStart=/usr/bin/selo daemon`.
 
 ## Homebrew and manual setup
 
@@ -140,13 +187,6 @@ selo send --all release-notes.txt
 selo text -d Phone "Build finished"
 selo clip "https://example.com"
 selo ring Phone
-```
-
-To update a Homebrew installation and the Flatpak, run
-
-```sh
-brew update && brew upgrade --cask selo
-flatpak update --user io.github.fariszr.Selo  # desktop app
 ```
 
 ## From source

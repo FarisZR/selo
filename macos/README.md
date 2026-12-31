@@ -25,8 +25,19 @@ Selo discards older reports if you turn it back on.
 
 ## Command line
 
-Choose **Selo → Settings → General → Install in ~/.local/bin** and include
-that directory in your `PATH`. You can also run
+To set up the CLI from Terminal, run
+
+```sh
+curl -fsSL https://getselo.app/install.sh | bash -s -- --cli
+```
+
+This links the command from Selo.app in Applications. On a fresh Mac, it
+uses [Homebrew](https://brew.sh) and asks before installing Homebrew.
+The cask includes Selo.app because the CLI needs its background agent.
+Without `--cli`, the installer opens the DMG download in your browser.
+
+From the app, choose **Selo → Settings → General → Install in ~/.local/bin**
+and include that directory in your `PATH`. You can also run
 `/Applications/Selo.app/Contents/Helpers/selo` directly.
 
 ```sh

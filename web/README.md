@@ -37,15 +37,20 @@ build together.
 ## Cloudflare Pages
 
 The `getselo` project builds from GitHub with `web/pages.sh`, which installs
-the tools missing from Cloudflare's build image. A push to `main` that changes
-`web/` publishes getselo.app. Pushes to the preview branches listed under
-**Settings → Build → Branch control** get their own address, posted on the
-pull request. Update the wasm-bindgen version and checksum in `web/pages.sh`
-when `web/Cargo.lock` changes it.
+the tools missing from Cloudflare's build image. Matching pushes to `main`
+publish getselo.app. All other branches get a preview, and Cloudflare posts
+the link on the pull request.
 
-The build copies [the Linux installer](../linux/setup.sh) to
-[getselo.app/install.sh](https://getselo.app/install.sh). Redeploy Pages
-when the script changes. Branch builds link to the guides at their commit.
+Pages watches `web/*`, `linux/setup.sh`, the root `Cargo.toml` and the three
+images copied by [the build script](build.sh) from outside `web/`. Keep the
+build watch paths in sync when adding or moving inputs. Update the wasm-bindgen
+version and checksum in `web/pages.sh` when `web/Cargo.lock` changes it.
+
+The build copies [the Linux and macOS installer](../linux/setup.sh) to
+[getselo.app/install.sh](https://getselo.app/install.sh).
+Linux uses APT, DNF or Homebrew for the CLI and
+Flatpak for the app. On macOS, the script opens the DMG download unless
+the user requests `--cli`. Branch builds link to the guides at their commit.
 
 Only `/downloads.json` runs a Pages Function. It checks the latest public
 GitHub release and caches the result for 15 minutes. The Android section

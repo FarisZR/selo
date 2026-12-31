@@ -20,7 +20,7 @@ Choose what to share with each device.
 | --- | --- |
 | Android 11+ | [GitHub APK](https://github.com/FarisZR/selo/releases/latest) · [Google Play](https://play.google.com/store/apps/details?id=com.fariszr.selo) |
 | Windows 10 (2004+) or 11, x64 | [Download the installer](https://github.com/FarisZR/selo/releases/latest/download/selo-windows-x86_64-setup.exe) |
-| macOS 14+, Intel or Apple silicon | [Download the DMG](https://github.com/FarisZR/selo/releases/latest/download/Selo-macOS.dmg) |
+| macOS 14+, Intel or Apple silicon | [Download the DMG](https://github.com/FarisZR/selo/releases/latest/download/Selo-macOS.dmg) · [CLI setup](macos/README.md#command-line) |
 | iPhone and iPad, iOS 26+ | [Sideload the beta with AltStore Classic](ios/README.md#sideload-with-altstore-classic) |
 | Linux, x86-64 or ARM64 | Run the command below for the app and CLI, or see [server and manual setup](linux/README.md) |
 
@@ -29,8 +29,11 @@ and full-screen ringing. [Compare Android downloads](android/README.md).
 
 ### Linux in one command
 
-With [Flatpak](https://flatpak.org/setup/) and a systemd user session, run
-the [installer](linux/setup.sh) as your regular user.
+Run the [installer](linux/setup.sh) as your regular user in a systemd session.
+It installs the app with [Flatpak](https://flatpak.org/setup/). For the CLI
+and service, it uses sudo to add Selo's APT repository on Debian 12+ and
+Ubuntu 22.04+, or DNF on Fedora and RHEL 9+. Elsewhere it offers Homebrew.
+Existing Homebrew installations stay with Homebrew.
 
 ```sh
 curl -fsSL https://getselo.app/install.sh | bash
