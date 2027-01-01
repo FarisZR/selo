@@ -4,6 +4,7 @@ use std::{
     fs::{File, Metadata},
     io::{self, Read, Write},
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -44,11 +45,20 @@ impl FileVersion {
     }
 }
 
+/// A file another app lent us. Its handle is all we have, and it is gone when
+/// this process ends.
+#[derive(Debug)]
+struct Lent {
+    file: File,
+    /// The one copy for every recipient, made if any still wait at the end.
+    copy: Mutex<Option<PathBuf>>,
+}
+
 /// Keep only a version and path for regular files. Even a large folder
 /// should need just one open source per active transfer.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Source {
-    borrowed: Option<File>,
+    lent: Option<Arc<Lent>>,
     pub(crate) version: FileVersion,
     pub name: String,
     pub size: u64,
@@ -60,7 +70,7 @@ pub struct Source {
 impl Source {
     pub fn from_file(file: File, name: String, path: Option<PathBuf>) -> Result<Self> {
         let meta = file.metadata()?;
-        if !meta.is_file() && (path.is_some() || meta.is_dir()) {
+        if !meta.is_file() {
             bail!("{name} is not a regular file");
         }
         let version = FileVersion::of(&meta);
@@ -71,7 +81,12 @@ impl Source {
         Ok(Self {
             size: version.size,
             version,
-            borrowed: path.is_none().then_some(file),
+            lent: path.is_none().then(|| {
+                Arc::new(Lent {
+                    file,
+                    copy: Default::default(),
+                })
+            }),
             name,
             mtime,
             path,
@@ -84,21 +99,13 @@ impl Source {
         Self::from_file(file, name, Some(path.to_owned()))
     }
 
-    /// The same selection for another receiver.
-    pub fn try_clone(&self) -> Result<Self> {
-        Ok(Self {
-            borrowed: self.borrowed.as_ref().map(File::try_clone).transpose()?,
-            version: self.version.clone(),
-            name: self.name.clone(),
-            size: self.size,
-            mtime: self.mtime,
-            path: self.path.clone(),
-        })
-    }
-
     pub(crate) fn open_checked(&self) -> Result<File> {
-        let path = self.path.as_ref().context("Missing file path")?;
-        let file = File::open(path).with_context(|| format!("Could not open {}", self.name))?;
+        let file = match (&self.path, &self.lent) {
+            (Some(path), _) => File::open(path),
+            (None, Some(lent)) => lent.file.try_clone(),
+            (None, None) => bail!("Missing file path"),
+        }
+        .with_context(|| format!("Could not open {}", self.name))?;
         self.check_version(&file)?;
         Ok(file)
     }
@@ -110,41 +117,35 @@ impl Source {
         self.version.check(&FileVersion::of(&meta), &self.name)
     }
 
-    /// A provider may withdraw the handle as soon as the share closes.
-    pub(crate) fn retain(&mut self, dir: &Path) -> Result<()> {
-        let mut file = self.borrowed.take().context("Missing file handle")?;
-        let path = if file.metadata()?.is_file() {
-            self.check_version(&file)?;
-            let mut reader = Positioned { file: &file, at: 0 };
-            let path = copy_to_spool(&mut reader, dir, &self.name, self.version.modified)?;
-            self.check_version(&file)?;
-            if reader.at != self.size {
-                bail!("{} changed. Send it again.", self.name);
-            }
-            path
-        } else {
-            // Pipes from cloud providers are sequential and have no known length.
-            spool(&mut file, dir, &self.name)?
-        };
-        *self = Self::open(&path, self.name.clone())?;
-        Ok(())
+    pub(crate) fn is_lent(&self) -> bool {
+        self.lent.is_some()
     }
 
-    /// Gives one recipient its own entry for a saved file in `dir`, so that
-    /// finishing one transfer never removes another's source.
-    pub(crate) fn keep_own(&mut self, dir: &Path, index: usize) -> Result<()> {
-        let link = dir.join(index.to_string());
-        let path = self.path.as_ref().context("Missing file path")?;
-        if std::fs::hard_link(path, &link).is_ok() {
-            self.path = Some(link);
-            return Ok(());
+    /// Where this is stored, if anywhere. Lent files may have no copy yet.
+    pub(crate) fn stored(&self) -> Option<PathBuf> {
+        self.path
+            .clone()
+            .or_else(|| self.lent.as_ref()?.copy.lock().unwrap().clone())
+    }
+
+    /// The same file, no longer dependent on this process.
+    pub(crate) fn saved(&self, dir: &Path) -> Result<Self> {
+        let Some(lent) = &self.lent else {
+            return Ok(self.clone());
+        };
+        let mut copy = lent.copy.lock().unwrap();
+        if let Some(path) = copy.as_ref().filter(|p| p.exists()) {
+            return Self::open(path, self.name.clone());
         }
-        // Android forbids hard links, even in an app's own storage.
-        let mut file = self.open_checked()?;
-        let copy = copy_to_spool(&mut file, dir, &self.name, self.version.modified)?;
-        self.check_version(&file)?;
-        *self = Self::open(&copy, self.name.clone())?;
-        Ok(())
+        self.check_version(&lent.file)?;
+        let mut reader = Positioned {
+            file: &lent.file,
+            at: 0,
+        };
+        let path = copy_to_spool(&mut reader, dir, &self.name, self.version.modified)?;
+        self.check_version(&lent.file)?;
+        *copy = Some(path.clone());
+        Self::open(&path, self.name.clone())
     }
 
     pub fn offer(&self) -> OfferFile {
@@ -451,26 +452,6 @@ mod tests {
         }
         #[cfg(windows)]
         assert_eq!(sanitize("con/file/aux.txt").unwrap(), "_con/file/_aux.txt");
-    }
-
-    #[test]
-    fn recipients_get_their_own_copy_where_links_fail() {
-        let home = tempfile::tempdir().unwrap();
-        let original = home.path().join("photo.jpg");
-        std::fs::write(&original, b"photo").unwrap();
-        let time = UNIX_EPOCH + Duration::from_secs(1_600_000_000);
-        let file = File::options().write(true).open(&original).unwrap();
-        file.set_modified(time).unwrap();
-        let mut source = Source::open(&original, "photo.jpg".into()).unwrap();
-        // An existing entry makes the link fail, as Android always does.
-        let dir = home.path().join("spool");
-        std::fs::create_dir_all(dir.join("0")).unwrap();
-        source.keep_own(&dir, 0).unwrap();
-
-        std::fs::remove_file(&original).unwrap();
-        let copy = source.open_checked().unwrap();
-        assert_eq!(copy.metadata().unwrap().modified().unwrap(), time);
-        assert_eq!(std::io::read_to_string(copy).unwrap(), "photo");
     }
 
     #[test]

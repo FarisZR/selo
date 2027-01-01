@@ -877,7 +877,7 @@ impl Selo {
         self.engine.cancel(&transfer);
     }
 
-    /// Flush the queue before shutting down.
+    /// Copies lent files so the queue survives the end of this process.
     pub fn park(&self) {
         self.engine.park();
     }
@@ -1004,7 +1004,18 @@ impl Selo {
             .collect();
         let sources = files
             .into_iter()
-            .map(|(file, name)| Source::from_file(file, name, None))
+            .map(|(mut file, name)| {
+                if file.metadata()?.is_file() {
+                    return Source::from_file(file, name, None);
+                }
+                let dir = self.engine.spool_dir().join("streams");
+                let path = engine::spool(&mut file, &dir, &name)?;
+                let copy = std::fs::File::open(&path)?;
+                // The open handle keeps the data; parking copies it again
+                // only if the transfer outlives the process.
+                std::fs::remove_file(&path)?;
+                Source::from_file(copy, name, None)
+            })
             .collect::<anyhow::Result<Vec<_>>>()?;
         Ok(sources)
     }

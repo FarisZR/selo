@@ -137,6 +137,8 @@ pub(crate) struct Inner {
     pub inbox_names: BTreeSet<String>,
     pub inbox_changed: Notify,
     pending: AtomicUsize,
+    /// Held while copies of lent files are made or removed.
+    pub(crate) spool: Mutex<()>,
     last_activity: Mutex<Instant>,
     started: tokio::time::Instant,
     pub shutdown: CancellationToken,
@@ -194,19 +196,6 @@ impl Engine {
         }
         std::fs::create_dir_all(&config.download_dir)
             .with_context(|| format!("cannot use {}", config.download_dir.display()))?;
-        // An abrupt exit while importing a provider file can leave an unqueued copy.
-        if let Ok(entries) = std::fs::read_dir(spool_dir(&config.data_dir)) {
-            for entry in entries.flatten() {
-                let name = entry.file_name();
-                let Some(id) = name.to_str() else { continue };
-                if id.len() == 16
-                    && id.bytes().all(|b| b.is_ascii_hexdigit())
-                    && !store.state.queue.iter().any(|q| q.id == id)
-                {
-                    let _ = std::fs::remove_dir_all(entry.path());
-                }
-            }
-        }
         files::clean_partials(&config.download_dir);
         crate::data::clean_inbox(&config.data_dir, &store.state.inbox);
 
@@ -282,6 +271,7 @@ impl Engine {
             inbox_names: inbox.iter().cloned().collect(),
             inbox_changed: Notify::new(),
             pending: AtomicUsize::new(0),
+            spool: Default::default(),
             last_activity: Mutex::new(Instant::now()),
             started: tokio::time::Instant::now(),
             shutdown: CancellationToken::new(),
@@ -518,7 +508,8 @@ impl Engine {
         if sources.is_empty() {
             bail!("there are no files to send");
         }
-        Ok(self.send_many(&[peer], sources)?.remove(0))
+        self.inner
+            .enqueue(peer, new_id(), sources, None, None, None)
     }
 
     pub fn send_text(&self, peer: EndpointId, text: String) -> Result<String> {
@@ -532,7 +523,10 @@ impl Engine {
     /// Sends the same files to several devices, one transfer each.
     pub fn send_many(&self, peers: &[EndpointId], sources: Vec<Source>) -> Result<Vec<String>> {
         self.inner.check_takes(peers, content::FILE)?;
-        self.queue_files(peers, sources, None, false)
+        peers
+            .iter()
+            .map(|peer| self.send(*peer, sources.clone()))
+            .collect()
     }
 
     pub fn send_paths_many(&self, peers: &[EndpointId], paths: &[PathBuf]) -> Result<Vec<String>> {
@@ -540,80 +534,41 @@ impl Engine {
     }
 
     /// Retain files imported into the app's own storage. Each recipient owns
-    /// its own entry, so cancelling one transfer never removes another's source.
+    /// a link, so cancelling one transfer never removes another's source.
     pub fn send_staged_many(&self, peers: &[EndpointId], paths: &[PathBuf]) -> Result<Vec<String>> {
         self.inner.check_takes(peers, content::FILE)?;
-        let sources = paths
-            .iter()
-            .map(|path| {
-                if !path.symlink_metadata()?.is_file() {
-                    bail!("Choose a regular file");
-                }
-                let name = path.file_name().context("Missing file name")?;
-                Source::open(path, name.to_string_lossy().into_owned())
-            })
-            .collect::<Result<Vec<_>>>()?;
-        self.queue_files(peers, sources, None, true)
-    }
-
-    pub(crate) fn queue_files(
-        &self,
-        peers: &[EndpointId],
-        mut originals: Vec<Source>,
-        once: Option<crate::once::Destination>,
-        staged: bool,
-    ) -> Result<Vec<String>> {
-        if originals.is_empty() || peers.is_empty() {
+        if paths.is_empty() || peers.is_empty() {
             bail!("Choose files and a device");
         }
-        let retain: Vec<_> = originals
-            .iter()
-            .enumerate()
-            .filter_map(|(i, s)| (staged || s.path.is_none()).then_some(i))
-            .collect();
         let mut prepared = Vec::new();
         let mut dirs = Vec::new();
         let mut ids = Vec::new();
         let queue = || -> Result<()> {
-            // Prepare every recipient's entry before the first send can finish.
-            for (n, &peer) in peers.iter().enumerate() {
+            for &peer in peers {
                 let id = new_id();
                 let dir = self.spool_dir().join(&id);
-                if !retain.is_empty() {
-                    std::fs::create_dir_all(&dir)?;
-                    dirs.push(dir.clone());
-                }
-                if n == 0 && !staged {
-                    for &index in &retain {
-                        originals[index].retain(&dir)?;
+                std::fs::create_dir_all(&dir)?;
+                dirs.push(dir.clone());
+                let mut sources = Vec::new();
+                for (i, path) in paths.iter().enumerate() {
+                    if !path.symlink_metadata()?.is_file() {
+                        bail!("Choose a regular file");
                     }
-                }
-                let mut sources = if n + 1 == peers.len() {
-                    std::mem::take(&mut originals)
-                } else {
-                    originals
-                        .iter()
-                        .map(Source::try_clone)
-                        .collect::<Result<Vec<_>>>()?
-                };
-                if n > 0 || staged {
-                    for &index in &retain {
-                        sources[index].keep_own(&dir, index)?;
-                    }
+                    let name = path.file_name().context("Missing file name")?;
+                    let link = dir.join(i.to_string());
+                    std::fs::hard_link(path, &link)?;
+                    sources.push(Source::open(&link, name.to_string_lossy().into_owned())?);
                 }
                 prepared.push((peer, id, sources));
             }
             for (peer, id, sources) in prepared {
-                ids.push(
-                    self.inner
-                        .enqueue(peer, id, sources, None, once.clone(), None)?,
-                );
+                ids.push(self.inner.enqueue(peer, id, sources, None, None, None)?);
             }
             Ok(())
         };
         queue().inspect_err(|_| {
             // Unpairing can race preparation. Keep only links owned by jobs.
-            for dir in dirs.iter().skip(ids.len()) {
+            for dir in &dirs[ids.len()..] {
                 let _ = std::fs::remove_dir_all(dir);
             }
         })?;
@@ -645,8 +600,19 @@ impl Engine {
         }
     }
 
-    /// Flush the queue before shutting down. Borrowed files are already durable.
+    /// Makes unfinished outgoing transfers independent of this process by
+    /// copying anything that was only lent to it. Call before shutting down.
     pub fn park(&self) {
+        let jobs = self.inner.jobs.lock().unwrap().clone();
+        for job in jobs {
+            if let Err(e) = self.inner.save_lent(&job) {
+                job.fail(
+                    &self.inner,
+                    format!("Could not keep transfer for later: {e:#}"),
+                );
+                job.cancel.cancel();
+            }
+        }
         self.inner.save_queue();
     }
 
@@ -2190,7 +2156,13 @@ impl Inner {
                 queued.data,
             ),
             Err(e) => {
-                let _ = std::fs::remove_dir_all(spool_dir(&self.config.data_dir).join(&queued.id));
+                self.remove_spooled(
+                    queued
+                        .files
+                        .iter()
+                        .map(|f| self.config.data_dir.join(&f.path)),
+                    &queued.id,
+                );
                 self.add_job(Job::from_failure(FailedSend {
                     id: queued.id,
                     peer: queued.peer,

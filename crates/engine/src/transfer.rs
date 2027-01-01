@@ -346,6 +346,12 @@ impl Job {
         true
     }
 
+    fn needs_saving(&self) -> bool {
+        self.outgoing
+            && !self.info.lock().unwrap().phase.is_final()
+            && self.sources.lock().unwrap().iter().any(Source::is_lent)
+    }
+
     /// The part that must survive a restart, if this job still has work.
     pub fn queued(&self, failures: &mut Vec<FailedSend>) -> Option<Queued> {
         let info = self.info.lock().unwrap();
@@ -484,12 +490,59 @@ impl Inner {
             }
             break;
         }
-        // History only needs the snapshot, never the bytes or open files.
-        *job.sources.lock().unwrap() = Default::default();
         job.data.lock().unwrap().take();
-        let spool = spool_dir(&self.config.data_dir).join(&job.id);
-        let _ = std::fs::remove_dir_all(spool);
+        self.release(&job);
         self.save_queue();
+    }
+
+    /// Makes one copy of files another app lent us, for all their recipients.
+    pub(crate) fn save_lent(&self, job: &Job) -> Result<()> {
+        let _guard = self.spool.lock().unwrap();
+        if !job.needs_saving() {
+            return Ok(());
+        }
+        let sources = job.sources.lock().unwrap().clone();
+        let dir = spool_dir(&self.config.data_dir).join(&job.id);
+        let saved = sources
+            .iter()
+            .map(|s| s.saved(&dir))
+            .collect::<Result<Vec<_>>>()
+            .inspect_err(|_| {
+                let _ = std::fs::remove_dir_all(&dir);
+            })?;
+        *job.sources.lock().unwrap() = Arc::new(saved);
+        Ok(())
+    }
+
+    /// History only needs the snapshot, never the bytes or open files.
+    fn release(&self, job: &Job) {
+        let _guard = self.spool.lock().unwrap();
+        let sources = std::mem::take(&mut *job.sources.lock().unwrap());
+        self.remove_spooled(sources.iter().filter_map(Source::stored), &job.id);
+    }
+
+    /// Deletes copies that no other recipient still needs.
+    pub(crate) fn remove_spooled(&self, paths: impl Iterator<Item = PathBuf>, id: &str) {
+        let spool = spool_dir(&self.config.data_dir);
+        let mut dirs: Vec<_> = paths
+            .filter_map(|p| p.parent().map(Path::to_owned))
+            .filter(|dir| dir.parent() == Some(&spool))
+            .collect();
+        dirs.push(spool.join(id));
+        dirs.sort();
+        dirs.dedup();
+        let jobs = self.jobs.lock().unwrap().clone();
+        for dir in dirs {
+            let needed = jobs.iter().any(|job| {
+                let sources = job.sources.lock().unwrap();
+                sources
+                    .iter()
+                    .any(|s| s.stored().is_some_and(|p| p.starts_with(&dir)))
+            });
+            if !needed {
+                let _ = std::fs::remove_dir_all(dir);
+            }
+        }
     }
 
     async fn attempt(self: &Arc<Self>, job: &Arc<Job>) -> Result<Delivery, Stop> {
