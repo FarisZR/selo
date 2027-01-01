@@ -41,7 +41,7 @@ class PickedFiles(private val resolver: ContentResolver) : Files {
         }
     }.getOrNull()
 
-    override fun open(uri: String): OpenFile? = runCatching {
+    override fun reopen(uri: String): OpenFile? = runCatching {
         val parsed = Uri.parse(uri)
         resolver.openFileDescriptor(parsed, "r")?.let {
             OpenFile(fd = it.detachFd(), name = "", modifiedMs = modified(parsed))

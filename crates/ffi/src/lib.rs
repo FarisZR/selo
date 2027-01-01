@@ -178,8 +178,9 @@ impl OpenFile {
 /// Opens files again by their `content://` address.
 #[uniffi::export(with_foreign)]
 pub trait Files: Send + Sync {
-    /// Gives nothing if the file is gone.
-    fn open(&self, uri: String) -> Option<OpenFile>;
+    /// Gives nothing if the file is gone. Not named `open`, which is a
+    /// keyword in Swift and breaks the generated header.
+    fn reopen(&self, uri: String) -> Option<OpenFile>;
     /// No unfinished transfer needs this address any more.
     fn release(&self, uri: String);
 }
@@ -191,7 +192,7 @@ pub fn set_files(files: Arc<dyn Files>) {
     struct Opener(Arc<dyn Files>);
     impl engine::Platform for Opener {
         fn open(&self, uri: &str) -> Option<(std::fs::File, Option<std::time::SystemTime>)> {
-            let file = self.0.open(uri.to_owned())?;
+            let file = self.0.reopen(uri.to_owned())?;
             Some((adopt(file.fd), file.modified()))
         }
 
