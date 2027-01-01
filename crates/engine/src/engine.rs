@@ -280,12 +280,14 @@ impl Engine {
             inner.add_job(Job::from_failure(failure));
         }
         // No transfer may rewrite the queue until the entire batch is in memory.
-        if !queue.is_empty() {
-            let pending: Vec<_> = queue.into_iter().filter_map(|q| inner.resume(q)).collect();
+        let had_queue = !queue.is_empty();
+        let pending: Vec<_> = queue.into_iter().filter_map(|q| inner.resume(q)).collect();
+        inner.clean_spool();
+        if had_queue {
             inner.save_queue();
-            for job in pending {
-                tokio::spawn(inner.clone().run_outgoing(job));
-            }
+        }
+        for job in pending {
+            tokio::spawn(inner.clone().run_outgoing(job));
         }
         if inner.config.kind.mobile() {
             inner.remember_image();
@@ -2111,7 +2113,15 @@ impl Inner {
             self.check_takes(&[peer], content)?;
             self.peer_name(&peer).context("this device is not paired")?
         };
+        let spool = spool_dir(&self.config.data_dir);
+        let spooled_ms = sources
+            .iter()
+            .any(|s| s.path.as_ref().is_some_and(|p| p.starts_with(&spool)))
+            .then(now_ms);
         let job = Job::outgoing(id.clone(), peer, name, sources, text, once, data);
+        if let Some(ms) = spooled_ms {
+            job.mark_spooled(ms);
+        }
         self.add_job(job.clone());
         if let Err(error) = self.persist_queue() {
             self.jobs.lock().unwrap().retain(|j| !Arc::ptr_eq(j, &job));
@@ -2129,6 +2139,28 @@ impl Inner {
         } else {
             self.store.lock().unwrap().peer(&queued.peer)?.name.clone()
         };
+        let spool = spool_dir(&self.config.data_dir);
+        let has_spooled = queued
+            .files
+            .iter()
+            .any(|f| f.path.starts_with("spool") || f.path.starts_with(&spool));
+        let spooled_ms = has_spooled.then(|| queued.spooled_ms.unwrap_or_else(now_ms));
+        if queued.once.is_none()
+            && spooled_ms.is_some_and(|at| crate::transfer::spool_expired(at, now_ms()))
+        {
+            if queued.data.is_none() && !queued.files.is_empty() {
+                let error = crate::transfer::spool_expired_error(&name);
+                self.add_job(Job::from_failure(FailedSend {
+                    id: queued.id,
+                    peer: queued.peer,
+                    peer_name: name,
+                    names: crate::transfer::top_level(queued.files.iter().map(|f| f.name.as_str())),
+                    file_count: queued.files.len(),
+                    error,
+                }));
+            }
+            return None;
+        }
         let sources: Result<Vec<_>> = queued
             .files
             .iter()
@@ -2146,23 +2178,22 @@ impl Inner {
             })
             .collect();
         let job = match sources {
-            Ok(files) => Job::outgoing(
-                queued.id,
-                queued.peer,
-                name,
-                files,
-                queued.text,
-                queued.once,
-                queued.data,
-            ),
-            Err(e) => {
-                self.remove_spooled(
-                    queued
-                        .files
-                        .iter()
-                        .map(|f| self.config.data_dir.join(&f.path)),
-                    &queued.id,
+            Ok(files) => {
+                let job = Job::outgoing(
+                    queued.id,
+                    queued.peer,
+                    name,
+                    files,
+                    queued.text,
+                    queued.once,
+                    queued.data,
                 );
+                if let Some(ms) = spooled_ms {
+                    job.mark_spooled(ms);
+                }
+                job
+            }
+            Err(e) => {
                 self.add_job(Job::from_failure(FailedSend {
                     id: queued.id,
                     peer: queued.peer,

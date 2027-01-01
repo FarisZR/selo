@@ -230,6 +230,8 @@ pub struct Queued {
     pub text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<crate::proto::Data>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spooled_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

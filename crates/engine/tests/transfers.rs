@@ -364,19 +364,24 @@ fn notices_a_receiver_that_vanished() {
 }
 
 fn walk_size(dir: &Path) -> u64 {
-    std::fs::read_dir(dir)
-        .unwrap()
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return 0,
+        Err(e) => panic!("{e}"),
+    };
+    entries
         .flatten()
         .map(|e| {
-            if e.file_type().unwrap().is_dir() {
+            let Ok(kind) = e.file_type() else {
+                return 0;
+            };
+            if kind.is_dir() {
                 walk_size(&e.path())
             } else {
                 // On NTFS the directory listing can still report the initial zero length.
                 std::fs::File::open(e.path())
-                    .unwrap()
-                    .metadata()
-                    .unwrap()
-                    .len()
+                    .and_then(|f| f.metadata())
+                    .map_or(0, |m| m.len())
             }
         })
         .sum()
@@ -1166,4 +1171,101 @@ async fn mixed_sources_keep_the_original_version_and_failure_until_cleared() {
     a.engine.clear_finished();
     a.restart("Ana").await;
     assert!(a.engine.transfers().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn startup_cleans_orphaned_spool_files_while_keeping_queued_ones() {
+    let (mut a, b) = paired().await;
+    b.engine.shutdown().await;
+    let file = std::fs::File::open(a.file("clip.mp4", b"queued-bytes")).unwrap();
+    let lent = selo_engine::Source::from_file(file, "clip.mp4".into(), None).unwrap();
+    let id = a.engine.send(b.engine.id(), vec![lent]).unwrap();
+    a.engine.park();
+
+    let spool = a.engine.spool_dir();
+    let live = spool.join(&id);
+    assert!(live.exists());
+    let crashed = spool.join("crashed-job");
+    let streams = spool.join("streams");
+    let stray = spool.join("stray");
+    std::fs::create_dir_all(&crashed).unwrap();
+    std::fs::create_dir_all(&streams).unwrap();
+    std::fs::write(crashed.join("half.bin"), b"partial").unwrap();
+    std::fs::write(streams.join("0-pipe"), b"pipe").unwrap();
+    std::fs::write(&stray, b"junk").unwrap();
+
+    a.restart("Ana").await;
+    assert!(!crashed.exists(), "orphan job copy was kept");
+    assert!(!streams.exists(), "orphan pipe stream was kept");
+    assert!(!stray.exists(), "stray file in spool was kept");
+    assert!(live.exists(), "live queued copy was removed");
+
+    // A peer removed from state while stopped also drops its spooled copy.
+    a.engine.shutdown().await;
+    let state_path = a.home.path().join("data/state.json");
+    let mut state: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&state_path).unwrap()).unwrap();
+    state["peers"] = serde_json::json!([]);
+    std::fs::write(&state_path, serde_json::to_vec(&state).unwrap()).unwrap();
+    a.engine = start("Ana", a.home.path()).await;
+    assert!(!spool.exists(), "unpaired peer copy was kept");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn expired_spooled_copy_is_removed_after_seven_days() {
+    let (mut a, mut b) = paired().await;
+    let ben = b.engine.id();
+    b.engine.shutdown().await;
+
+    let lent_file = std::fs::File::open(a.file("video.mp4", b"spooled")).unwrap();
+    let lent = selo_engine::Source::from_file(lent_file, "video.mp4".into(), None).unwrap();
+    let spooled_id = a.engine.send(ben, vec![lent]).unwrap();
+
+    let kept_path = a.file("notes.txt", b"original-on-disk");
+    let kept_id = a.engine.send_paths(ben, &[kept_path]).unwrap();
+
+    a.engine.park();
+    let spool = a.engine.spool_dir();
+    assert!(spool.join(&spooled_id).exists());
+    a.engine.shutdown().await;
+
+    let state_path = a.home.path().join("data/state.json");
+    let mut state: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&state_path).unwrap()).unwrap();
+    let eight_days_ms = 8 * 24 * 3600 * 1000u64;
+    let queue = state["queue"].as_array_mut().unwrap();
+    for entry in queue.iter_mut() {
+        if entry["id"] == spooled_id {
+            let at = entry["spooled_ms"].as_u64().expect("spooled_ms recorded");
+            entry["spooled_ms"] = serde_json::json!(at.saturating_sub(eight_days_ms));
+        } else if entry["id"] == kept_id {
+            assert!(
+                entry.get("spooled_ms").is_none(),
+                "non-spooled file should not have spooled_ms"
+            );
+        }
+    }
+    std::fs::write(&state_path, serde_json::to_vec(&state).unwrap()).unwrap();
+
+    a.engine = start("Ana", a.home.path()).await;
+    assert!(!spool.exists(), "expired spool copy was not deleted");
+    let failed = a
+        .engine
+        .transfers()
+        .into_iter()
+        .find(|t| t.id == spooled_id)
+        .expect("expired transfer reported as failed");
+    assert_eq!(failed.phase, Phase::Failed);
+    assert!(failed.error.as_deref().unwrap_or("").contains("7 days"));
+
+    // A non-spooled transfer stays queued and delivers when the device returns.
+    b.engine = start("Ben", b.home.path()).await;
+    let link = b.engine.start_pairing().await.unwrap();
+    a.engine.pair(&link).await.unwrap();
+    a.until("delivered", |t| t.id == kept_id && t.phase == Phase::Done)
+        .await;
+    assert_eq!(
+        std::fs::read(b.received("notes.txt")).unwrap(),
+        b"original-on-disk"
+    );
 }
