@@ -39,7 +39,7 @@ repository root. Replace the example version and build number as needed.
 
 ```sh
 rustup target add aarch64-apple-ios
-./ios/package.sh 0.11.0 1
+./ios/package.sh 0.12.0 1
 ```
 
 This writes the unsigned device build to `dist/Selo-iOS.ipa` and verifies the
