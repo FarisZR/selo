@@ -19,18 +19,8 @@ restarts. Leave the source files in place and unchanged until delivery.
 A running transfer shows its speed and the time left. An offline device shows
 when it was last connected.
 
-## Updating Selo
-
-**Selo v0.11.0 and earlier on Android** used a different app ID. Bring your devices
-online and let queued transfers finish in both directions before updating.
-Install the new app alongside the old one. Pairings, history and queued transfers
-stay with the old app. [Pair again and test both directions](../android/README.md#moving-from-v0110-or-earlier)
-before uninstalling it.
-
-If either device runs v0.9.0 or earlier, update both devices. Paired transfers
-use a [new protocol](extension-audit.md#upgrade-and-verification). For in-place
-updates, pairings and queued transfers carry over. Android, GNOME and
-`selo devices` show a note if connected devices report different versions.
+Android, GNOME and `selo devices` show a note if connected devices report
+different versions of Selo.
 
 ## Agents
 

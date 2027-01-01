@@ -1,3 +1,1 @@
 This first Google Play release supports encrypted file transfers, clipboard sharing, optional notification mirroring and remote ringing. One-time transfers let you send files or text without pairing.
-
-Using Selo for Android v0.11.0 or earlier? This version installs as a separate app. Pairings and queued transfers stay in the old app. Let transfers finish, install the new app and pair again. Check that you can send and receive files before uninstalling the old app.

@@ -21,10 +21,6 @@ service and full-screen ringing. Neither build requests a battery exemption.
    before the first rollout.** In-place updates between GitHub and Play
    require the same app ID (`com.fariszr.selo`) and signing identity.
 
-APKs through v0.11.0 used `io.github.fariszr.selo`. Even with the same key,
-Android installs the new app separately. Follow the [migration steps](../android/README.md#moving-from-v0110-or-earlier)
-before removing the old app.
-
 The release workflow checks the APK signing certificate against this SHA-256
 fingerprint.
 
@@ -122,11 +118,6 @@ to review the final build and providers before attesting.
 - Install from the internal track on a phone and tablet. Check Play’s
   pre-launch report, native library alignment and signing certificate in
   App integrity.
-- **Migration from v0.11.0 or earlier.** Pair the old APK with another
-  device and let queued transfers finish both ways. Install the Play build
-  alongside it. Confirm the new app starts without the old pairings, history
-  or queue. Pair again and verify a file arrives in each direction before
-  uninstalling the old app.
 - **In-place update.** Start with a direct APK that uses `com.fariszr.selo`,
   the same app signing certificate and a lower version code than the Play
   build. If no GitHub release qualifies, build that APK locally with the

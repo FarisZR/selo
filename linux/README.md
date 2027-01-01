@@ -20,12 +20,6 @@ Open **Selo** from your applications menu.
   you why it chose Homebrew and how to update the CLI. It asks before
   installing Homebrew. For the desktop app, install Flatpak first.
 
-**Used the old installer?** Run the command once to switch.
-The script backs up the old `~/.local/bin/selo` and its service
-files under `~/.local/selo-backup.*`. Open a new terminal to clear cached
-command paths. Paired devices, queued transfers and disabled services stay
-as they are.
-
 APT and DNF include the CLI in system updates. To update right away, use the command
 for your package manager, then restart the service and update the app.
 
@@ -57,31 +51,6 @@ mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/selo"
 touch "${XDG_CONFIG_HOME:-$HOME/.config}/selo/no-crash-reports"
 ```
 
-### Manual migration
-
-If the old installer put Selo in `~/.local/bin`, its user service takes
-precedence over the system package. To switch without running the script,
-finish any transfers and close the app first.
-
-1. Follow the [APT or DNF instructions](https://getselo.app/#linux). Confirm
-   that `/usr/bin/selo --version` works before moving any files.
-2. Run `systemctl --user cat selo.service`. Check that the user unit starts
-   `~/.local/bin/selo`. If it does, run `systemctl --user disable --now selo.service`.
-3. Move the old binary and its service files to a backup directory. Only
-   move files from the old installer. Leave custom services and Homebrew
-   files in place. The default paths are
-
-   - `~/.local/bin/selo`
-   - `~/.config/systemd/user/selo.service`
-   - `~/.local/share/dbus-1/services/io.github.fariszr.Selo.service`
-   - `~/.local/share/dbus-1/services/io.github.fariszr.Selo.Control.service` (if present)
-
-   If you set `XDG_CONFIG_HOME` or `XDG_DATA_HOME`, use those directories
-   in place of `~/.config` or `~/.local/share`.
-4. Run `/usr/bin/selo service setup` again as your regular user. Open a new
-   terminal and check that `command -v selo` prints `/usr/bin/selo` and
-   `systemctl --user cat selo.service` shows `ExecStart=/usr/bin/selo daemon`.
-
 ## Homebrew and manual setup
 
 If you prefer to manage the CLI with [Homebrew](https://brew.sh) 6+, run the following commands.
@@ -93,9 +62,6 @@ brew tap fariszr/tap
 brew trust --cask fariszr/tap/selo
 brew install --cask fariszr/tap/selo
 ```
-
-Homebrew maps the old `selo-cli` name to `selo`. If you already have the CLI,
-run `brew update` before upgrading. Your devices and queue stay in place.
 
 Homebrew sets up, enables, and starts `selo.service` automatically. Use the CLI or Preferences in the desktop app to manage the service.
 
@@ -124,10 +90,6 @@ Flathub supplies the GNOME runtime. Transfers continue when you close the
 window. The app uses the file chooser for sending and has read-only access
 to Downloads to open received files. If the service uses a custom
 `SELO_DOWNLOAD_DIR`, grant the Flatpak read access to that folder too.
-
-**Moving from Homebrew?** Run `brew uninstall --cask selo-gnome` before
-installing the Flatpak. Keep `selo` installed and run
-`brew update && brew upgrade --cask selo`. You don't need to pair again.
 
 Selo automatically enables the matching integration on GNOME or KDE Plasma
 once the Flatpak and the running `selo` service are both present. You
