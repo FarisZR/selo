@@ -73,6 +73,8 @@ pub struct Peer {
     pub name: String,
     pub kind: DeviceKind,
     pub connected: bool,
+    /// Last direct observation by this client, in Unix milliseconds.
+    pub last_seen_ms: Option<u64>,
     /// Empty until direct contact, or when both versions match.
     pub version_note: String,
     /// What the user lets us send it.
@@ -133,6 +135,8 @@ pub struct Transfer {
     pub text: Option<String>,
     pub bytes_done: u64,
     pub bytes_total: u64,
+    pub bytes_per_second: Option<u64>,
+    pub seconds_remaining: Option<u64>,
     /// Bytes are flowing device to device rather than through a relay.
     pub direct: bool,
     /// Where received files ended up.
@@ -267,6 +271,8 @@ mod tests {
             file_count: 0,
             text: Some(text.into()),
             bytes_done: 0,
+            bytes_per_second: None,
+            seconds_remaining: None,
             bytes_total: 0,
             direct: true,
             saved: Vec::new(),

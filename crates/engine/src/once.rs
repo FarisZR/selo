@@ -125,8 +125,14 @@ impl Engine {
             secret: link.secret,
             until: now() + DAY,
         };
-        self.inner
-            .enqueue(dest.addr.id, new_id(), files, text, Some(dest), None)
+        if text.is_some() {
+            self.inner
+                .enqueue(dest.addr.id, new_id(), files, text, Some(dest), None)
+        } else {
+            Ok(self
+                .queue_files(&[dest.addr.id], files, Some(dest), false)?
+                .remove(0))
+        }
     }
 }
 

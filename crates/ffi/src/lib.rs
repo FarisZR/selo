@@ -70,6 +70,8 @@ pub struct Device {
     /// Set while it rings because we asked it to, and shortly after.
     #[uniffi(default = None)]
     pub ring: Option<RingStatus>,
+    #[uniffi(default = None)]
+    pub last_seen_ms: Option<u64>,
 }
 
 #[derive(uniffi::Record)]
@@ -147,6 +149,10 @@ pub struct Transfer {
     /// A web address that a paired device shared and a desktop should open.
     #[uniffi(default = None)]
     pub link: Option<String>,
+    #[uniffi(default = None)]
+    pub bytes_per_second: Option<u64>,
+    #[uniffi(default = None)]
+    pub seconds_remaining: Option<u64>,
 }
 
 /// An open file. The engine takes ownership of the descriptor.
@@ -871,7 +877,7 @@ impl Selo {
         self.engine.cancel(&transfer);
     }
 
-    /// Copies lent files so the queue survives the end of this process.
+    /// Flush the queue before shutting down.
     pub fn park(&self) {
         self.engine.park();
     }
@@ -998,18 +1004,7 @@ impl Selo {
             .collect();
         let sources = files
             .into_iter()
-            .map(|(mut file, name)| {
-                if file.metadata()?.is_file() {
-                    return Source::from_file(file, name, None);
-                }
-                let dir = self.engine.spool_dir().join("streams");
-                let path = engine::spool(&mut file, &dir, &name)?;
-                let copy = std::fs::File::open(&path)?;
-                // The open handle keeps the data; parking copies it again
-                // only if the transfer outlives the process.
-                std::fs::remove_file(&path)?;
-                Source::from_file(copy, name, None)
-            })
+            .map(|(file, name)| Source::from_file(file, name, None))
             .collect::<anyhow::Result<Vec<_>>>()?;
         Ok(sources)
     }
@@ -1067,6 +1062,7 @@ impl From<engine::Peer> for Device {
                 engine::DeviceKind::Desktop => DeviceKind::Desktop,
             },
             connected: p.connected,
+            last_seen_ms: p.last_seen_ms,
             version_note: p.version_note,
             share: p.share.into(),
             receives: p.receives.into_iter().collect(),
@@ -1105,6 +1101,8 @@ impl From<engine::Transfer> for Transfer {
             text: t.text,
             bytes_done: t.bytes_done,
             bytes_total: t.bytes_total,
+            bytes_per_second: t.bytes_per_second,
+            seconds_remaining: t.seconds_remaining,
             direct: t.direct,
             saved: t
                 .saved

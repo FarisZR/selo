@@ -244,6 +244,7 @@ fn transfer(t: &Transfer) -> Value {
     json!({
         "id":t.id, "peer":t.peer, "name":t.peer_name, "incoming":t.direction == Direction::Receive,
         "phase":phase, "names":t.names, "count":t.file_count, "text":t.text,
+        "bytesPerSecond":t.bytes_per_second, "secondsRemaining":t.seconds_remaining,
         "done":t.bytes_done, "total":t.bytes_total, "direct":t.direct,
         "saved":t.saved, "error":t.error, "link":t.link(),
     })
@@ -251,7 +252,7 @@ fn transfer(t: &Transfer) -> Value {
 
 fn peers(engine: &Engine) -> Value {
     Value::Array(engine.peers().iter().map(|p| json!({
-        "id":p.id, "name":p.name, "kind":p.kind, "connected":p.connected, "share":p.share,
+        "id":p.id, "name":p.name, "kind":p.kind, "connected":p.connected, "lastSeenMs":p.last_seen_ms, "share":p.share,
         "receives":p.receives, "battery":p.battery, "media":p.media,
         "ring":p.ring.as_ref().map(|r| json!({"on":r.on, "failed":r.failed, "note":r.note})),
     })).collect())

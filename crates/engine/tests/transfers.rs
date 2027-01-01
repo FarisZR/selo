@@ -205,6 +205,75 @@ async fn sends_files_folders_and_text_both_ways() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn sends_a_large_folder_with_one_open_source_at_a_time() {
+    let (a, b) = paired().await;
+    for n in 0..800 {
+        a.file(&format!("album/{n}"), n.to_string().as_bytes());
+    }
+    let path = a.home.path().join("out/album");
+    let id = a.engine.send_paths(b.engine.id(), &[path]).unwrap();
+    let sent = a
+        .until("folder sent", |t| t.id == id && t.phase.is_final())
+        .await;
+    assert_eq!(sent.phase, Phase::Done);
+    assert_eq!(std::fs::read_dir(b.received("album")).unwrap().count(), 800);
+    assert_eq!(std::fs::read(b.received("album/799")).unwrap(), b"799");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn last_seen_survives_restart_without_a_live_connection() {
+    let (mut a, b) = paired().await;
+    let paired_at = a.engine.peers()[0].last_seen_ms.unwrap();
+    let id = a.engine.send_text(b.engine.id(), "hello".into()).unwrap();
+    a.until("sent", |t| t.id == id && t.phase == Phase::Done)
+        .await;
+    b.engine.shutdown().await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while a.engine.peers()[0].connected
+            || a.engine.peers()[0].last_seen_ms.unwrap() <= paired_at
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let seen = a.engine.peers()[0].last_seen_ms.unwrap();
+    a.restart("Ana").await;
+    let peer = &a.engine.peers()[0];
+    assert!(!peer.connected);
+    assert_eq!(peer.last_seen_ms, Some(seen));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn preserves_file_dates_in_a_folder() {
+    let (a, b) = paired().await;
+    let files = [
+        ("photo.jpg", b"photo".as_slice(), 1_000_000_000),
+        ("empty.txt", b"", 0),
+    ];
+    for (name, bytes, seconds) in files {
+        let path = a.file(&format!("trip/{name}"), bytes);
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(seconds))
+            .unwrap();
+    }
+    a.engine
+        .send_paths(b.engine.id(), &[a.home.path().join("out/trip")])
+        .unwrap();
+    b.until("received", |t| t.phase == Phase::Done).await;
+    for (name, _, seconds) in files {
+        let meta = std::fs::metadata(b.received(&format!("trip/{name}"))).unwrap();
+        assert_eq!(
+            meta.modified().unwrap(),
+            std::time::UNIX_EPOCH + Duration::from_secs(seconds)
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn resumes_after_the_receiver_restarts() {
     let (a, mut b) = paired().await;
     let data = noise(300_000_000);
@@ -690,7 +759,7 @@ async fn queue_survives_a_sender_restart() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn borrowed_files_are_kept_when_parked() {
+async fn borrowed_files_are_durable_before_the_send_returns() {
     let (mut a, b) = paired().await;
     let ben = b.engine.id();
     let home = b.home;
@@ -699,8 +768,9 @@ async fn borrowed_files_are_kept_when_parked() {
     let file = std::fs::File::open(&path).unwrap();
     let source = selo_engine::Source::from_file(file, "lent.txt".into(), None).unwrap();
     a.engine.send(ben, vec![source]).unwrap();
+    assert!(selo_engine::queued_for_anyone(&a.home.path().join("data")));
+    a.file("lent.txt", b"private changes");
     std::fs::remove_file(&path).unwrap();
-    a.engine.park();
     a.restart("Ana").await;
     assert!(selo_engine::queued_for_anyone(&a.home.path().join("data")));
 
@@ -990,21 +1060,47 @@ async fn restart_does_not_send_replacement_files() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn parking_rejects_edited_borrowed_files() {
-    let (mut a, b) = paired().await;
-    b.engine.shutdown().await;
+async fn borrowing_rejects_files_edited_before_submission() {
+    let (a, b) = paired().await;
     let path = a.file("lent.txt", b"approved");
     let file = std::fs::File::open(path).unwrap();
     let source = selo_engine::Source::from_file(file, "lent.txt".into(), None).unwrap();
-    let id = a.engine.send(b.engine.id(), vec![source]).unwrap();
     a.file("lent.txt", b"edited in another app");
-    a.engine.park();
-    a.restart("Ana").await;
-    let failed = a.engine.transfers().pop().unwrap();
-    assert_eq!(failed.id, id);
-    assert_eq!(failed.phase, Phase::Failed);
-    assert!(failed.error.as_ref().unwrap().contains("changed"));
+    let error = a.engine.send(b.engine.id(), vec![source]).unwrap_err();
+    assert!(error.to_string().contains("changed"));
     assert!(!selo_engine::queued_for_anyone(&a.home.path().join("data")));
+    assert_eq!(std::fs::read_dir(a.engine.spool_dir()).unwrap().count(), 0);
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_provider_stream_is_read_once_for_multiple_recipients() {
+    use std::{io::Write, os::fd::OwnedFd, os::unix::net::UnixStream};
+    let (a, b) = paired().await;
+    let (reader, mut writer) = UnixStream::pair().unwrap();
+    writer.write_all(b"from a provider").unwrap();
+    drop(writer);
+    let source =
+        selo_engine::Source::from_file(OwnedFd::from(reader).into(), "image".into(), None).unwrap();
+    let ids = a
+        .engine
+        .send_many(&[b.engine.id(), b.engine.id()], vec![source])
+        .unwrap();
+    for id in ids {
+        let sent = a
+            .until("stream sent", |t| t.id == id && t.phase.is_final())
+            .await;
+        assert_eq!(sent.phase, Phase::Done);
+    }
+    let copies = std::fs::read_dir(b.received(""))
+        .unwrap()
+        .flatten()
+        .filter(|e| e.path().is_file())
+        .collect::<Vec<_>>();
+    assert_eq!(copies.len(), 2);
+    for entry in copies {
+        assert_eq!(std::fs::read(entry.path()).unwrap(), b"from a provider");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

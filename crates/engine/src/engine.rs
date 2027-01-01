@@ -27,7 +27,7 @@ use tracing::{debug, info, warn};
 use crate::{
     Config, Event, Network, Peer, Source, Transfer,
     battery::Batteries,
-    continuity::{Continuity, refuse},
+    continuity::{Continuity, now_ms, refuse},
     files,
     media::Players,
     mesh::{Applied, MeshSync},
@@ -194,6 +194,19 @@ impl Engine {
         }
         std::fs::create_dir_all(&config.download_dir)
             .with_context(|| format!("cannot use {}", config.download_dir.display()))?;
+        // An abrupt exit while importing a provider file can leave an unqueued copy.
+        if let Ok(entries) = std::fs::read_dir(spool_dir(&config.data_dir)) {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let Some(id) = name.to_str() else { continue };
+                if id.len() == 16
+                    && id.bytes().all(|b| b.is_ascii_hexdigit())
+                    && !store.state.queue.iter().any(|q| q.id == id)
+                {
+                    let _ = std::fs::remove_dir_all(entry.path());
+                }
+            }
+        }
         files::clean_partials(&config.download_dir);
         crate::data::clean_inbox(&config.data_dir, &store.state.inbox);
 
@@ -298,7 +311,19 @@ impl Engine {
 
     /// Closes connections cleanly. Unfinished transfers stay queued.
     pub async fn shutdown(&self) {
-        self.inner.shutdown.cancel();
+        {
+            let links = self.inner.links.lock().unwrap();
+            self.inner.shutdown.cancel();
+            if !links.is_empty() {
+                let mut store = self.inner.store.lock().unwrap();
+                for id in links.keys() {
+                    if let Some(peer) = store.peer_mut(id) {
+                        peer.last_seen_ms = Some(now_ms());
+                    }
+                }
+                store.save_logged();
+            }
+        }
         self.inner.endpoint.close().await;
     }
 
@@ -350,6 +375,7 @@ impl Engine {
                     name: p.name.clone(),
                     kind: p.kind,
                     connected,
+                    last_seen_ms: p.last_seen_ms,
                     ring: self.inner.ring_status(&p.id),
                     version_note: p.version.note(),
                     share: p.share,
@@ -492,8 +518,7 @@ impl Engine {
         if sources.is_empty() {
             bail!("there are no files to send");
         }
-        self.inner
-            .enqueue(peer, new_id(), sources, None, None, None)
+        Ok(self.send_many(&[peer], sources)?.remove(0))
     }
 
     pub fn send_text(&self, peer: EndpointId, text: String) -> Result<String> {
@@ -507,15 +532,7 @@ impl Engine {
     /// Sends the same files to several devices, one transfer each.
     pub fn send_many(&self, peers: &[EndpointId], sources: Vec<Source>) -> Result<Vec<String>> {
         self.inner.check_takes(peers, content::FILE)?;
-        let copies = peers
-            .iter()
-            .map(|_| sources.iter().map(Source::try_clone).collect())
-            .collect::<Result<Vec<Vec<_>>>>()?;
-        peers
-            .iter()
-            .zip(copies)
-            .map(|(peer, sources)| self.send(*peer, sources))
-            .collect()
+        self.queue_files(peers, sources, None, false)
     }
 
     pub fn send_paths_many(&self, peers: &[EndpointId], paths: &[PathBuf]) -> Result<Vec<String>> {
@@ -526,38 +543,80 @@ impl Engine {
     /// a link, so cancelling one transfer never removes another's source.
     pub fn send_staged_many(&self, peers: &[EndpointId], paths: &[PathBuf]) -> Result<Vec<String>> {
         self.inner.check_takes(peers, content::FILE)?;
-        if paths.is_empty() || peers.is_empty() {
+        let sources = paths
+            .iter()
+            .map(|path| {
+                if !path.symlink_metadata()?.is_file() {
+                    bail!("Choose a regular file");
+                }
+                let name = path.file_name().context("Missing file name")?;
+                Source::open(path, name.to_string_lossy().into_owned())
+            })
+            .collect::<Result<Vec<_>>>()?;
+        self.queue_files(peers, sources, None, true)
+    }
+
+    pub(crate) fn queue_files(
+        &self,
+        peers: &[EndpointId],
+        mut originals: Vec<Source>,
+        once: Option<crate::once::Destination>,
+        staged: bool,
+    ) -> Result<Vec<String>> {
+        if originals.is_empty() || peers.is_empty() {
             bail!("Choose files and a device");
         }
+        let retain: Vec<_> = originals
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| (staged || s.path.is_none()).then_some(i))
+            .collect();
         let mut prepared = Vec::new();
         let mut dirs = Vec::new();
         let mut ids = Vec::new();
         let queue = || -> Result<()> {
-            for &peer in peers {
+            // Link every recipient's copy before the first send can finish.
+            for (n, &peer) in peers.iter().enumerate() {
                 let id = new_id();
                 let dir = self.spool_dir().join(&id);
-                std::fs::create_dir_all(&dir)?;
-                dirs.push(dir.clone());
-                let mut sources = Vec::new();
-                for (i, path) in paths.iter().enumerate() {
-                    if !path.symlink_metadata()?.is_file() {
-                        bail!("Choose a regular file");
+                if !retain.is_empty() {
+                    std::fs::create_dir_all(&dir)?;
+                    dirs.push(dir.clone());
+                }
+                if n == 0 && !staged {
+                    for &index in &retain {
+                        originals[index].retain(&dir)?;
                     }
-                    let name = path.file_name().context("Missing file name")?;
-                    let link = dir.join(i.to_string());
-                    std::fs::hard_link(path, &link)?;
-                    sources.push(Source::open(&link, name.to_string_lossy().into_owned())?);
+                }
+                let mut sources = if n + 1 == peers.len() {
+                    std::mem::take(&mut originals)
+                } else {
+                    originals
+                        .iter()
+                        .map(Source::try_clone)
+                        .collect::<Result<Vec<_>>>()?
+                };
+                if n > 0 || staged {
+                    for &index in &retain {
+                        let source = &mut sources[index];
+                        let link = dir.join(index.to_string());
+                        std::fs::hard_link(source.path.as_ref().context("Missing source")?, &link)?;
+                        source.path = Some(link);
+                    }
                 }
                 prepared.push((peer, id, sources));
             }
             for (peer, id, sources) in prepared {
-                ids.push(self.inner.enqueue(peer, id, sources, None, None, None)?);
+                ids.push(
+                    self.inner
+                        .enqueue(peer, id, sources, None, once.clone(), None)?,
+                );
             }
             Ok(())
         };
         queue().inspect_err(|_| {
             // Unpairing can race preparation. Keep only links owned by jobs.
-            for dir in &dirs[ids.len()..] {
+            for dir in dirs.iter().skip(ids.len()) {
                 let _ = std::fs::remove_dir_all(dir);
             }
         })?;
@@ -589,19 +648,8 @@ impl Engine {
         }
     }
 
-    /// Makes unfinished outgoing transfers independent of this process by
-    /// copying anything that was only lent to it. Call before shutting down.
+    /// Flush the queue before shutting down. Borrowed files are already durable.
     pub fn park(&self) {
-        let jobs = self.inner.jobs.lock().unwrap().clone();
-        for job in jobs {
-            if let Err(e) = job.park(&self.spool_dir()) {
-                job.fail(
-                    &self.inner,
-                    format!("Could not keep transfer for later: {e:#}"),
-                );
-                job.cancel.cancel();
-            }
-        }
         self.inner.save_queue();
     }
 
@@ -1163,9 +1211,15 @@ impl Inner {
                 || peer.addr.addrs != device.addr.addrs
                 || peer.wake != device.wake
                 || peer.informed != informed;
-            if !changed {
+            let now = now_ms();
+            if !changed
+                && peer
+                    .last_seen_ms
+                    .is_some_and(|last| now.abs_diff(last) < 60_000)
+            {
                 return;
             }
+            peer.last_seen_ms = Some(now);
             peer.name = name;
             peer.kind = device.kind;
             peer.version = version;
@@ -1429,16 +1483,7 @@ impl Inner {
             if let Some(endpoint) = direct {
                 endpoint.close().await;
             }
-            {
-                let mut links = this.links.lock().unwrap();
-                if links
-                    .get(&id)
-                    .is_some_and(|c| c.stable_id() == conn.stable_id())
-                {
-                    links.remove(&id);
-                }
-            }
-            this.emit(Event::PeersChanged);
+            this.forget_link(&conn);
         });
     }
 
@@ -2060,12 +2105,26 @@ impl Inner {
 
     pub fn drop_link(&self, conn: &Connection) {
         conn.close(proto::CLOSE_NORMAL, b"stalled");
+        self.forget_link(conn);
+    }
+
+    fn forget_link(&self, conn: &Connection) {
         let mut links = self.links.lock().unwrap();
         if links
             .get(&conn.remote_id())
             .is_some_and(|c| c.stable_id() == conn.stable_id())
         {
-            links.remove(&conn.remote_id());
+            let id = conn.remote_id();
+            links.remove(&id);
+            if !self.shutdown.is_cancelled() {
+                let mut store = self.store.lock().unwrap();
+                if let Some(peer) = store.peer_mut(&id) {
+                    peer.last_seen_ms = Some(now_ms());
+                    store.save_logged();
+                }
+            }
+            drop(links);
+            self.emit(Event::PeersChanged);
         }
     }
 

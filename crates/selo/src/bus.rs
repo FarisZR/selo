@@ -226,6 +226,14 @@ impl Service {
             .collect()
     }
 
+    fn device_last_seen(&self) -> HashMap<String, u64> {
+        self.engine
+            .peers()
+            .into_iter()
+            .filter_map(|p| Some((p.id.to_string(), p.last_seen_ms?)))
+            .collect()
+    }
+
     fn device_version_notes(&self) -> HashMap<String, String> {
         self.engine
             .peers()
@@ -728,7 +736,7 @@ pub fn describe(t: &Transfer) -> Dict {
         .iter()
         .map(|p| p.to_string_lossy().into_owned())
         .collect();
-    let fields: [(&str, Variant<'_>); 12] = [
+    let fields: [(&str, Variant<'_>); 14] = [
         ("id", t.id.as_str().into()),
         ("device", t.peer.to_string().into()),
         ("device-name", t.peer_name.as_str().into()),
@@ -738,6 +746,14 @@ pub fn describe(t: &Transfer) -> Dict {
         ("text", t.text.clone().unwrap_or_default().into()),
         ("done", t.bytes_done.into()),
         ("total", t.bytes_total.into()),
+        (
+            "bytes-per-second",
+            t.bytes_per_second.unwrap_or_default().into(),
+        ),
+        (
+            "seconds-remaining",
+            t.seconds_remaining.unwrap_or_default().into(),
+        ),
         ("direct", t.direct.into()),
         ("saved", saved.into()),
         ("error", t.error.clone().unwrap_or_default().into()),

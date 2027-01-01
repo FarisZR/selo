@@ -44,11 +44,11 @@ impl FileVersion {
     }
 }
 
-/// One file to send, opened up front so that later changes to permissions or
-/// names do not break a transfer that is already queued.
+/// Keep only a version and path for regular files. Even a large folder
+/// should need just one open source per active transfer.
 #[derive(Debug)]
 pub struct Source {
-    pub file: File,
+    borrowed: Option<File>,
     pub(crate) version: FileVersion,
     pub name: String,
     pub size: u64,
@@ -60,7 +60,7 @@ pub struct Source {
 impl Source {
     pub fn from_file(file: File, name: String, path: Option<PathBuf>) -> Result<Self> {
         let meta = file.metadata()?;
-        if !meta.is_file() {
+        if !meta.is_file() && (path.is_some() || meta.is_dir()) {
             bail!("{name} is not a regular file");
         }
         let version = FileVersion::of(&meta);
@@ -71,7 +71,7 @@ impl Source {
         Ok(Self {
             size: version.size,
             version,
-            file,
+            borrowed: path.is_none().then_some(file),
             name,
             mtime,
             path,
@@ -84,10 +84,10 @@ impl Source {
         Self::from_file(file, name, Some(path.to_owned()))
     }
 
-    /// The same open file for another receiver.
+    /// The same selection for another receiver.
     pub fn try_clone(&self) -> Result<Self> {
         Ok(Self {
-            file: self.file.try_clone()?,
+            borrowed: self.borrowed.as_ref().map(File::try_clone).transpose()?,
             version: self.version.clone(),
             name: self.name.clone(),
             size: self.size,
@@ -96,12 +96,38 @@ impl Source {
         })
     }
 
-    pub(crate) fn check_version(&self) -> Result<()> {
-        let meta = self
-            .file
+    pub(crate) fn open_checked(&self) -> Result<File> {
+        let path = self.path.as_ref().context("Missing file path")?;
+        let file = File::open(path).with_context(|| format!("Could not open {}", self.name))?;
+        self.check_version(&file)?;
+        Ok(file)
+    }
+
+    pub(crate) fn check_version(&self, file: &File) -> Result<()> {
+        let meta = file
             .metadata()
             .with_context(|| format!("Could not read {}", self.name))?;
         self.version.check(&FileVersion::of(&meta), &self.name)
+    }
+
+    /// A provider may withdraw the handle as soon as the share closes.
+    pub(crate) fn retain(&mut self, dir: &Path) -> Result<()> {
+        let mut file = self.borrowed.take().context("Missing file handle")?;
+        let path = if file.metadata()?.is_file() {
+            self.check_version(&file)?;
+            let mut reader = Positioned { file: &file, at: 0 };
+            let path = copy_to_spool(&mut reader, dir, &self.name, self.version.modified)?;
+            self.check_version(&file)?;
+            if reader.at != self.size {
+                bail!("{} changed. Send it again.", self.name);
+            }
+            path
+        } else {
+            // Pipes from cloud providers are sequential and have no known length.
+            spool(&mut file, dir, &self.name)?
+        };
+        *self = Self::open(&path, self.name.clone())?;
+        Ok(())
     }
 
     pub fn offer(&self) -> OfferFile {
@@ -152,6 +178,19 @@ fn walk(dir: &Path, prefix: &str, out: &mut Vec<Source>) -> Result<()> {
     Ok(())
 }
 
+struct Positioned<'a> {
+    file: &'a File,
+    at: u64,
+}
+
+impl std::io::Read for Positioned<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = read_at(self.file, buf, self.at)?;
+        self.at += n as u64;
+        Ok(n)
+    }
+}
+
 /// Reads at an absolute position so retries never depend on a shared cursor.
 pub fn read_at(file: &File, buf: &mut [u8], offset: u64) -> io::Result<usize> {
     #[cfg(unix)]
@@ -163,6 +202,15 @@ pub fn read_at(file: &File, buf: &mut [u8], offset: u64) -> io::Result<usize> {
 /// Copies something that is not a plain file (a pipe from a content provider)
 /// or that will not outlive this process into `dir`.
 pub fn spool(reader: &mut dyn Read, dir: &Path, name: &str) -> Result<PathBuf> {
+    copy_to_spool(reader, dir, name, None)
+}
+
+fn copy_to_spool(
+    reader: &mut dyn Read,
+    dir: &Path,
+    name: &str,
+    modified: Option<SystemTime>,
+) -> Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
     let mut n = 0;
     let (path, mut file) = loop {
@@ -176,7 +224,13 @@ pub fn spool(reader: &mut dyn Read, dir: &Path, name: &str) -> Result<PathBuf> {
     let mut buf = vec![0u8; 256 * 1024];
     loop {
         match reader.read(&mut buf) {
-            Ok(0) => return Ok(path),
+            Ok(0) => {
+                if let Some(time) = modified {
+                    let _ = file.set_modified(time);
+                }
+                file.sync_all()?;
+                return Ok(path);
+            }
             Ok(n) => file.write_all(&buf[..n])?,
             Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
             Err(e) => return Err(e.into()),

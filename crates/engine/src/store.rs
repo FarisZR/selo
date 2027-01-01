@@ -123,6 +123,8 @@ pub struct PeerRecord {
     pub kind: DeviceKind,
     #[serde(default)]
     pub version: PeerVersion,
+    #[serde(default)]
+    pub last_seen_ms: Option<u64>,
     pub addr: EndpointAddr,
     #[serde(default)]
     pub wake: Option<WakeTarget>,
@@ -157,6 +159,7 @@ impl PeerRecord {
             kind: device.kind,
             // An introduction from a third device is not a direct greeting.
             version: PeerVersion::Unknown,
+            last_seen_ms: None,
             addr: EndpointAddr {
                 id,
                 addrs: device.addr.addrs,
@@ -344,6 +347,7 @@ impl Store {
         let version = PeerVersion::from_greeting(device.version.as_deref());
         let mut record = self.state.record(id, device);
         record.version = version;
+        record.last_seen_ms = Some(crate::continuity::now_ms());
         if let Some(old) = self.peer(&id) {
             record.share = old.share;
             record.notification_apps = old.notification_apps.clone();
@@ -353,6 +357,7 @@ impl Store {
             name: record.name.clone(),
             kind: record.kind,
             connected: false,
+            last_seen_ms: record.last_seen_ms,
             version_note: record.version.note(),
             share: record.share,
             receives: record.takes_all(),

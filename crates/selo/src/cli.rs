@@ -21,6 +21,7 @@ use zbus::{DBusError, fdo, proxy};
 trait Selo {
     fn list_devices(&self) -> zbus::Result<Vec<DeviceRow>>;
     fn list_transfers(&self) -> zbus::Result<Vec<Dict>>;
+    fn device_last_seen(&self) -> zbus::Result<HashMap<String, u64>>;
     fn device_version_notes(&self) -> zbus::Result<HashMap<String, String>>;
     fn device_batteries(&self) -> zbus::Result<HashMap<String, (u8, bool)>>;
     fn ring(&self, device_id: &str, on: bool) -> zbus::Result<()>;
@@ -233,6 +234,8 @@ fn transfer(t: &Dict) -> CliTransfer {
             .unwrap_or(false),
         bytes_done: number("done"),
         bytes_total: number("total"),
+        bytes_per_second: Some(number("bytes-per-second")).filter(|v| *v > 0),
+        seconds_remaining: Some(number("seconds-remaining")).filter(|v| *v > 0),
         title: field("title"),
         error: field("error"),
         text: Some(field("text")),
@@ -276,11 +279,13 @@ impl CliClient for Linux<'_> {
         let mut notes = self
             .call(self.proxy.device_version_notes())
             .unwrap_or_default();
+        let mut seen = self.call(self.proxy.device_last_seen()).unwrap_or_default();
         let mut batteries = self.call(self.proxy.device_batteries()).unwrap_or_default();
         let mut rings = self.call(self.proxy.device_rings()).unwrap_or_default();
         Ok(devices
             .into_iter()
             .map(|(id, name, kind, connected, receives)| CliDevice {
+                last_seen_ms: seen.remove(&id),
                 version_note: notes.remove(&id).unwrap_or_default(),
                 receives,
                 battery: batteries

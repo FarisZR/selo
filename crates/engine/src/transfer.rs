@@ -6,7 +6,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -45,6 +45,42 @@ enum Delivery {
     Busy,
 }
 
+struct Progress {
+    last_emit: Instant,
+    sample: Instant,
+    bytes: u64,
+    rate: Option<u64>,
+}
+
+impl Progress {
+    fn new(offset: u64) -> Self {
+        let now = Instant::now();
+        Self {
+            last_emit: now,
+            sample: now,
+            bytes: offset,
+            rate: None,
+        }
+    }
+
+    fn record(&mut self, now: Instant, moved: u64) {
+        self.last_emit = now;
+        let elapsed = now.duration_since(self.sample);
+        if elapsed < Duration::from_secs(1) {
+            return;
+        }
+        let speed = moved.saturating_sub(self.bytes) as f64 / elapsed.as_secs_f64();
+        // Smooth short bursts without counting a previous attempt's bytes or downtime.
+        let rate = match self.rate {
+            Some(old) if elapsed < Duration::from_secs(5) => (old as f64 * 2.0 + speed) / 3.0,
+            _ => speed,
+        };
+        self.rate = Some((rate.round() as u64).max(1));
+        self.bytes = moved;
+        self.sample = now;
+    }
+}
+
 pub(crate) struct Job {
     pub id: String,
     pub peer: EndpointId,
@@ -54,7 +90,7 @@ pub(crate) struct Job {
     running: tokio::sync::Mutex<()>,
     info: Mutex<Transfer>,
     moved: AtomicU64,
-    last_emit: Mutex<Instant>,
+    progress: Mutex<Progress>,
     last_progress: Mutex<Instant>,
     outgoing: bool,
     once: Option<crate::once::Destination>,
@@ -97,7 +133,7 @@ impl Job {
             outgoing: info.direction == Direction::Send,
             info: Mutex::new(info),
             moved: AtomicU64::new(0),
-            last_emit: Mutex::new(Instant::now()),
+            progress: Mutex::new(Progress::new(0)),
             last_progress: Mutex::new(Instant::now()),
             sources: Mutex::new(Arc::new(sources)),
         })
@@ -125,6 +161,8 @@ impl Job {
             file_count: sources.len(),
             text,
             bytes_done: 0,
+            bytes_per_second: None,
+            seconds_remaining: None,
             bytes_total: sources.iter().map(|s| s.size).sum(),
             direct: false,
             saved: Vec::new(),
@@ -182,6 +220,8 @@ impl Job {
             file_count: offer.files.len(),
             text: offer.text.clone(),
             bytes_done: 0,
+            bytes_per_second: None,
+            seconds_remaining: None,
             bytes_total: offer
                 .files
                 .iter()
@@ -214,7 +254,22 @@ impl Job {
     pub fn snapshot(&self) -> Arc<Transfer> {
         let mut info = self.info.lock().unwrap().clone();
         info.bytes_done = self.moved.load(Ordering::Relaxed).min(info.bytes_total);
+        if info.phase == Phase::Active && info.bytes_done < info.bytes_total {
+            let progress = self.progress.lock().unwrap();
+            if let Some(rate) = progress
+                .rate
+                .filter(|_| progress.last_emit.elapsed() < Duration::from_secs(5))
+            {
+                info.bytes_per_second = Some(rate);
+                info.seconds_remaining = Some((info.bytes_total - info.bytes_done).div_ceil(rate));
+            }
+        }
         Arc::new(info)
+    }
+
+    fn start_progress(&self, offset: u64) {
+        self.moved.store(offset, Ordering::Relaxed);
+        *self.progress.lock().unwrap() = Progress::new(offset);
     }
 
     pub fn is_live(&self, grace: Duration) -> bool {
@@ -230,7 +285,6 @@ impl Job {
     fn update(&self, inner: &Inner, change: impl FnOnce(&mut Transfer)) {
         {
             let mut info = self.info.lock().unwrap();
-            // A failed parking attempt cancels the sender. Keep the original error.
             if self.outgoing && info.phase.is_final() {
                 return;
             }
@@ -255,10 +309,11 @@ impl Job {
     }
 
     fn progress(&self, inner: &Inner, bytes: u64) {
-        self.moved.fetch_add(bytes, Ordering::Relaxed);
-        let mut last = self.last_emit.lock().unwrap();
-        if last.elapsed() >= PROGRESS_INTERVAL {
-            *last = Instant::now();
+        let moved = self.moved.fetch_add(bytes, Ordering::Relaxed) + bytes;
+        let mut progress = self.progress.lock().unwrap();
+        if progress.last_emit.elapsed() >= PROGRESS_INTERVAL {
+            progress.record(Instant::now(), moved);
+            drop(progress);
             *self.last_progress.lock().unwrap() = Instant::now();
             inner.touch();
             inner.emit(Event::Transfer(self.snapshot()));
@@ -346,66 +401,6 @@ impl Job {
             info.file_count = failure.file_count;
         }
         job
-    }
-
-    pub fn park(&self, spool: &Path) -> Result<()> {
-        if !self.outgoing || self.info.lock().unwrap().phase.is_final() {
-            return Ok(());
-        }
-        let sources = self.sources.lock().unwrap().clone();
-        if sources.iter().all(|s| s.path.is_some()) {
-            return Ok(());
-        }
-        let dir = spool.join(&self.id);
-        let parked = sources
-            .iter()
-            .map(|s| match &s.path {
-                Some(_) => s.try_clone(),
-                None => {
-                    s.check_version()?;
-                    let path = files::spool(
-                        &mut Positioned {
-                            file: &s.file,
-                            at: 0,
-                        },
-                        &dir,
-                        &s.name,
-                    )?;
-                    s.check_version()?;
-                    if let Some(mtime) = s.mtime {
-                        let time = std::time::UNIX_EPOCH + Duration::from_secs(mtime);
-                        File::options()
-                            .write(true)
-                            .open(&path)?
-                            .set_modified(time)?;
-                    }
-                    Source::open(&path, s.name.clone())
-                }
-            })
-            .collect::<Result<Vec<_>>>();
-        match parked {
-            Ok(parked) => {
-                *self.sources.lock().unwrap() = Arc::new(parked);
-                Ok(())
-            }
-            Err(e) => {
-                let _ = std::fs::remove_dir_all(&dir);
-                Err(e)
-            }
-        }
-    }
-}
-
-struct Positioned<'a> {
-    file: &'a File,
-    at: u64,
-}
-
-impl std::io::Read for Positioned<'_> {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        let n = files::read_at(self.file, buf, self.at)?;
-        self.at += n as u64;
-        Ok(n)
     }
 }
 
@@ -564,9 +559,10 @@ impl Inner {
         patience: Duration,
     ) -> Result<Delivery, Stop> {
         let sources = job.sources.lock().unwrap().clone();
-        for source in sources.iter() {
+        // Zero-length files can be committed as soon as the offer arrives.
+        for source in sources.iter().filter(|s| s.size == 0) {
             source
-                .check_version()
+                .open_checked()
                 .map_err(|e| Stop::Fatal(format!("{e:#}")))?;
         }
         let total = sources.iter().map(|s| s.size).sum();
@@ -632,7 +628,7 @@ impl Inner {
                 _ => return Err(Stop::Fatal("Invalid resume offset".into())),
             }
         };
-        job.moved.store(offsets.iter().sum(), Ordering::Relaxed);
+        job.start_progress(offsets.iter().sum());
         job.update(self, |t| {
             t.phase = Phase::Active;
             t.bytes_total = total;
@@ -679,7 +675,7 @@ impl Inner {
 
     fn refresh_direct(&self, conn: &Connection, job: &Job) {
         // Only looked at when progress was just reported.
-        if job.last_emit.lock().unwrap().elapsed() > Duration::from_millis(20) {
+        if job.progress.lock().unwrap().last_emit.elapsed() > Duration::from_millis(20) {
             return;
         }
         let direct = is_direct(conn);
@@ -746,16 +742,21 @@ fn read_file(
     mut offset: u64,
     tx: &mpsc::Sender<Result<Bytes, String>>,
 ) -> Result<(), String> {
+    let file = source.open_checked().map_err(|e| format!("{e:#}"))?;
     while offset < source.size {
         let want = CHUNK.min(usize::try_from(source.size - offset).unwrap_or(CHUNK));
         let mut buf = vec![0u8; want];
-        let n = files::read_at(&source.file, &mut buf, offset)
+        let n = files::read_at(&file, &mut buf, offset)
             .map_err(|e| format!("Could not read {}: {e}", source.name))?;
         if n == 0 {
             return Err(format!("{} changed while it was being sent", source.name));
         }
         buf.truncate(n);
         offset += n as u64;
+        // A guest can commit on receipt of the final byte, before FIN.
+        if offset == source.size {
+            source.check_version(&file).map_err(|e| format!("{e:#}"))?;
+        }
         if tx.blocking_send(Ok(buf.into())).is_err() {
             return Ok(());
         }
@@ -1018,7 +1019,7 @@ impl Inner {
             ));
         }
 
-        job.moved.store(have, Ordering::Relaxed);
+        job.start_progress(have);
         job.update(self, |t| {
             t.phase = Phase::Active;
             t.error = None;
@@ -1035,10 +1036,15 @@ impl Inner {
         }
 
         let (tx, rx) = mpsc::channel::<Vec<Bytes>>(32);
-        let sizes: Vec<_> = offer.files.iter().map(|f| f.size).zip(offsets).collect();
+        let parts: Vec<_> = offer
+            .files
+            .iter()
+            .zip(offsets)
+            .map(|(file, offset)| (file.size, offset, file.mtime))
+            .collect();
         let writer = {
             let dir = dir.clone();
-            tokio::task::spawn_blocking(move || write_files(&dir, &sizes, rx, inbox))
+            tokio::task::spawn_blocking(move || write_files(&dir, &parts, rx, inbox))
         };
         let mut left = missing;
         let read = async {
@@ -1117,12 +1123,12 @@ pub(crate) async fn reply(send: &mut SendStream, msg: &Msg) -> Result<()> {
 /// the sender goes away; what arrived is flushed and counts for the next try.
 fn write_files(
     dir: &Path,
-    files: &[(u64, u64)],
+    files: &[(u64, u64, Option<u64>)],
     mut rx: mpsc::Receiver<Vec<Bytes>>,
     durable: bool,
 ) -> std::io::Result<()> {
     let mut queue = std::collections::VecDeque::<Bytes>::new();
-    for (index, &(size, offset)) in files.iter().enumerate() {
+    for (index, &(size, offset, mtime)) in files.iter().enumerate() {
         let file = File::options()
             .create(true)
             .write(true)
@@ -1153,6 +1159,10 @@ fn write_files(
             left -= part.len() as u64;
         }
         out.flush()?;
+        // A filesystem that cannot represent the sender's date can still save the file.
+        if let Some(time) = mtime.and_then(|s| UNIX_EPOCH.checked_add(Duration::from_secs(s))) {
+            let _ = out.get_ref().set_modified(time);
+        }
         if durable {
             out.get_ref().sync_all()?;
         }
@@ -1164,6 +1174,45 @@ fn write_files(
 mod tests {
     use super::*;
     use crate::engine::tests::{paired_engines, raw_data};
+
+    #[test]
+    fn estimates_exclude_the_resume_offset_and_smooth_short_bursts() {
+        let (a, b) = (100_000, 10_000);
+        let mut sample = Progress::new(a);
+        let start = sample.sample;
+        sample.record(start + Duration::from_millis(250), a + b / 4);
+        assert!(sample.rate.is_none());
+        sample.record(start + Duration::from_secs(1), a + b);
+        assert_eq!(sample.rate, Some(b));
+        sample.record(start + Duration::from_secs(2), a + 5 * b);
+        assert_eq!(sample.rate, Some(2 * b));
+        sample.record(start + Duration::from_secs(12), a + 6 * b);
+        assert_eq!(sample.rate, Some(b / 10));
+    }
+
+    #[test]
+    fn an_in_place_edit_stops_the_stream_before_the_final_chunk() {
+        use std::io::{Seek, SeekFrom};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("video");
+        let mut file = File::create(&path).unwrap();
+        file.set_len(5 * CHUNK as u64).unwrap();
+        let source = Source::open(&path, "video".into()).unwrap();
+        // Hold the reader behind a full channel until after the edit.
+        let (tx, mut rx) = mpsc::channel(1);
+        let reader = std::thread::spawn(move || read_file(&source, 0, &tx));
+        assert_eq!(rx.blocking_recv().unwrap().unwrap().len(), CHUNK);
+        file.seek(SeekFrom::End(-1)).unwrap();
+        file.write_all(&[1]).unwrap();
+        file.set_modified(UNIX_EPOCH + Duration::from_secs(1_000_000_000))
+            .unwrap();
+        let mut delivered = CHUNK;
+        while let Some(bytes) = rx.blocking_recv() {
+            delivered += bytes.unwrap().len();
+        }
+        assert!(reader.join().unwrap().unwrap_err().contains("changed"));
+        assert!(delivered < 5 * CHUNK);
+    }
 
     #[test]
     fn only_done_can_confirm_a_stream_before_sending_its_body() {
