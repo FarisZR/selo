@@ -93,10 +93,12 @@ function devicesKey(devices) {
     return JSON.stringify(devices.map(d => [d.id, d.name, d.kind, d.connected, d.versionNote, d.receives, d.ring]));
 }
 
-function deviceStatus({connected, battery, versionNote, ring}) {
+function deviceStatus({connected, lastSeen, battery, versionNote, ring}) {
     const [percent, charging] = battery ?? [];
     return [
         connected && tr('Connected'),
+        !connected && lastSeen > 0 && tr('Last seen {0}',
+            new Date(lastSeen).toLocaleString(undefined, {dateStyle: 'short', timeStyle: 'short'})),
         battery && tr(charging ? 'Battery {0}%, charging' : 'Battery {0}%', percent),
         ring?.[2],
         versionNote,
@@ -127,17 +129,28 @@ function formatSize(bytes) {
     return `${value.toFixed(1)} ${unit}`;
 }
 
+function formatDuration(seconds) {
+    const minutes = Math.floor(seconds / 60);
+    const pad = n => String(n).padStart(2, '0');
+    const prefix = minutes < 60 ? minutes : `${Math.floor(minutes / 60)}:${pad(minutes % 60)}`;
+    return `${prefix}:${pad(seconds % 60)}`;
+}
+
 function formatTransferSubtitle(t) {
     switch (t.phase) {
     case 'connecting':
         return tr('Connecting to {0}', t.deviceName);
     case 'waiting':
-        return tr('Waiting for {0}', t.deviceName);
+        return tr('Waiting for {0}', t.deviceName) + '\n' + tr('Will resume automatically');
     case 'active': {
         const dir = t.incoming ? tr('From {0}', t.deviceName) : tr('To {0}', t.deviceName);
         if (t.total > 0) {
             const pct = Math.min(100, Math.max(0, Math.round((t.done / t.total) * 100)));
-            return tr('{0} · {1}% of {2}', dir, pct, formatSize(t.total));
+            const progress = tr('{0} · {1}% of {2}', dir, pct, formatSize(t.total));
+            if (t.bytesPerSecond > 0 && t.secondsRemaining > 0)
+                return progress + '\n' + tr('{0}/s · {1} remaining',
+                    formatSize(t.bytesPerSecond), formatDuration(t.secondsRemaining));
+            return progress;
         }
         return dir;
     }
@@ -568,7 +581,7 @@ class SeloWindow extends Adw.ApplicationWindow {
         qrSection.append(this._qrFrame);
 
         const qrHint = new Gtk.Label({
-            label: tr('Scan this code with Selo on the other device.'),
+            label: tr('Scan with Selo on a device you trust. It will join your network and can send files without asking.'),
             wrap: true,
             justify: Gtk.Justification.CENTER,
         });

@@ -254,6 +254,7 @@
   "Keep connections open on Wi-Fi. On mobile data, use push for incoming transfers.": "Wi-Fi では接続を保ちます。モバイルデータでは、プッシュ通知で転送の受信を開始します。",
   "Keep screen on while waiting": "待機中は画面をオンのままにする",
   "Laptop": "ノートパソコン",
+  "Last seen {0}": "最終接続 {0}",
   "Later": "後で",
   "Leave blank for public relays or enter your own HTTPS address.": "公開の中継サーバーを使う場合は空欄にしてください。独自のサーバーを使う場合は HTTPS アドレスを入力してください。",
   "Let someone send files or text without adding them to your devices.": "相手のデバイスを自分のデバイスに追加しなくても、ファイルやテキストを送ってもらえます。",
@@ -609,6 +610,8 @@
   "This disconnects it from all your devices.": "自分のすべてのデバイスとの接続が解除されます。",
   "This disconnects the device from your network and cancels its transfers.": "このデバイスと自分のすべてのデバイスとの接続が解除され、転送はキャンセルされます。",
   "This image is too large for the clipboard. Send it as a file.": "画像が大きすぎてクリップボードに入りません。ファイルとして送信してください。",
+  "This is a one-time transfer code. Switch to Send?": "これは 1 回限りの転送コードです。「送信」に切り替えますか？",
+  "This is a pairing code. Ask for a one-time transfer code to send without pairing.": "これはペアリングコードです。ペアリングせずに送信するには、相手に 1 回限りの転送コードを表示してもらってください。",
   "This notification is no longer available.": "この通知はもうありません。",
   "To change sharing for one device, use its menu in the sidebar.": "1 台のデバイスの共有だけを変更するには、サイドバーでそのデバイスのメニューを使用してください。",
   "To send from Files, install {0} and restart Files.": "「ファイル」から送信するには、{0} をインストールして「ファイル」を再起動してください。",
@@ -680,5 +683,6 @@
   "{0} · Saved to Downloads": "{0} · 「ダウンロード」に保存しました",
   "{0} · {1} doesn’t accept this right now": "{0} · {1} は現在、これを受け付けていません",
   "{0} · {1} of {2}": "{0} · {1} / {2}",
-  "{0} · {1}% of {2}": "{0} · {1}%（{2}）"
+  "{0} · {1}% of {2}": "{0} · {1}%（{2}）",
+  "{0}/s · {1} remaining": "{0}/秒 · 残り {1}"
 }

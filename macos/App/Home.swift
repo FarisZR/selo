@@ -226,7 +226,7 @@ struct DeviceRow: View {
                     Text(device.name).lineLimit(1)
                     HStack(spacing: 4) {
                         Circle().fill(device.connected ? Color.green : Color.secondary).frame(width: 6, height: 6)
-                        Text(device.connected ? localized("Connected") : localized("Offline"))
+                        Text(device.connected ? localized("Connected") : device.lastSeen ?? localized("Offline"))
                         if let battery = device.battery { BatteryLevel(battery: battery) }
                     }.font(.caption).foregroundStyle(.secondary)
                     if !device.versionNote.isEmpty {
@@ -328,8 +328,10 @@ struct Transfers: View {
         List(selection: $selected) {
             if let device = client.selectedDevice {
                 HStack {
-                    Label(device.connected ? localized("Connected") : localized("Send when available"), systemImage: device.icon)
-                        .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Label(device.connected ? localized("Connected") : localized("Send when available"), systemImage: device.icon)
+                        if let lastSeen = device.lastSeen { Text(lastSeen).font(.caption) }
+                    }.foregroundStyle(.secondary)
                     Spacer()
                     Button("Sharing…") { client.panel = .sharing(device) }
                     if device.receives.contains("file") {
@@ -442,6 +444,9 @@ struct TransferRow: View {
                     Text("·")
                     Text(status).foregroundStyle(item.phase == .failed ? Color.red : Color.secondary)
                 }.font(.callout).foregroundStyle(.secondary).lineLimit(item.phase == .failed ? 3 : 1)
+                if let note = item.progressNote {
+                    Text(note).font(.callout).monospacedDigit().foregroundStyle(.secondary)
+                }
                 if item.phase == .active {
                     ProgressView(value: Double(item.bytesDone), total: Double(max(1, item.bytesTotal)))
                 }

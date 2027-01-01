@@ -1,6 +1,7 @@
 const $ = selector => document.querySelector(selector);
 
 let worker, link, clock, notice, cancelTimer, phase, total;
+let startedAt, initialBytes;
 const urls = [];
 const sharing = $('#share-errors');
 let reported = false;
@@ -96,9 +97,26 @@ function showError(message, partial = false) {
     $('#clear').textContent = 'Discard transfer';
 }
 
+function duration(seconds) {
+    const minutes = Math.floor(seconds / 60);
+    const pad = n => String(n).padStart(2, '0');
+    const prefix = minutes < 60 ? minutes : Math.floor(minutes / 60) + ':' + pad(minutes % 60);
+    return prefix + ':' + pad(seconds % 60);
+}
+
 function progress(written) {
     $('progress').value = total ? written / total : 1;
-    $('#detail').textContent = bytes(written) + ' of ' + bytes(total) + ' · Keep this tab open';
+    let detail = bytes(written) + ' of ' + bytes(total);
+    if (phase === 'waiting') {
+        detail += ' · Will resume automatically';
+    } else if (phase === 'progress' && written > initialBytes && written < total) {
+        const elapsed = (performance.now() - startedAt) / 1000;
+        if (elapsed >= 1) {
+            const rate = (written - initialBytes) / elapsed;
+            detail += ' · ' + bytes(rate) + '/s · ' + duration(Math.ceil((total - written) / rate)) + ' remaining';
+        }
+    }
+    $('#detail').textContent = detail + ' · Keep this tab open';
 }
 
 function filename(path) {
@@ -143,6 +161,10 @@ function update({ data }) {
         case 'receiving':
         case 'waiting':
             hideCode();
+            if (phase === 'receiving') {
+                startedAt = performance.now();
+                initialBytes = data.written;
+            }
             back.textContent = 'View transfer';
             total = data.files.reduce((n, f) => n + f.size, 0);
             $('#title').textContent = phase === 'waiting' ? 'Waiting for sender' :

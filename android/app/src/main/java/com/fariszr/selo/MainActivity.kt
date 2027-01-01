@@ -127,6 +127,10 @@ class MainActivity : ComponentActivity() {
                     PairingScreen(
                         core = core,
                         activity = this@MainActivity,
+                        onOneTime = { link ->
+                            receiveLink = link
+                            showPairing = false
+                        },
                         onPairedDone = { device ->
                             val wasFirst = devices.size <= 1
                             showPairing = false
@@ -145,7 +149,11 @@ class MainActivity : ComponentActivity() {
                     val missingItems = setupState.missingItems(features)
                     MainScreen(
                         receiveLink = receiveLink,
-                        onLinkHandled = { receiveLink = null },
+                        pendingShare = pendingShare,
+                        onLinkHandled = {
+                            receiveLink = null
+                            pendingShare = null
+                        },
                         shortcutDeviceId = pendingShortcutDeviceId,
                         onShortcutHandled = { pendingShortcutDeviceId = null },
                         devices = devices,

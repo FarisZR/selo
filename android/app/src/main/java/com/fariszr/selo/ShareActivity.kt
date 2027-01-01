@@ -186,13 +186,17 @@ class ShareActivity : ComponentActivity() {
             }
             else -> return null
         }
+        val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)
+        primaryShareText(intent.action, intent.type, text, hasStream = rawUris.isNotEmpty())?.let {
+            return incomingShare(emptyList(), it)
+        }
         intent.clipData?.let { clip ->
             for (i in 0 until clip.itemCount) {
                 clip.getItemAt(i).uri?.let(rawUris::add)
             }
         }
 
-        return incomingShare(rawUris, intent.getStringExtra(Intent.EXTRA_TEXT))
+        return incomingShare(rawUris, text?.toString())
     }
 }
 

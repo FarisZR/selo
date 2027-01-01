@@ -254,6 +254,7 @@
   "Keep connections open on Wi-Fi. On mobile data, use push for incoming transfers.": "वाई-फ़ाई पर कनेक्शन बनाए रखें। मोबाइल डेटा पर, आने वाले ट्रांसफ़र की जानकारी पुश सूचना से मिलेगी।",
   "Keep screen on while waiting": "इंतज़ार करते समय स्क्रीन चालू रखें",
   "Laptop": "लैपटॉप",
+  "Last seen {0}": "पिछली बार ऑनलाइन {0}",
   "Later": "बाद में",
   "Leave blank for public relays or enter your own HTTPS address.": "सार्वजनिक रिले सर्वर के लिए इसे खाली छोड़ें या अपना HTTPS पता डालें।",
   "Let someone send files or text without adding them to your devices.": "किसी से फ़ाइलें या टेक्स्ट पाएँ, उनके डिवाइस को अपने डिवाइस में जोड़े बिना।",
@@ -609,6 +610,8 @@
   "This disconnects it from all your devices.": "इसका कनेक्शन आपके सभी डिवाइस से टूट जाएगा।",
   "This disconnects the device from your network and cancels its transfers.": "डिवाइस का कनेक्शन आपके सभी डिवाइस से टूट जाएगा और इसके ट्रांसफ़र रद्द हो जाएँगे।",
   "This image is too large for the clipboard. Send it as a file.": "यह इमेज क्लिपबोर्ड के लिए बहुत बड़ी है। इसे फ़ाइल के तौर पर भेजें।",
+  "This is a one-time transfer code. Switch to Send?": "यह एक बार के ट्रांसफ़र का कोड है। क्या आप “भेजें” पर जाना चाहते हैं?",
+  "This is a pairing code. Ask for a one-time transfer code to send without pairing.": "यह पेयरिंग कोड है। पेयर किए बिना भेजने के लिए एक बार के ट्रांसफ़र का कोड माँगें।",
   "This notification is no longer available.": "यह सूचना अब मौजूद नहीं है।",
   "To change sharing for one device, use its menu in the sidebar.": "सिर्फ़ एक डिवाइस के लिए शेयर करने की सेटिंग बदलने के लिए, साइडबार में उस डिवाइस का मेन्यू खोलें।",
   "To send from Files, install {0} and restart Files.": "“फ़ाइलें” ऐप से भेजने के लिए, {0} इंस्टॉल करें और “फ़ाइलें” ऐप फिर से शुरू करें।",
@@ -680,5 +683,6 @@
   "{0} · Saved to Downloads": "{0} · डाउनलोड में सेव किया गया",
   "{0} · {1} doesn’t accept this right now": "{0} · {1} अभी इसे स्वीकार नहीं करता",
   "{0} · {1} of {2}": "{0} · {2} में से {1}",
-  "{0} · {1}% of {2}": "{0} · {2} का {1}%"
+  "{0} · {1}% of {2}": "{0} · {2} का {1}%",
+  "{0}/s · {1} remaining": "{0}/सेकंड · {1} बाकी"
 }

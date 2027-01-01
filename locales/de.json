@@ -254,6 +254,7 @@
   "Keep connections open on Wi-Fi. On mobile data, use push for incoming transfers.": "Im WLAN verbunden bleiben. Im Mobilfunknetz kündigen Push-Nachrichten eingehende Übertragungen an.",
   "Keep screen on while waiting": "Bildschirm beim Warten eingeschaltet lassen",
   "Laptop": "Laptop",
+  "Last seen {0}": "Zuletzt online {0}",
   "Later": "Später",
   "Leave blank for public relays or enter your own HTTPS address.": "Für öffentliche Relay-Server leer lassen oder eine eigene HTTPS-Adresse eingeben.",
   "Let someone send files or text without adding them to your devices.": "Andere können Ihnen Dateien oder Text senden, ohne dass deren Gerät zu Ihren Geräten hinzugefügt wird.",
@@ -609,6 +610,8 @@
   "This disconnects it from all your devices.": "Dadurch wird es von allen Ihren Geräten getrennt.",
   "This disconnects the device from your network and cancels its transfers.": "Das Gerät wird von allen Ihren Geräten getrennt. Seine Übertragungen werden abgebrochen.",
   "This image is too large for the clipboard. Send it as a file.": "Dieses Bild ist für die Zwischenablage zu groß. Senden Sie es als Datei.",
+  "This is a one-time transfer code. Switch to Send?": "Das ist ein Code für eine einmalige Übertragung. Zu „Senden“ wechseln?",
+  "This is a pairing code. Ask for a one-time transfer code to send without pairing.": "Das ist ein Kopplungscode. Fragen Sie nach einem Einmalcode, um ohne Kopplung zu senden.",
   "This notification is no longer available.": "Diese Benachrichtigung ist nicht mehr verfügbar.",
   "To change sharing for one device, use its menu in the sidebar.": "Um die Freigabe für ein einzelnes Gerät zu ändern, öffnen Sie dessen Menü in der Seitenleiste.",
   "To send from Files, install {0} and restart Files.": "Um aus „Dateien“ zu senden, installieren Sie {0} und starten Sie „Dateien“ neu.",
@@ -680,5 +683,6 @@
   "{0} · Saved to Downloads": "{0} · In „Downloads“ gespeichert",
   "{0} · {1} doesn’t accept this right now": "{0} · {1} nimmt das gerade nicht an",
   "{0} · {1} of {2}": "{0} · {1} von {2}",
-  "{0} · {1}% of {2}": "{0} · {1} % von {2}"
+  "{0} · {1}% of {2}": "{0} · {1} % von {2}",
+  "{0}/s · {1} remaining": "{0}/s · noch {1}"
 }

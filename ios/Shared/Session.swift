@@ -104,11 +104,8 @@ actor Session {
             for file in opened { close(file.fd) }
             throw error
         }
-        // Rust takes every descriptor, even on error. Keep a durable copy
-        // of any unfinished send before releasing the document provider.
-        let id = try engine.sendOnce(code: link, files: opened, text: text)
-        if !opened.isEmpty { engine.park() }
-        return id
+        // Rust takes every descriptor and saves the files before returning.
+        return try engine.sendOnce(code: link, files: opened, text: text)
     }
 
     func sendImport(_ box: Outbox, devices: [String]) throws -> [String] {

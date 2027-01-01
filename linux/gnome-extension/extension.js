@@ -75,7 +75,7 @@ function isActivePhase(phase) {
 }
 
 function devicesKey(devices) {
-    return JSON.stringify(devices.map(d => [d.id, d.name, d.kind, d.connected, d.takesFiles, d.canRing, d.ring]));
+    return JSON.stringify(devices.map(d => [d.id, d.name, d.kind, d.connected, d.lastSeen, d.takesFiles, d.canRing, d.ring]));
 }
 
 function unpackTransfer(variant) {
@@ -89,6 +89,8 @@ function unpackTransfer(variant) {
         title: dict.title ?? '',
         done: Number(dict.done ?? 0),
         total: Number(dict.total ?? 0),
+        bytesPerSecond: Number(dict['bytes-per-second'] ?? 0),
+        secondsRemaining: Number(dict['seconds-remaining'] ?? 0),
     };
 }
 
@@ -119,6 +121,18 @@ function formatTransferMeta(t) {
     return dir;
 }
 
+function transferDetail(t) {
+    if (t.phase === 'waiting')
+        return tr('Will resume automatically');
+    if (t.phase !== 'active' || !t.bytesPerSecond || !t.secondsRemaining)
+        return '';
+    const minutes = Math.floor(t.secondsRemaining / 60);
+    const pad = n => String(n).padStart(2, '0');
+    const prefix = minutes < 60 ? minutes : `${Math.floor(minutes / 60)}:${pad(minutes % 60)}`;
+    return tr('{0}/s · {1} remaining', GLib.format_size(t.bytesPerSecond),
+        `${prefix}:${pad(t.secondsRemaining % 60)}`);
+}
+
 const SeloTransferItem = GObject.registerClass(
 class SeloTransferItem extends PopupMenu.PopupBaseMenuItem {
     _init(transfer, onCancel) {
@@ -145,6 +159,10 @@ class SeloTransferItem extends PopupMenu.PopupBaseMenuItem {
             x_align: Clutter.ActorAlign.START,
             style_class: 'selo-transfer-meta',
         });
+        this._detailLabel = new St.Label({
+            x_align: Clutter.ActorAlign.START,
+            style_class: 'selo-transfer-meta',
+        });
 
         this._track = new St.Bin({
             style_class: 'selo-progress-track',
@@ -161,6 +179,7 @@ class SeloTransferItem extends PopupMenu.PopupBaseMenuItem {
 
         box.add_child(this._titleLabel);
         box.add_child(this._metaLabel);
+        box.add_child(this._detailLabel);
         box.add_child(this._track);
         this.add_child(box);
 
@@ -188,6 +207,8 @@ class SeloTransferItem extends PopupMenu.PopupBaseMenuItem {
     update(transfer) {
         this._titleLabel.text = transfer.title || tr('Transfer');
         this._metaLabel.text = formatTransferMeta(transfer);
+        this._detailLabel.text = transferDetail(transfer);
+        this._detailLabel.visible = Boolean(this._detailLabel.text);
 
         const showBar = transfer.phase === 'active' && transfer.total > 0;
         this._track.visible = showBar;
@@ -305,7 +326,7 @@ class SeloQuickToggle extends QuickSettings.QuickMenuToggle {
         for (const {device, item, icon, level} of this._connectedRows) {
             const battery = batteries[device.id];
             icon.visible = level.visible = Boolean(battery);
-            const status = [device.name, device.connected && tr('Connected'), device.ring?.[2]].filter(Boolean);
+            const status = [device.name, device.connected && tr('Connected'), device.lastSeen, device.ring?.[2]].filter(Boolean);
             if (battery) {
                 const [percent, charging] = battery;
                 icon.icon_name = batteryIconName(percent, charging);
@@ -360,6 +381,14 @@ class SeloQuickToggle extends QuickSettings.QuickMenuToggle {
                 deviceIconName(device.kind)
             );
             item.label.x_expand = true;
+            if (device.lastSeen) {
+                const labels = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL, x_expand: true});
+                item.replace_child(item.label, labels);
+                labels.add_child(item.label);
+                labels.add_child(new St.Label({text: device.lastSeen, style_class: 'selo-device-status'}));
+                item.label_actor = null;
+                item.accessible_name = `${device.name}, ${device.lastSeen}`;
+            }
             const [ringing, , ringNote] = device.ring ?? [];
             if (ringNote || device.connected) {
                 const status = new St.Label({
@@ -476,6 +505,7 @@ class SeloIndicator extends QuickSettings.SystemIndicator {
 export default class SeloExtension extends Extension {
     enable() {
         this._devices = [];
+        this._lastSeen = {};
         this._rings = {};
         this._transfers = new Map();
         this._daemonOwner = null;
@@ -544,6 +574,7 @@ export default class SeloExtension extends Extension {
         }
 
         this._devices = null;
+        this._lastSeen = null;
         this._rings = null;
         this._transfers = null;
     }
@@ -618,6 +649,7 @@ export default class SeloExtension extends Extension {
     _onDaemonVanished() {
         this._disconnectDaemon();
         this._devices = [];
+        this._lastSeen = {};
         this._takesText = false;
         this._takesImages = false;
         this._rings = {};
@@ -951,6 +983,15 @@ export default class SeloExtension extends Extension {
             }
         );
         this._callDaemon(
+            'DeviceLastSeen',
+            null,
+            new GLib.VariantType('(a{st})'),
+            reply => {
+                [this._lastSeen] = reply.deepUnpack();
+                this._syncDevices();
+            }
+        );
+        this._callDaemon(
             'DeviceBatteries',
             null,
             new GLib.VariantType('(a{s(yb)})'),
@@ -1002,7 +1043,13 @@ export default class SeloExtension extends Extension {
 
     _syncDevices() {
         this._indicator?.toggle?.updateDevices(
-            this._devices.map(d => ({...d, ring: this._rings[d.id]})),
+            this._devices.map(d => ({
+                ...d,
+                ring: this._rings[d.id],
+                lastSeen: !d.connected && this._lastSeen[d.id] > 0
+                    ? tr('Last seen {0}', new Date(this._lastSeen[d.id]).toLocaleString(undefined,
+                        {dateStyle: 'short', timeStyle: 'short'})) : '',
+            })),
             this._takesText || this._takesImages
         );
     }

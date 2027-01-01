@@ -254,6 +254,7 @@
   "Keep connections open on Wi-Fi. On mobile data, use push for incoming transfers.": "Wi-Fi에서는 연결을 유지합니다. 모바일 데이터에서는 푸시 알림으로 받을 전송을 알려 줍니다.",
   "Keep screen on while waiting": "기다리는 동안 화면 켜 두기",
   "Laptop": "노트북",
+  "Last seen {0}": "마지막 연결 {0}",
   "Later": "나중에",
   "Leave blank for public relays or enter your own HTTPS address.": "공용 중계 서버를 사용하려면 비워 두고, 직접 운영하는 서버를 사용하려면 HTTPS 주소를 입력하세요.",
   "Let someone send files or text without adding them to your devices.": "상대방의 기기를 내 기기에 추가하지 않고도 파일이나 텍스트를 받을 수 있습니다.",
@@ -609,6 +610,8 @@
   "This disconnects it from all your devices.": "내 모든 기기와의 연결이 해제됩니다.",
   "This disconnects the device from your network and cancels its transfers.": "이 기기와 내 모든 기기의 연결이 해제되고 이 기기의 전송이 취소됩니다.",
   "This image is too large for the clipboard. Send it as a file.": "이미지가 너무 커서 클립보드에 넣을 수 없습니다. 파일로 보내세요.",
+  "This is a one-time transfer code. Switch to Send?": "일회성 전송 코드입니다. ‘보내기’로 전환할까요?",
+  "This is a pairing code. Ask for a one-time transfer code to send without pairing.": "페어링 코드입니다. 페어링하지 않고 보내려면 상대방에게 일회성 전송 코드를 요청하세요.",
   "This notification is no longer available.": "이 알림은 더 이상 없습니다.",
   "To change sharing for one device, use its menu in the sidebar.": "한 기기의 공유 설정만 바꾸려면 사이드바에서 그 기기의 메뉴를 사용하세요.",
   "To send from Files, install {0} and restart Files.": "파일 앱에서 보내려면 {0} 패키지를 설치하고 파일 앱을 다시 시작하세요.",
@@ -680,5 +683,6 @@
   "{0} · Saved to Downloads": "{0} · 다운로드 폴더에 저장됨",
   "{0} · {1} doesn’t accept this right now": "{0} · 지금은 {1}에서 이 항목을 받지 않습니다",
   "{0} · {1} of {2}": "{0} · {1} / {2}",
-  "{0} · {1}% of {2}": "{0} · {2} 중 {1}%"
+  "{0} · {1}% of {2}": "{0} · {2} 중 {1}%",
+  "{0}/s · {1} remaining": "{0}/초 · {1} 남음"
 }

@@ -73,6 +73,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.fariszr.selo.R
+import com.fariszr.selo.SharedItems
 import com.fariszr.selo.Shortcuts
 import com.fariszr.selo.engine.Device
 import com.fariszr.selo.engine.Features
@@ -82,12 +83,15 @@ import com.fariszr.selo.engine.Transfer
 import com.fariszr.selo.heading
 import com.fariszr.selo.isFinal
 import com.fariszr.selo.seloCore
+import java.text.DateFormat
+import java.util.Date
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun MainScreen(
+internal fun MainScreen(
     receiveLink: String?,
+    pendingShare: SharedItems?,
     onLinkHandled: () -> Unit,
     shortcutDeviceId: String?,
     onShortcutHandled: () -> Unit,
@@ -143,6 +147,7 @@ fun MainScreen(
     var appTargetId by rememberSaveable { mutableStateOf<String?>(null) }
     var sharingTargetId by remember { mutableStateOf<String?>(null) }
     var removeTarget by remember { mutableStateOf<Device?>(null) }
+    var receivedFiles by remember { mutableStateOf<Transfer?>(null) }
 
     @Composable
     fun Actions() {
@@ -224,6 +229,7 @@ fun MainScreen(
         if (once) {
             OneTimeTab(
                 initialLink = receiveLink,
+                initialItems = pendingShare,
                 onLinkHandled = onLinkHandled,
                 transfers = transfers,
                 modifier = Modifier.padding(innerPadding),
@@ -300,7 +306,7 @@ fun MainScreen(
                     TransferRow(
                         transfer = transfer,
                         shape = segmentedItemShape(index, transfers.size),
-                        onClick = { openReceivedTransfer(context, transfer) },
+                        onClick = { openReceivedTransfer(context, transfer) { receivedFiles = transfer } },
                         onCancel = { onCancelTransfer(transfer) },
                     )
                     if (index < transfers.lastIndex) Spacer(Modifier.height(2.dp))
@@ -328,6 +334,10 @@ fun MainScreen(
                 }
             }
         }
+    }
+
+    receivedFiles?.let { transfer ->
+        ReceivedFilesDialog(transfer, onClose = { receivedFiles = null })
     }
 
     sendTextTarget?.let { target ->
@@ -668,6 +678,17 @@ internal fun DeviceTile(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary,
                     )
+                } else {
+                    device.lastSeenMs?.let { millis ->
+                        val seen = remember(millis) {
+                            DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(millis.toLong()))
+                        }
+                        Text(
+                            text = stringResource(R.string.last_seen, seen),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
                 device.media?.let { media ->
                     Text(
@@ -896,7 +917,7 @@ private fun TransferRow(
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
-                        maxLines = 2,
+                        maxLines = if (transfer.phase.isFinal()) 2 else Int.MAX_VALUE,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }

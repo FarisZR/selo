@@ -82,8 +82,14 @@
                             <Button DockPanel.Dock="Right" Content="{local:Translate 'Send to all'}" Click="SendAll" x:Name="AllButton" Margin="0,0,8,0"/>
                             <TextBlock Text="{local:Translate 'Paired devices'}" TextWrapping="Wrap" Style="{StaticResource Section}" VerticalAlignment="Center" Margin="0"/>
                         </DockPanel>
-                        <TextBlock x:Name="NoDevices" Style="{StaticResource Hint}"
-                            Text="{local:Translate 'Pair your phone or computer to send files and share your clipboard. Only pair devices you trust.'}"/>
+                        <StackPanel x:Name="NoDevices">
+                            <TextBlock Style="{StaticResource Hint}"
+                                Text="{local:Translate 'Pair your phone or computer to send files and share your clipboard. Only pair devices you trust.'}"/>
+                            <CheckBox x:Name="SetupStartup" Click="SaveStartup" Margin="0,6,0,0">
+                                <TextBlock TextWrapping="Wrap" Text="{local:Translate 'Start in the system tray when I sign in'}"/>
+                            </CheckBox>
+                            <TextBlock Style="{StaticResource Hint}" Text="{local:Translate 'Closing the window keeps Selo in the system tray to receive files. Choose Quit Selo to stop it.'}"/>
+                        </StackPanel>
                         <ItemsControl x:Name="DeviceList">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>

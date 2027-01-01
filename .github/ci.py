@@ -20,7 +20,7 @@ def checks(paths, full=False):
 
     ios = []
     if changed("ios/Tests/", "ios/test.sh", "ios/native.sh", "ios/Shared/Events.swift",
-               "ios/Shared/Session.swift", "ios/Shared/History.swift", "ios/Shared/Outbox.swift"):
+               "ios/Shared/Session.swift", "ios/Shared/History.swift", "ios/Shared/Status.swift", "ios/Shared/Outbox.swift"):
         ios.append("ubuntu-latest")
     if translations or changed("ios/App/", "ios/Share/", "ios/Shared/", "ios/project.yml", "ios/Selo.entitlements",
                "ios/native.sh", "ios/simulator.sh"):
@@ -49,7 +49,7 @@ def checks(paths, full=False):
         "lint": " ".join(f"-p {crate}" for crate in lint),
         "desktop": desktop,
         "fmt": changed("rustfmt.toml", "crates/") or engine or native,
-        "mac": translations or changed("macos/"),
+        "mac": translations or changed("macos/", "ios/Shared/Status.swift"),
         "ios": ios or None,
         "apple": changed("ios/package.sh", "ios/sideload.yml", "ios/project.yml", "macos/package.sh",
                          "ios/App/Crash", "ios/Tests/CheckCrashes.swift", "ios/Tests/check-symbols.sh",

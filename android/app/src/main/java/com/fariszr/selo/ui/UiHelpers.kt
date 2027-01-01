@@ -41,12 +41,14 @@ internal fun transferSubtitle(context: Context, transfer: Transfer): String {
     val peer = if (transfer.incoming) context.getString(R.string.from_device, transfer.deviceName) else context.getString(R.string.to_device, transfer.deviceName)
     return when (transfer.phase) {
         Phase.CONNECTING -> context.getString(R.string.peer_connecting, peer)
-        Phase.WAITING -> context.getString(R.string.waiting_for, transfer.deviceName)
+        Phase.WAITING -> context.getString(R.string.waiting_for, transfer.deviceName) +
+            "\n" + context.getString(R.string.will_resume_automatically)
         Phase.ACTIVE -> {
             if (transfer.bytesTotal > 0uL) {
                 val done = Notifications.formatBytes(context, transfer.bytesDone)
                 val total = Notifications.formatBytes(context, transfer.bytesTotal)
-                context.getString(R.string.transfer_progress, peer, done, total)
+                val progress = context.getString(R.string.transfer_progress, peer, done, total)
+                Notifications.estimate(context, transfer)?.let { "$progress\n$it" } ?: progress
             } else {
                 peer
             }
@@ -64,7 +66,7 @@ internal fun transferSubtitle(context: Context, transfer: Transfer): String {
     }
 }
 
-internal fun openReceivedTransfer(context: Context, transfer: Transfer) {
+internal fun openReceivedTransfer(context: Context, transfer: Transfer, browse: () -> Unit) {
     if (!transfer.incoming || transfer.phase != Phase.DONE) return
     val text = transfer.text
     if (text != null && transfer.saved.isEmpty()) {
@@ -80,8 +82,16 @@ internal fun openReceivedTransfer(context: Context, transfer: Transfer) {
         }
         return
     }
-    val file = transfer.saved.firstOrNull()?.let(::File)?.takeIf { it.isFile } ?: return
-    val uri = runCatching { Notifications.fileUri(context, file) }.getOrNull() ?: return
+    val single = transfer.saved.singleOrNull()?.let(::File)
+    if (single == null || single.isDirectory) browse() else openReceivedFile(context, single)
+}
+
+internal fun openReceivedFile(context: Context, file: File) {
+    val uri = runCatching { if (file.isFile) Notifications.fileUri(context, file) else null }.getOrNull()
+    if (uri == null) {
+        Toast.makeText(context, R.string.could_not_read_this_file, Toast.LENGTH_SHORT).show()
+        return
+    }
     val mime = Notifications.mimeTypeFor(file)
     val intent = Intent(Intent.ACTION_VIEW).apply {
         setDataAndType(uri, mime)

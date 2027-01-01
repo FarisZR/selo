@@ -254,6 +254,7 @@
   "Keep connections open on Wi-Fi. On mobile data, use push for incoming transfers.": "إبقاء الاتصال مفتوحًا عبر Wi-Fi. عند استخدام بيانات الهاتف، يُعلمك إشعار فوري بعمليات النقل الواردة.",
   "Keep screen on while waiting": "إبقاء الشاشة مضاءة أثناء الانتظار",
   "Laptop": "كمبيوتر محمول",
+  "Last seen {0}": "آخر اتصال {0}",
   "Later": "لاحقًا",
   "Leave blank for public relays or enter your own HTTPS address.": "اترك الحقل فارغًا لاستخدام خوادم الترحيل العامة أو أدخِل عنوان HTTPS الخاص بك.",
   "Let someone send files or text without adding them to your devices.": "اسمح لشخص بإرسال ملفات أو نصوص إليك دون إضافة جهازه إلى أجهزتك.",
@@ -609,6 +610,8 @@
   "This disconnects it from all your devices.": "سيؤدي ذلك إلى إلغاء إقرانه بجميع أجهزتك.",
   "This disconnects the device from your network and cancels its transfers.": "سيؤدي ذلك إلى إلغاء إقران الجهاز وإلغاء عمليات النقل الخاصة به.",
   "This image is too large for the clipboard. Send it as a file.": "هذه الصورة أكبر من أن تُنسخ إلى الحافظة. أرسلها كملف.",
+  "This is a one-time transfer code. Switch to Send?": "هذا رمز نقل لمرة واحدة. هل تريد الانتقال إلى «إرسال»؟",
+  "This is a pairing code. Ask for a one-time transfer code to send without pairing.": "هذا رمز اقتران. للإرسال دون إقران، اطلب رمز نقل لمرة واحدة.",
   "This notification is no longer available.": "لم يعد هذا الإشعار متاحًا.",
   "To change sharing for one device, use its menu in the sidebar.": "لتغيير إعدادات المشاركة لجهاز واحد، افتح قائمته في الشريط الجانبي.",
   "To send from Files, install {0} and restart Files.": "للإرسال من تطبيق «الملفات»، ثبّت {0} وأعد تشغيل «الملفات».",
@@ -680,5 +683,6 @@
   "{0} · Saved to Downloads": "{0} · تم الحفظ في «التنزيلات»",
   "{0} · {1} doesn’t accept this right now": "{0} · لا يستقبل {1} هذا المحتوى حاليًا",
   "{0} · {1} of {2}": "{0} · {1} من {2}",
-  "{0} · {1}% of {2}": "{0} · {1}٪ من {2}"
+  "{0} · {1}% of {2}": "{0} · {1}٪ من {2}",
+  "{0}/s · {1} remaining": "{0}/ث · الوقت المتبقي {1}"
 }

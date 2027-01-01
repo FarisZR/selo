@@ -12,7 +12,7 @@ struct OneTimeView: View {
     @State private var link: String
     @State private var choosing = false
     @State private var scanning = false
-    @State private var scanned: String?
+    @State private var pairingCode = false
     @State private var entering = false
     @State private var sending = false
 
@@ -112,12 +112,9 @@ struct OneTimeView: View {
             Button("Send") { send(link) }.disabled(link.isEmpty)
             Button("Cancel", role: .cancel) { link = "" }
         }
-        .scanLink($scanning, prefix: "selo://receive/", paste: { entering = true }) { scanned = $0 }
-        .onChange(of: scanning) {
-            if !scanning, let value = scanned {
-                scanned = nil
-                send(value)
-            }
+        .scanLink($scanning, paste: { entering = true }, accept: send)
+        .alert("This is a pairing code. Ask for a one-time transfer code to send without pairing.", isPresented: $pairingCode) {
+            Button("OK") {}
         }
     }
 
@@ -138,13 +135,18 @@ struct OneTimeView: View {
 
     private func send(_ value: String) {
         guard hasContent, !sending else { return }
+        let code = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !code.hasPrefix("selo://pair/") else {
+            link = ""
+            pairingCode = true
+            return
+        }
         sending = true
         client.importing = true
         Task {
             defer { sending = false; client.importing = false }
             do {
-                let id = try await client.session.sendOnce(link: value.trimmingCharacters(in: .whitespacesAndNewlines),
-                                                           files: files, text: files.isEmpty ? text : nil)
+                let id = try await client.session.sendOnce(link: code, files: files, text: files.isEmpty ? text : nil)
                 Storage.scheduleRetry()
                 dismiss()
                 if client.ready {

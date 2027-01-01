@@ -113,7 +113,7 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
     func transfer(_ item: Transfer) {
         switch item.phase {
         case .waiting where !item.incoming:
-            post(item.id, localized("Waiting for {0}", item.deviceName), item.title)
+            post(item.id, localized("Waiting for {0}", item.deviceName), item.title + " · " + localized("Will resume automatically"))
         case .failed:
             post(item.id, localized("Transfer failed"), item.error ?? item.title)
         case .done where item.incoming:

@@ -5,7 +5,8 @@ private extension Transfer {
     var cli: CliTransfer {
         CliTransfer(id: id, deviceId: deviceId, deviceName: deviceName, incoming: incoming,
                     phase: phase.rawValue, bytesDone: bytesDone, bytesTotal: bytesTotal,
-                    title: text == nil ? title : "Text", error: error ?? "", text: text)
+                    title: text == nil ? title : "Text", error: error ?? "", text: text,
+                    bytesPerSecond: bytesPerSecond, secondsRemaining: secondsRemaining)
     }
 }
 
@@ -90,7 +91,8 @@ final class CLI: CliClient, @unchecked Sendable {
             CliDevice(id: $0.id, name: $0.name, kind: $0.kind.rawValue, connected: $0.connected, versionNote: $0.versionNote,
                       receives: $0.receives,
                       battery: $0.battery.map { CliBattery(percent: $0.percent, charging: $0.charging) },
-                      ring: $0.ring.map { CliRing(on: $0.on, failed: $0.failed, note: $0.note) })
+                      ring: $0.ring.map { CliRing(on: $0.on, failed: $0.failed, note: $0.note) },
+                      lastSeenMs: $0.lastSeenMs)
         }
     }
 
