@@ -583,6 +583,11 @@ impl Engine {
             .collect()
     }
 
+    /// Gives up access to files that could not be queued.
+    pub fn release_unused(&self, sources: &[Source]) {
+        self.inner.release_unused(sources);
+    }
+
     /// Folder for data that must be copied before it can be sent.
     pub fn spool_dir(&self) -> PathBuf {
         spool_dir(&self.inner.config.data_dir)
@@ -2138,11 +2143,7 @@ impl Inner {
                 } else {
                     f.path.clone()
                 };
-                let source = Source::open(&path, f.name.clone())?;
-                if let Some(version) = &f.version {
-                    version.check(&source.version, &f.name)?;
-                }
-                Ok(source)
+                Source::resume(path, f.name.clone(), f.version.clone())
             })
             .collect();
         let job = match sources {

@@ -35,7 +35,7 @@ pub use continuity::{
 };
 pub use data::{DataBody, ReceivedData};
 pub use engine::{Engine, needs_sync, queued_for_anyone, wake_is_ready_notice};
-pub use files::{Source, spool};
+pub use files::{Platform, Source, set_platform, spool};
 pub use iroh::{EndpointId, RelayUrl};
 pub use proto::{
     Battery, CallAlert, CallPhase, Clipboard, DeviceKind, Features, Media, MediaAction,

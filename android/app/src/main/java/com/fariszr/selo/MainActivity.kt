@@ -9,7 +9,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LoadingIndicator
@@ -104,7 +103,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val filePicker = rememberLauncherForActivityResult(
-                    ActivityResultContracts.GetMultipleContents(),
+                    PickFiles(),
                 ) { uris ->
                     val target = pickTargetDevice
                     pickTargetDevice = null
@@ -170,7 +169,7 @@ class MainActivity : ComponentActivity() {
                         },
                         onDeviceClick = { device ->
                             pickTargetDevice = device
-                            filePicker.launch("*/*")
+                            filePicker.launch(arrayOf("*/*"))
                         },
                         onSendText = { device, text -> send(SharedItems(text = text), device) },
                         onSendClipboard = { device ->

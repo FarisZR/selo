@@ -23,7 +23,7 @@ use tracing::{debug, info};
 use crate::{
     Direction, Event, Phase, Source, Transfer,
     engine::{Inner, NotPaired, is_not_paired, spool_dir},
-    files,
+    files::{self, FileVersion},
     proto::{self, Data, Msg, Offer, OfferFile, RESET_CANCELLED, content},
     store::{FailedSend, Queued, QueuedFile},
 };
@@ -519,6 +519,21 @@ impl Inner {
         let _guard = self.spool.lock().unwrap();
         let sources = std::mem::take(&mut *job.sources.lock().unwrap());
         self.remove_spooled(sources.iter().filter_map(Source::stored), &job.id);
+        self.release_unused(&sources);
+    }
+
+    /// Gives up access to originals that no transfer still needs.
+    pub(crate) fn release_unused(&self, sources: &[Source]) {
+        let jobs = self.jobs.lock().unwrap().clone();
+        for path in sources.iter().filter_map(|s| s.path.as_deref()) {
+            let needed = jobs.iter().any(|job| {
+                let sources = job.sources.lock().unwrap();
+                sources.iter().any(|s| s.path.as_deref() == Some(path))
+            });
+            if !needed {
+                files::release(path);
+            }
+        }
     }
 
     /// Deletes copies that no other recipient still needs.
@@ -796,6 +811,12 @@ fn read_file(
     tx: &mpsc::Sender<Result<Bytes, String>>,
 ) -> Result<(), String> {
     let file = source.open_checked().map_err(|e| format!("{e:#}"))?;
+    let version = || {
+        file.metadata()
+            .map(|meta| FileVersion::of(&meta))
+            .map_err(|e| format!("Could not read {}: {e}", source.name))
+    };
+    let opened = version()?;
     while offset < source.size {
         let want = CHUNK.min(usize::try_from(source.size - offset).unwrap_or(CHUNK));
         let mut buf = vec![0u8; want];
@@ -808,7 +829,9 @@ fn read_file(
         offset += n as u64;
         // A guest can commit on receipt of the final byte, before FIN.
         if offset == source.size {
-            source.check_version(&file).map_err(|e| format!("{e:#}"))?;
+            opened
+                .check(&version()?, &source.name)
+                .map_err(|e| format!("{e:#}"))?;
         }
         if tx.blocking_send(Ok(buf.into())).is_err() {
             return Ok(());

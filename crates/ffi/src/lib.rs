@@ -160,6 +160,53 @@ pub struct Transfer {
 pub struct OpenFile {
     pub fd: i32,
     pub name: String,
+    /// Its `content://` address, if `Files` can open that again after a restart.
+    #[uniffi(default = None)]
+    pub uri: Option<String>,
+    /// The date that the provider of `uri` shows for it.
+    #[uniffi(default = None)]
+    pub modified_ms: Option<u64>,
+}
+
+#[cfg(unix)]
+impl OpenFile {
+    fn modified(&self) -> Option<std::time::SystemTime> {
+        std::time::UNIX_EPOCH.checked_add(std::time::Duration::from_millis(self.modified_ms?))
+    }
+}
+
+/// Opens files again by their `content://` address.
+#[uniffi::export(with_foreign)]
+pub trait Files: Send + Sync {
+    /// Gives nothing if the file is gone.
+    fn open(&self, uri: String) -> Option<OpenFile>;
+    /// No unfinished transfer needs this address any more.
+    fn release(&self, uri: String);
+}
+
+/// Call once, before starting the engine.
+#[cfg(unix)]
+#[uniffi::export]
+pub fn set_files(files: Arc<dyn Files>) {
+    struct Opener(Arc<dyn Files>);
+    impl engine::Platform for Opener {
+        fn open(&self, uri: &str) -> Option<(std::fs::File, Option<std::time::SystemTime>)> {
+            let file = self.0.open(uri.to_owned())?;
+            Some((adopt(file.fd), file.modified()))
+        }
+
+        fn release(&self, uri: &str) {
+            self.0.release(uri.to_owned());
+        }
+    }
+    engine::set_platform(Box::new(Opener(files)));
+}
+
+#[cfg(unix)]
+fn adopt(fd: i32) -> std::fs::File {
+    use std::os::fd::{FromRawFd, OwnedFd};
+    // SAFETY: the caller hands over a detached descriptor.
+    unsafe { OwnedFd::from_raw_fd(fd) }.into()
 }
 
 /// What this device shares with the others, and shows from them.
@@ -606,7 +653,10 @@ impl Selo {
     ) -> Result<String> {
         let sources = self.open_sources(files)?;
         let _guard = self.runtime.enter();
-        Ok(self.engine.send_once(&code, sources, text)?)
+        Ok(self
+            .engine
+            .send_once(&code, sources.clone(), text)
+            .inspect_err(|_| self.engine.release_unused(&sources))?)
     }
 
     pub fn start_pairing(&self) -> Result<String> {
@@ -730,7 +780,10 @@ impl Selo {
         let sources = self.open_sources(files)?;
         let ids = parse_ids(&devices)?;
         let _guard = self.runtime.enter();
-        Ok(self.engine.send_many(&ids, sources)?)
+        Ok(self
+            .engine
+            .send_many(&ids, sources.clone())
+            .inspect_err(|_| self.engine.release_unused(&sources))?)
     }
 
     /// Files already imported into app storage by a document picker or share extension.
@@ -990,23 +1043,19 @@ pub struct ReceiveCode {
 #[cfg(unix)]
 impl Selo {
     fn open_sources(&self, files: Vec<OpenFile>) -> Result<Vec<Source>> {
-        use std::os::fd::{FromRawFd, OwnedFd};
         // Take ownership of every descriptor before anything can fail.
-        // SAFETY: the caller hands over detached descriptors.
         let files: Vec<_> = files
             .into_iter()
-            .map(|f| {
-                (
-                    std::fs::File::from(unsafe { OwnedFd::from_raw_fd(f.fd) }),
-                    f.name,
-                )
-            })
+            .map(|f| (adopt(f.fd), f.modified(), f.name, f.uri))
             .collect();
         let sources = files
             .into_iter()
-            .map(|(mut file, name)| {
+            .map(|(mut file, modified, name, uri)| {
                 if file.metadata()?.is_file() {
-                    return Source::from_file(file, name, None);
+                    return match uri {
+                        Some(uri) => Source::from_uri(&file, name, uri, modified),
+                        None => Source::from_file(file, name, None),
+                    };
                 }
                 let dir = self.engine.spool_dir().join("streams");
                 let path = engine::spool(&mut file, &dir, &name)?;

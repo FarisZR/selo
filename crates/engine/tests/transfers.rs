@@ -1,9 +1,10 @@
 //! Real engines talking over loopback.
 
 use std::{
+    collections::BTreeMap,
     path::Path,
-    sync::Arc,
-    time::{Duration, Instant},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant, SystemTime},
 };
 
 use selo_engine::{
@@ -1166,4 +1167,117 @@ async fn mixed_sources_keep_the_original_version_and_failure_until_cleared() {
     a.engine.clear_finished();
     a.restart("Ana").await;
     assert!(a.engine.transfers().is_empty());
+}
+
+/// Opens files the way Android does, by an address that is not a path.
+struct Provider;
+
+const ADDRESS: &str = "content://test/";
+static RELEASED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static DATES: Mutex<BTreeMap<String, Option<SystemTime>>> = Mutex::new(BTreeMap::new());
+
+impl selo_engine::Platform for Provider {
+    fn open(&self, uri: &str) -> Option<(std::fs::File, Option<SystemTime>)> {
+        let path = uri.strip_prefix(ADDRESS)?;
+        let mut file = std::fs::File::open(path).ok()?;
+        let modified = file.metadata().ok()?.modified().ok();
+        if !path.ends_with("cloud.jpg") {
+            // The media index notices some edits late.
+            let mut dates = DATES.lock().unwrap();
+            let date = *dates.entry(uri.to_owned()).or_insert(modified);
+            return Some((file, date));
+        }
+        // A cloud app can hand out a temporary copy with its own date.
+        let mut copy = tempfile::tempfile().ok()?;
+        std::io::copy(&mut file, &mut copy).ok()?;
+        copy.set_modified(SystemTime::now() + Duration::from_secs(60))
+            .ok()?;
+        Some((copy, modified))
+    }
+
+    fn release(&self, uri: &str) {
+        RELEASED.lock().unwrap().push(uri.to_owned());
+    }
+}
+
+/// A file picked in the app, and the address that opens it again.
+fn picked(path: &Path) -> (selo_engine::Source, String) {
+    selo_engine::set_platform(Box::new(Provider));
+    let uri = format!("{ADDRESS}{}", path.display());
+    let (file, modified) = selo_engine::Platform::open(&Provider, &uri).unwrap();
+    let name = path.file_name().unwrap().to_string_lossy().into_owned();
+    let source = selo_engine::Source::from_uri(&file, name, uri.clone(), modified);
+    (source.unwrap(), uri)
+}
+
+async fn released(uri: &str) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !RELEASED.lock().unwrap().iter().any(|u| u == uri) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("access is released after the last recipient");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn picked_files_wait_for_a_device_without_a_copy() {
+    let (mut a, mut b) = paired().await;
+    let ben = b.engine.id();
+    b.engine.shutdown().await;
+    let bytes = noise(3_000_000);
+    let (photo, uri) = picked(&a.file("photo.jpg", &bytes));
+    let (cloud, _) = picked(&a.file("cloud.jpg", b"from a cloud app"));
+    let ids = a.engine.send_many(&[ben, ben], vec![photo, cloud]).unwrap();
+    a.engine.park();
+    assert!(!a.engine.spool_dir().exists());
+
+    a.restart("Ana").await;
+    a.engine.cancel(&ids[0]);
+    a.until("cancelled", |t| {
+        t.id == ids[0] && t.phase == Phase::Cancelled
+    })
+    .await;
+    assert!(!RELEASED.lock().unwrap().contains(&uri), "still needed");
+    b.engine = start("Ben", b.home.path()).await;
+    // Ports changed on both sides.
+    let link = b.engine.start_pairing().await.unwrap();
+    a.engine.pair(&link).await.unwrap();
+    a.until("delivered", |t| t.id == ids[1] && t.phase == Phase::Done)
+        .await;
+    assert_eq!(std::fs::read(b.received("photo.jpg")).unwrap(), bytes);
+    assert_eq!(
+        std::fs::read(b.received("cloud.jpg")).unwrap(),
+        b"from a cloud app"
+    );
+    released(&uri).await;
+    assert!(!a.engine.spool_dir().exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn picked_files_that_are_gone_or_edited_fail() {
+    for (edit, error) in [
+        (None, "Could not open photo.jpg"),
+        (Some(b"replaced"), "photo.jpg changed"),
+    ] {
+        let (mut a, mut b) = paired().await;
+        b.engine.shutdown().await;
+        let path = a.file("photo.jpg", b"selected");
+        let (source, uri) = picked(&path);
+        a.engine.send(b.engine.id(), vec![source]).unwrap();
+        a.engine.park();
+        match edit {
+            Some(bytes) => std::fs::write(&path, bytes).unwrap(),
+            None => std::fs::remove_file(&path).unwrap(),
+        }
+        a.restart("Ana").await;
+        b.engine = start("Ben", b.home.path()).await;
+        let link = b.engine.start_pairing().await.unwrap();
+        a.engine.pair(&link).await.unwrap();
+        let sent = a.until("failed", |t| t.phase.is_final()).await;
+        assert_eq!(sent.phase, Phase::Failed);
+        assert!(sent.error.as_ref().unwrap().starts_with(error), "{sent:?}");
+        assert!(!b.received("photo.jpg").exists());
+        released(&uri).await;
+    }
 }

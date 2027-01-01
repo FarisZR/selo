@@ -42,6 +42,7 @@ import com.fariszr.selo.engine.Selo
 import com.fariszr.selo.engine.SeloException
 import com.fariszr.selo.engine.dispatchInline
 import com.fariszr.selo.engine.needsSync
+import com.fariszr.selo.engine.setFiles
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -1181,6 +1182,7 @@ class Core(context: Context) {
         fun ensureNativeInit(context: Context) {
             if (nativeInitialized.compareAndSet(false, true)) {
                 Native.init(context.applicationContext)
+                setFiles(PickedFiles(context.applicationContext.contentResolver))
             }
         }
 
@@ -1302,16 +1304,27 @@ class Core(context: Context) {
                 .apply()
         }
 
-        fun openFilesFromUris(context: Context, uris: List<Uri>): List<OpenFile> {
+        /** Files that were [picked] here stay readable after a restart, so the engine need not copy them. */
+        fun openFilesFromUris(context: Context, uris: List<Uri>, picked: Boolean = false): List<OpenFile> {
             val resolver = context.contentResolver
             val opened = ArrayList<OpenFile>(uris.size)
+            val regular = HashSet<Uri>()
             try {
                 for (uri in uris) {
                     val pfd = resolver.openFileDescriptor(uri, "r") ?: throw java.io.IOException()
+                    // A pipe has no length until it was read, so the engine has to copy it.
+                    if (pfd.statSize >= 0) regular.add(uri)
                     val name = queryDisplayName(context, uri)
                     opened.add(OpenFile(fd = pfd.detachFd(), name = name))
                 }
-                return opened
+                if (!picked) return opened
+                // Only now, so that a file that does not open leaves no access behind.
+                val files = PickedFiles(resolver)
+                val kept = files.keep(regular)
+                return opened.zip(uris) { file, uri ->
+                    if (uri !in kept) return@zip file
+                    file.copy(uri = uri.toString(), modifiedMs = files.modified(uri))
+                }
             } catch (t: Throwable) {
                 closeOpenFiles(opened)
                 throw t

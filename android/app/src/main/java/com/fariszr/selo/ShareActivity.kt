@@ -64,7 +64,7 @@ internal class SharedItems(val uris: List<Uri> = emptyList(), val text: String? 
             else -> withContext(Dispatchers.IO) {
                 // Hand off the open descriptors before the activity loses its temporary URI grants.
                 try {
-                    val files = Core.openFilesFromUris(context, uris)
+                    val files = Core.openFilesFromUris(context, uris, picked = fromPicker)
                     if (files.isEmpty()) {
                         context.getString(
                             if (fromPicker) R.string.could_not_read_selected_files else R.string.could_not_read_shared_files,

@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.fariszr.selo.Core
 import com.fariszr.selo.EXTRA_IS_SENSITIVE
+import com.fariszr.selo.PickFiles
 import com.fariszr.selo.R
 import com.fariszr.selo.SharedItems
 import com.fariszr.selo.engine.ReceiveCode
@@ -163,7 +164,7 @@ internal fun OneTimeTab(
         scanning = granted
         error = if (granted) null else resources.getString(R.string.allow_camera_access_to_scan_or)
     }
-    val files = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { selected ->
+    val files = rememberLauncherForActivityResult(PickFiles()) { selected ->
         if (selected.isEmpty()) return@rememberLauncherForActivityResult
         selection = selected
         error = null
@@ -186,7 +187,7 @@ internal fun OneTimeTab(
         scope.launch {
             runCatching {
                 withContext(Dispatchers.IO) {
-                    val opened = Core.openFilesFromUris(context, selected)
+                    val opened = Core.openFilesFromUris(context, selected, picked = true)
                     if (opened.size != selected.size) {
                         Core.closeOpenFiles(opened)
                         throw IOException(resources.getString(R.string.could_not_open_all_selected_files))
@@ -275,7 +276,7 @@ internal fun OneTimeTab(
                             title = stringResource(R.string.what_are_you_sending),
                             hint = if (link == null) stringResource(R.string.next_scan_a_code_or_paste) else stringResource(R.string.next_confirm_the_one_time_link),
                         ) {
-                            SendButton(stringResource(R.string.choose_files)) { files.launch("*/*") }
+                            SendButton(stringResource(R.string.choose_files)) { files.launch(arrayOf("*/*")) }
                             FilledTonalButton(
                                 onClick = { writing = true },
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),

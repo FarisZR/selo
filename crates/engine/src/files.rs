@@ -4,7 +4,7 @@ use std::{
     fs::{File, Metadata},
     io::{self, Read, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -18,13 +18,45 @@ use crate::proto::OfferFile;
 pub const PARTIAL_DIR: &str = ".selo-partial";
 const PARTIAL_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
 
+/// Opens what only the platform can, by its `content://` address.
+pub trait Platform: Send + Sync {
+    /// Also gives the date that the provider shows for it, if any. Gives
+    /// nothing once the file is gone.
+    fn open(&self, uri: &str) -> Option<(File, Option<SystemTime>)>;
+    /// No unfinished transfer needs this address any more.
+    fn release(&self, uri: &str);
+}
+
+static PLATFORM: OnceLock<Box<dyn Platform>> = OnceLock::new();
+
+/// Set this before starting an engine. Only the first call counts.
+pub fn set_platform(platform: Box<dyn Platform>) {
+    let _ = PLATFORM.set(platform);
+}
+
+/// The address, if only the platform can open this path.
+fn uri(path: &Path) -> Option<&str> {
+    path.to_str().filter(|p| p.starts_with("content://"))
+}
+
+/// Gives up access to `path`, if it is an address.
+pub(crate) fn release(path: &Path) {
+    if let (Some(uri), Some(platform)) = (uri(path), PLATFORM.get()) {
+        platform.release(uri);
+    }
+}
+
 /// A queued file can be edited in place or replaced before a restart.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct FileVersion {
     size: u64,
     modified: Option<SystemTime>,
+    /// Missing for `content://` addresses, as every open can show another.
     #[cfg(unix)]
-    inode: u64,
+    inode: Option<u64>,
+    /// `modified` is the date that a provider shows.
+    #[serde(default)]
+    shown: bool,
 }
 
 impl FileVersion {
@@ -33,8 +65,25 @@ impl FileVersion {
             size: meta.len(),
             modified: meta.modified().ok().filter(|t| *t >= UNIX_EPOCH),
             #[cfg(unix)]
-            inode: std::os::unix::fs::MetadataExt::ino(meta),
+            inode: Some(std::os::unix::fs::MetadataExt::ino(meta)),
+            shown: false,
         }
+    }
+
+    /// A provider can hand out a new temporary copy each time, and only the
+    /// date it shows belongs to the file. For a local file that date can be
+    /// out of date, so prefer the one of the file itself.
+    fn of_uri(file: &File, date: Option<SystemTime>, picked: Option<&Self>) -> Result<Self> {
+        let own = Self::of(&file.metadata()?);
+        let secs = |t: Option<SystemTime>| t?.duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs());
+        let shown = picked.map_or(secs(date) != secs(own.modified), |v| v.shown);
+        Ok(Self {
+            modified: if shown { date } else { own.modified },
+            #[cfg(unix)]
+            inode: None,
+            shown,
+            ..own
+        })
     }
 
     pub fn check(&self, current: &Self, name: &str) -> Result<()> {
@@ -63,7 +112,8 @@ pub struct Source {
     pub name: String,
     pub size: u64,
     pub mtime: Option<u64>,
-    /// Set when the file can be reopened after a restart.
+    /// Set when the file can be reopened after a restart. On Android this
+    /// can be a `content://` address.
     pub path: Option<PathBuf>,
 }
 
@@ -74,23 +124,62 @@ impl Source {
             bail!("{name} is not a regular file");
         }
         let version = FileVersion::of(&meta);
-        let mtime = version
-            .modified
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map(|d| d.as_secs());
-        Ok(Self {
+        let lent = path.is_none().then(|| {
+            Arc::new(Lent {
+                file,
+                copy: Default::default(),
+            })
+        });
+        Ok(Self::new(version, name, path, lent))
+    }
+
+    /// A file that the [`Platform`] can open again.
+    pub fn from_uri(
+        file: &File,
+        name: String,
+        uri: String,
+        modified: Option<SystemTime>,
+    ) -> Result<Self> {
+        let version = FileVersion::of_uri(file, modified, None)?;
+        Ok(Self::new(version, name, Some(uri.into()), None))
+    }
+
+    fn new(
+        version: FileVersion,
+        name: String,
+        path: Option<PathBuf>,
+        lent: Option<Arc<Lent>>,
+    ) -> Self {
+        Self {
             size: version.size,
+            mtime: version
+                .modified
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_secs()),
             version,
-            lent: path.is_none().then(|| {
-                Arc::new(Lent {
-                    file,
-                    copy: Default::default(),
-                })
-            }),
+            lent,
             name,
-            mtime,
             path,
-        })
+        }
+    }
+
+    /// Picks up a queued file after a restart.
+    pub(crate) fn resume(
+        path: PathBuf,
+        name: String,
+        version: Option<FileVersion>,
+    ) -> Result<Self> {
+        match version {
+            // A cloud file may need the network to open. Sending checks it.
+            Some(version) if uri(&path).is_some() => Ok(Self::new(version, name, Some(path), None)),
+            version => {
+                let source = Self::open(&path, name)?;
+                if let Some(version) = version {
+                    version.check(&source.version, &source.name)?;
+                }
+                Ok(source)
+            }
+        }
     }
 
     pub fn open(path: &Path, name: String) -> Result<Self> {
@@ -100,6 +189,15 @@ impl Source {
     }
 
     pub(crate) fn open_checked(&self) -> Result<File> {
+        if let Some(uri) = self.path.as_deref().and_then(uri) {
+            let (file, modified) = PLATFORM.get().and_then(|p| p.open(uri)).with_context(|| {
+                let name = &self.name;
+                format!("Could not open {name}. It may have been moved or deleted.")
+            })?;
+            let current = FileVersion::of_uri(&file, modified, Some(&self.version))?;
+            self.version.check(&current, &self.name)?;
+            return Ok(file);
+        }
         let file = match (&self.path, &self.lent) {
             (Some(path), _) => File::open(path),
             (None, Some(lent)) => lent.file.try_clone(),
@@ -110,7 +208,7 @@ impl Source {
         Ok(file)
     }
 
-    pub(crate) fn check_version(&self, file: &File) -> Result<()> {
+    fn check_version(&self, file: &File) -> Result<()> {
         let meta = file
             .metadata()
             .with_context(|| format!("Could not read {}", self.name))?;
