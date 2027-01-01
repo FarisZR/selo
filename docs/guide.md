@@ -16,6 +16,22 @@ Choose a device to send files, folders or text. Each device lists what it
 accepts. If a device is offline, Selo keeps the transfer queued across
 restarts. Leave the source files in place and unchanged until delivery.
 
+A running transfer shows its speed and the time left. An offline device shows
+when it was last connected.
+
+## Updating Selo
+
+**Selo v0.11.0 and earlier on Android** used a different app ID. Bring your devices
+online and let queued transfers finish in both directions before updating.
+Install the new app alongside the old one. Pairings, history and queued transfers
+stay with the old app. [Pair again and test both directions](../android/README.md#moving-from-v0110-or-earlier)
+before uninstalling it.
+
+If either device runs v0.9.0 or earlier, update both devices. Paired transfers
+use a [new protocol](extension-audit.md#upgrade-and-verification). For in-place
+updates, pairings and queued transfers carry over. Android, GNOME and
+`selo devices` show a note if connected devices report different versions.
+
 ## Agents
 
 Install the CLI on [Linux](../linux/README.md) or [macOS](../macos/README.md#command-line)
@@ -90,12 +106,6 @@ notifications**. The service stops when you remove the last paired device.
 If a paired phone stays offline after an update or a force stop, open Selo
 once. If transfers arrive late while the screen is off, open **Settings →
 Background activity** in Selo to review Android’s battery settings.
-
-If you’re upgrading from v0.9.0 or earlier, update Selo on both devices.
-The new version uses a [different protocol](extension-audit.md#upgrade-and-verification)
-for paired transfers. Your devices stay paired and queued transfers resume
-when both devices reconnect. Android, GNOME and `selo devices` show a note
-if connected devices report different versions.
 
 For transfers without internet, keep both devices on the same local network.
 Open Selo on any device using Battery saver. On Android
@@ -233,6 +243,12 @@ On Android, open a device’s menu and choose **Sharing → Choose notification
 apps**. Use **Send** to choose which apps can send notifications to that device
 and **Receive** to choose which apps you see here. Blocked outgoing notifications
 stay on your phone. Call alerts have their own switch.
+
+Android 15 and later [may hide one-time codes](https://developer.android.com/about/versions/15/behavior-changes-all#otp_redaction)
+from Selo, even with notification access. Check the original notification on
+your phone if text is missing. Other sensitive messages can still appear on
+paired devices. To share only selected apps, choose **Block all** under
+**Send**, then turn on the apps you want for that device.
 
 On Windows or Linux, choose **Mute app here** on a mirrored notification to silence that
 app from that phone. The original notification stays on the phone. To undo

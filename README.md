@@ -19,10 +19,15 @@ Choose what to share with each device.
 | Device | Install |
 | --- | --- |
 | Android 11+ | [GitHub APK](https://github.com/FarisZR/selo/releases/latest) · [Google Play](https://play.google.com/store/apps/details?id=com.fariszr.selo) |
-| Windows 10 (2004+) or 11, x64 | [Download the installer](https://github.com/FarisZR/selo/releases/latest/download/selo-windows-x86_64-setup.exe) |
-| macOS 14+, Intel or Apple silicon | [Download the DMG](https://github.com/FarisZR/selo/releases/latest/download/Selo-macOS.dmg) · [CLI setup](macos/README.md#command-line) |
+| Windows 10 (2004+) or 11, x64 | [Download the installer](https://github.com/FarisZR/selo/releases/latest/download/selo-windows-x86_64-setup.exe). Windows may warn about an unknown publisher. |
+| macOS 14+, Intel or Apple silicon | [Download the DMG](https://github.com/FarisZR/selo/releases/latest/download/Selo-macOS.dmg) · [CLI setup](macos/README.md#command-line). Selo isn’t notarized, so macOS may warn you on first launch. |
 | iPhone and iPad, iOS 26+ | [Sideload the beta with AltStore Classic](ios/README.md#sideload-with-altstore-classic) |
 | Linux, x86-64 or ARM64 | Run the command below for the app and CLI, or see [server and manual setup](linux/README.md) |
+
+**Using Selo v0.11.0 or earlier on Android?** Let queued transfers finish
+before installing the new app alongside the old one. Pair again and
+[check that files arrive](android/README.md#moving-from-v0110-or-earlier)
+before uninstalling the old app. Pairings and queues don’t carry over.
 
 The GitHub APK adds automatic clipboard sharing from other apps on Android 13+
 and full-screen ringing. [Compare Android downloads](android/README.md).
@@ -49,12 +54,13 @@ iPhone or iPad.
 For a single transfer without pairing, open [Receive files](https://getselo.app/#receive)
 on a computer and scan its code with **One-time transfer** on your phone.
 
-**Upgrading from 0.9.0 or earlier?** [Update both devices](docs/extension-audit.md#upgrade-and-verification).
-Your pairings and queue carry over.
+If either device runs v0.9.0 or earlier, [update both devices](docs/guide.md#updating-selo)
+to use the current transfer protocol.
 
 [User guide](docs/guide.md) · [Agent skill](docs/guide.md#agents) ·
 [Build and test](docs/development.md) · [Extend Selo](docs/extending.md) ·
-[Releases](https://github.com/FarisZR/selo/releases) · [Privacy](https://getselo.app/privacy/)
+[Releases](https://github.com/FarisZR/selo/releases) · [Privacy](https://getselo.app/privacy/) ·
+[Report a security issue](SECURITY.md)
 
 [MIT](LICENSE) · Based on [Wisp](https://github.com/vigov5/wisp) by Nguyen Anh Tien
 and [Drift](https://github.com/vsamarth/drift) by Samarth Verma.
