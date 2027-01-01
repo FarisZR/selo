@@ -37,7 +37,36 @@ const ACCEPT_TIMEOUT: Duration = Duration::from_secs(8);
 const OLD_LINK_TIMEOUT: Duration = Duration::from_secs(2);
 /// Room left on the receiver's disk.
 const SPACE_MARGIN: u64 = 64 * 1024 * 1024;
+/// Temporary copies made for offline devices expire on the same 7-day window
+/// as unfinished downloads.
+const SPOOL_MAX_AGE_MS: u64 = 7 * 24 * 3600 * 1000;
 const BACKOFF_SECS: [u64; 8] = [1, 2, 5, 15, 30, 60, 120, 300];
+
+pub(crate) fn spool_expired(spooled_ms: u64, now_ms: u64) -> bool {
+    now_ms.saturating_sub(spooled_ms) >= SPOOL_MAX_AGE_MS
+}
+
+pub(crate) fn spool_expired_error(peer_name: &str) -> String {
+    format!("Could not reach {peer_name} for 7 days. Send again.")
+}
+
+/// Top-level entry name under `spool/` for a path, handling relative and
+/// symlinked `data_dir` configurations consistently.
+pub(crate) fn spool_entry(spool: &Path, path: &Path) -> Option<std::ffi::OsString> {
+    let rel = std::fs::canonicalize(spool)
+        .ok()
+        .and_then(|root| {
+            std::fs::canonicalize(path)
+                .ok()
+                .and_then(|p| p.strip_prefix(&root).ok().map(Path::to_owned))
+        })
+        .or_else(|| {
+            let root = std::path::absolute(spool).ok()?;
+            let p = std::path::absolute(path).ok()?;
+            p.strip_prefix(&root).ok().map(Path::to_owned)
+        })?;
+    rel.components().next().map(|c| c.as_os_str().to_owned())
+}
 
 enum Delivery {
     Complete,
@@ -96,6 +125,8 @@ pub(crate) struct Job {
     once: Option<crate::once::Destination>,
     sources: Mutex<Arc<Vec<Source>>>,
     data: Mutex<Option<Data>>,
+    /// When a temporary copy in `spool/` was first kept, or 0 if none.
+    spooled_ms: AtomicU64,
 }
 
 /// Why an attempt ended.
@@ -136,7 +167,26 @@ impl Job {
             progress: Mutex::new(Progress::new(0)),
             last_progress: Mutex::new(Instant::now()),
             sources: Mutex::new(Arc::new(sources)),
+            spooled_ms: AtomicU64::new(0),
         })
+    }
+
+    pub fn mark_spooled(&self, at_ms: u64) {
+        let _ =
+            self.spooled_ms
+                .compare_exchange(0, at_ms.max(1), Ordering::Relaxed, Ordering::Relaxed);
+    }
+
+    pub fn spooled_ms(&self) -> Option<u64> {
+        let ms = self.spooled_ms.load(Ordering::Relaxed);
+        (ms > 0).then_some(ms)
+    }
+
+    fn spool_expired(&self, now_ms: u64) -> bool {
+        self.once.is_none()
+            && self
+                .spooled_ms()
+                .is_some_and(|at| spool_expired(at, now_ms))
     }
 
     pub fn outgoing(
@@ -386,6 +436,7 @@ impl Job {
             files,
             text: info.text.clone(),
             data: self.data.lock().unwrap().clone(),
+            spooled_ms: self.spooled_ms(),
         })
     }
 
@@ -511,6 +562,7 @@ impl Inner {
                 let _ = std::fs::remove_dir_all(&dir);
             })?;
         *job.sources.lock().unwrap() = Arc::new(saved);
+        job.mark_spooled(crate::continuity::now_ms());
         Ok(())
     }
 
@@ -524,25 +576,52 @@ impl Inner {
     /// Deletes copies that no other recipient still needs.
     pub(crate) fn remove_spooled(&self, paths: impl Iterator<Item = PathBuf>, id: &str) {
         let spool = spool_dir(&self.config.data_dir);
-        let mut dirs: Vec<_> = paths
-            .filter_map(|p| p.parent().map(Path::to_owned))
-            .filter(|dir| dir.parent() == Some(&spool))
-            .collect();
-        dirs.push(spool.join(id));
-        dirs.sort();
-        dirs.dedup();
+        let mut entries: Vec<_> = paths.filter_map(|p| spool_entry(&spool, &p)).collect();
+        entries.push(std::ffi::OsString::from(id));
+        entries.sort();
+        entries.dedup();
         let jobs = self.jobs.lock().unwrap().clone();
-        for dir in dirs {
+        for name in entries {
             let needed = jobs.iter().any(|job| {
                 let sources = job.sources.lock().unwrap();
                 sources
                     .iter()
-                    .any(|s| s.stored().is_some_and(|p| p.starts_with(&dir)))
+                    .any(|s| s.stored().and_then(|p| spool_entry(&spool, &p)) == Some(name.clone()))
             });
             if !needed {
-                let _ = std::fs::remove_dir_all(dir);
+                let _ = std::fs::remove_dir_all(spool.join(&name));
             }
         }
+        let _ = std::fs::remove_dir(&spool);
+    }
+
+    /// Removes temporary copies left behind by crashes, unpairing, or expiry.
+    pub(crate) fn clean_spool(&self) {
+        let _guard = self.spool.lock().unwrap();
+        let spool = spool_dir(&self.config.data_dir);
+        let Ok(entries) = std::fs::read_dir(&spool) else {
+            return;
+        };
+        let jobs = self.jobs.lock().unwrap().clone();
+        let mut kept = std::collections::HashSet::new();
+        for job in &jobs {
+            for source in job.sources.lock().unwrap().iter() {
+                if let Some(name) = source.stored().and_then(|p| spool_entry(&spool, &p)) {
+                    kept.insert(name);
+                }
+            }
+        }
+        for entry in entries.flatten() {
+            if !kept.contains(&entry.file_name()) {
+                let path = entry.path();
+                let _ = if path.is_dir() {
+                    std::fs::remove_dir_all(&path)
+                } else {
+                    std::fs::remove_file(&path)
+                };
+            }
+        }
+        let _ = std::fs::remove_dir(&spool);
     }
 
     async fn attempt(self: &Arc<Self>, job: &Arc<Job>) -> Result<Delivery, Stop> {
@@ -566,6 +645,10 @@ impl Inner {
                 }
             })?;
             return self.send_over(&conn, job, ACCEPT_TIMEOUT).await;
+        }
+        if job.spool_expired(crate::continuity::now_ms()) {
+            let name = job.info.lock().unwrap().peer_name.clone();
+            return Err(Stop::Fatal(spool_expired_error(&name)));
         }
         // A phone that was killed or left the network never says goodbye, so
         // a link from earlier may be dead. Find out quickly and start over.
@@ -1272,6 +1355,31 @@ mod tests {
         assert!(matches!(delivery(Msg::Ack, false), Err(Stop::Fatal(_))));
         assert!(matches!(delivery(Msg::Done, false), Ok(Delivery::Complete)));
         assert!(matches!(delivery(Msg::Ack, true), Ok(Delivery::Complete)));
+    }
+
+    #[test]
+    fn spool_expiry_handles_boundary_and_clock_jumps() {
+        let now = 10 * SPOOL_MAX_AGE_MS;
+        assert!(!spool_expired(now - SPOOL_MAX_AGE_MS + 1, now));
+        assert!(spool_expired(now - SPOOL_MAX_AGE_MS, now));
+        // A clock jumping backward must not expire a fresh copy.
+        assert!(!spool_expired(now + 60_000, now));
+    }
+
+    #[test]
+    fn spool_entry_matches_relative_spool_against_absolute_paths() {
+        let cwd = std::env::current_dir().unwrap();
+        let dir = tempfile::tempdir_in(&cwd).unwrap();
+        let rel_spool = dir.path().strip_prefix(&cwd).unwrap().join("spool");
+        let abs_file = dir.path().join("spool/import/item.bin");
+        std::fs::create_dir_all(abs_file.parent().unwrap()).unwrap();
+        std::fs::write(&abs_file, b"ok").unwrap();
+        assert_eq!(
+            spool_entry(&rel_spool, &abs_file),
+            Some(std::ffi::OsString::from("import"))
+        );
+        let outside = dir.path().join("other/item.bin");
+        assert_eq!(spool_entry(&rel_spool, &outside), None);
     }
 
     #[tokio::test(flavor = "multi_thread")]
