@@ -130,6 +130,23 @@ impl Source {
         Ok(())
     }
 
+    /// Gives one recipient its own entry for a saved file in `dir`, so that
+    /// finishing one transfer never removes another's source.
+    pub(crate) fn keep_own(&mut self, dir: &Path, index: usize) -> Result<()> {
+        let link = dir.join(index.to_string());
+        let path = self.path.as_ref().context("Missing file path")?;
+        if std::fs::hard_link(path, &link).is_ok() {
+            self.path = Some(link);
+            return Ok(());
+        }
+        // Android forbids hard links, even in an app's own storage.
+        let mut file = self.open_checked()?;
+        let copy = copy_to_spool(&mut file, dir, &self.name, self.version.modified)?;
+        self.check_version(&file)?;
+        *self = Self::open(&copy, self.name.clone())?;
+        Ok(())
+    }
+
     pub fn offer(&self) -> OfferFile {
         OfferFile {
             path: self.name.clone(),
@@ -434,6 +451,26 @@ mod tests {
         }
         #[cfg(windows)]
         assert_eq!(sanitize("con/file/aux.txt").unwrap(), "_con/file/_aux.txt");
+    }
+
+    #[test]
+    fn recipients_get_their_own_copy_where_links_fail() {
+        let home = tempfile::tempdir().unwrap();
+        let original = home.path().join("photo.jpg");
+        std::fs::write(&original, b"photo").unwrap();
+        let time = UNIX_EPOCH + Duration::from_secs(1_600_000_000);
+        let file = File::options().write(true).open(&original).unwrap();
+        file.set_modified(time).unwrap();
+        let mut source = Source::open(&original, "photo.jpg".into()).unwrap();
+        // An existing entry makes the link fail, as Android always does.
+        let dir = home.path().join("spool");
+        std::fs::create_dir_all(dir.join("0")).unwrap();
+        source.keep_own(&dir, 0).unwrap();
+
+        std::fs::remove_file(&original).unwrap();
+        let copy = source.open_checked().unwrap();
+        assert_eq!(copy.metadata().unwrap().modified().unwrap(), time);
+        assert_eq!(std::io::read_to_string(copy).unwrap(), "photo");
     }
 
     #[test]

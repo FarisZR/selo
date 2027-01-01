@@ -540,7 +540,7 @@ impl Engine {
     }
 
     /// Retain files imported into the app's own storage. Each recipient owns
-    /// a link, so cancelling one transfer never removes another's source.
+    /// its own entry, so cancelling one transfer never removes another's source.
     pub fn send_staged_many(&self, peers: &[EndpointId], paths: &[PathBuf]) -> Result<Vec<String>> {
         self.inner.check_takes(peers, content::FILE)?;
         let sources = paths
@@ -575,7 +575,7 @@ impl Engine {
         let mut dirs = Vec::new();
         let mut ids = Vec::new();
         let queue = || -> Result<()> {
-            // Link every recipient's copy before the first send can finish.
+            // Prepare every recipient's entry before the first send can finish.
             for (n, &peer) in peers.iter().enumerate() {
                 let id = new_id();
                 let dir = self.spool_dir().join(&id);
@@ -598,10 +598,7 @@ impl Engine {
                 };
                 if n > 0 || staged {
                     for &index in &retain {
-                        let source = &mut sources[index];
-                        let link = dir.join(index.to_string());
-                        std::fs::hard_link(source.path.as_ref().context("Missing source")?, &link)?;
-                        source.path = Some(link);
+                        sources[index].keep_own(&dir, index)?;
                     }
                 }
                 prepared.push((peer, id, sources));
