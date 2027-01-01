@@ -9,12 +9,13 @@ internal fun primaryShareText(
     text: CharSequence?,
     hasStream: Boolean,
 ): String? {
-    if (action != Intent.ACTION_SEND || text.isNullOrBlank()) return null
+    // Text accompanying an explicit stream is a caption, even for a text file.
+    if (action != Intent.ACTION_SEND || hasStream || text.isNullOrBlank()) return null
     val type = mimeType?.substringBefore(';')?.trim()?.lowercase()
     if (type == "text/plain" || type == "text/uri-list") return text.toString()
 
-    // A link accompanying an explicit image or document stream is a caption.
-    if (hasStream) return null
+    // Some apps attach a typed file only in ClipData.
+    if (type != null && type != "*/*" && !type.startsWith("text/")) return null
     val link = text.trim()
     return if (webLink.matches(link)) text.toString() else null
 }

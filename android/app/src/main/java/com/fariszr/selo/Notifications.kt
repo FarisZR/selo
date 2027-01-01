@@ -228,7 +228,7 @@ object Notifications {
 
         val detail = when {
             active.size > 1 -> context.getString(R.string.transfers_in_progress, active.size)
-            determinate -> primary?.let { estimate(context, it) }
+            determinate -> estimate(context, primary)
                 ?: context.getString(R.string.progress_bytes, formatBytes(context, doneBytes), formatBytes(context, totalBytes))
             primary?.phase == Phase.WAITING -> context.getString(R.string.send_when_available, itemSummary(context, primary))
             else -> null

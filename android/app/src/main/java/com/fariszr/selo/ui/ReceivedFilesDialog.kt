@@ -26,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -40,6 +41,7 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun ReceivedFilesDialog(transfer: Transfer, onClose: () -> Unit) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val roots = remember(transfer) { transfer.saved.map(::File) }
     val start = roots.singleOrNull()
     var directory by remember(roots) { mutableStateOf(start) }
@@ -98,7 +100,7 @@ internal fun ReceivedFilesDialog(transfer: Transfer, onClose: () -> Unit) {
             TextButton(onClick = {
                 runCatching { context.startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)) }
                     .onFailure {
-                        val message = context.getString(R.string.no_app_can_open, context.getString(R.string.downloads))
+                        val message = resources.getString(R.string.no_app_can_open, resources.getString(R.string.downloads))
                         Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
                     }
             }) { Text(stringResource(R.string.open_downloads)) }

@@ -15,11 +15,11 @@ class ShareTextTest {
     }
 
     @Test
-    fun styledTextKeepsItsContentEvenWithAPreviewStream() {
+    fun styledTextKeepsItsContent() {
         val text = StringBuilder("A page title\n$url")
         assertEquals(
             text.toString(),
-            primaryShareText(Intent.ACTION_SEND, "text/plain; charset=UTF-8", text, hasStream = true),
+            primaryShareText(Intent.ACTION_SEND, "text/plain; charset=UTF-8", text, hasStream = false),
         )
     }
 
@@ -27,7 +27,9 @@ class ShareTextTest {
     fun imageAndDocumentStreamsKeepPriorityOverCaptions() {
         assertNull(primaryShareText(Intent.ACTION_SEND, "image/png", url, hasStream = true))
         assertNull(primaryShareText(Intent.ACTION_SEND, "application/pdf", url, hasStream = true))
+        assertNull(primaryShareText(Intent.ACTION_SEND, "text/plain", "Today's log", hasStream = true))
         assertNull(primaryShareText(Intent.ACTION_SEND, "image/jpeg", "Photo", hasStream = false))
+        assertNull(primaryShareText(Intent.ACTION_SEND, "image/png", url, hasStream = false))
     }
 
     @Test
