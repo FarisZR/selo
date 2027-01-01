@@ -29,6 +29,8 @@ function unpackTransfer(variant) {
         text: dict.text ?? '',
         done: Number(dict.done ?? 0),
         total: Number(dict.total ?? 0),
+        bytesPerSecond: Number(dict['bytes-per-second'] ?? 0),
+        secondsRemaining: Number(dict['seconds-remaining'] ?? 0),
         direct: Boolean(dict.direct),
         saved: Array.isArray(dict.saved) ? dict.saved : [],
         error: dict.error ?? '',
@@ -245,11 +247,13 @@ export class SeloClient {
         const notes = await optional('DeviceVersionNotes', '(a{ss})');
         const batteries = await optional('DeviceBatteries', '(a{s(yb)})');
         const rings = await optional('DeviceRings', '(a{s(bbs)})');
+        const lastSeen = await optional('DeviceLastSeen', '(a{st})');
         return rows.map(([id, name, kind, connected, receives]) => ({
             id,
             name,
             kind,
             connected,
+            lastSeen: Number(lastSeen[id] ?? 0),
             versionNote: notes[id] ?? '',
             receives: receives ?? previous[id] ?? [],
             battery: batteries[id],

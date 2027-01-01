@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import com.fariszr.selo.Core
 import com.fariszr.selo.EXTRA_IS_SENSITIVE
 import com.fariszr.selo.R
+import com.fariszr.selo.SharedItems
 import com.fariszr.selo.engine.ReceiveCode
 import com.fariszr.selo.engine.Transfer
 import com.fariszr.selo.seloCore
@@ -86,6 +87,7 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun OneTimeTab(
     initialLink: String?,
+    initialItems: SharedItems?,
     onLinkHandled: () -> Unit,
     transfers: List<Transfer>,
     modifier: Modifier,
@@ -117,6 +119,10 @@ internal fun OneTimeTab(
             writing = false
             error = null
             link = initialLink
+            initialItems?.let {
+                selection = it.uris
+                text = it.text.orEmpty()
+            }
             pager.scrollToPage(0)
             onLinkHandled()
         }
@@ -166,6 +172,10 @@ internal fun OneTimeTab(
         if (preparing) return
         val selected = selection ?: return
         scanning = false
+        if (!target.startsWith(RECEIVE_PREFIX)) {
+            error = resources.getString(R.string.pairing_code_for_one_time_send)
+            return
+        }
         focus.clearFocus()
         preparing = true
         if (selected.isEmpty()) {
@@ -190,7 +200,7 @@ internal fun OneTimeTab(
     fun pasteLink() {
         scanning = false
         error = null
-        link = readClipboardText(context)?.trim()?.takeIf { it.startsWith(RECEIVE_PREFIX) }.orEmpty()
+        link = readClipboardText(context)?.trim()?.takeIf { it.startsWith(RECEIVE_PREFIX) || it.startsWith(PAIR_PREFIX) }.orEmpty()
     }
     fun changeContent() {
         focus.clearFocus()
@@ -435,8 +445,6 @@ private fun Selection(uris: List<Uri>, text: String, enabled: Boolean, onChange:
     }
 }
 
-private const val RECEIVE_PREFIX = "selo://receive/"
-
 @Composable
 private fun LinkActions(
     link: String,
@@ -465,7 +473,8 @@ private fun LinkActions(
         modifier = Modifier.fillMaxWidth(),
     )
     if (invalid) {
-        Text(stringResource(R.string.use_a_one_time_transfer_link), color = MaterialTheme.colorScheme.error)
+        val hint = if (link.startsWith(PAIR_PREFIX)) R.string.pairing_code_for_one_time_send else R.string.use_a_one_time_transfer_link
+        Text(stringResource(hint), color = MaterialTheme.colorScheme.error)
     }
     SendButton(if (preparing) stringResource(R.string.preparing_files) else stringResource(R.string.send), valid && !preparing, onSend)
     TextButton(enabled = !preparing, onClick = onUseCode) { Text(stringResource(R.string.use_a_code_instead)) }

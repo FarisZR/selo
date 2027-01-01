@@ -1,10 +1,12 @@
-use crate::{CliClient, CliEvent};
+use crate::{CliClient, CliEvent, CliTransfer};
 use anyhow::{Result, bail};
 use std::{
     collections::HashSet,
     io::{IsTerminal, Write},
     time::{Duration, Instant},
 };
+
+const RESUME: &str = "Resumes automatically";
 
 pub fn follow(
     client: &dyn CliClient,
@@ -49,20 +51,21 @@ pub fn follow(
         match t.phase.as_str() {
             "connecting" if !waiting.contains(&t.id) => status(&format!("Connecting to {name}…")),
             "waiting" if waiting.insert(t.id.clone()) => {
-                let line = format!("Waiting for {name}. Ctrl+C leaves it queued");
+                let mut line = format!("Waiting for {name}. {RESUME}.");
+                if !receiving {
+                    line.push_str(" Ctrl+C leaves it queued.");
+                }
                 if live {
                     status(&line);
                 } else {
                     eprintln!("{line}");
                 }
             }
-            "active" if live => {
-                let total = t.bytes_total.max(1);
-                status(&format!(
-                    "{}% of {}",
-                    u128::from(t.bytes_done) * 100 / u128::from(total),
-                    size(total)
-                ));
+            "active" => {
+                waiting.remove(&t.id);
+                if live {
+                    status(&active_progress(&t));
+                }
             }
             "done" | "failed" | "cancelled" => {
                 status("");
@@ -82,6 +85,44 @@ pub fn follow(
         }
     }
     report(successes, errors, json)
+}
+
+pub(super) fn transfer_line(t: &CliTransfer) -> String {
+    let mut line = format!("{}  {}  {}  {}", t.id, t.phase, t.device_name, t.title);
+    match t.phase.as_str() {
+        "active" => line += &format!("  {}", active_progress(t)),
+        "waiting" => line += &format!("  {RESUME}"),
+        _ => {}
+    }
+    line
+}
+
+fn active_progress(t: &CliTransfer) -> String {
+    let mut line = match t.bytes_total {
+        0 if t.incoming => "Receiving…".into(),
+        0 => "Sending…".into(),
+        total => format!(
+            "{}% of {}",
+            u128::from(t.bytes_done) * 100 / u128::from(total),
+            size(total)
+        ),
+    };
+    if let Some(rate) = t.bytes_per_second {
+        line += &format!(" · {}/s", size(rate));
+    }
+    if let Some(seconds) = t.seconds_remaining {
+        line += &format!(" · {} left", duration(seconds));
+    }
+    line
+}
+
+fn duration(seconds: u64) -> String {
+    let (minutes, seconds) = (seconds / 60, seconds % 60);
+    if minutes < 60 {
+        format!("{minutes}:{seconds:02}")
+    } else {
+        format!("{}:{:02}:{seconds:02}", minutes / 60, minutes % 60)
+    }
 }
 
 fn report(mut successes: Vec<String>, errors: Vec<String>, json: bool) -> Result<String> {
@@ -108,6 +149,52 @@ fn size(bytes: u64) -> String {
     } else {
         format!("{value:.1} {unit}")
     }
+}
+
+#[test]
+fn live_and_listed_progress_use_optional_estimates() {
+    let mut t = CliTransfer {
+        id: "1".into(),
+        device_id: "2".into(),
+        device_name: "Phone".into(),
+        incoming: false,
+        phase: "active".into(),
+        bytes_done: 1_000_000,
+        bytes_total: 4_000_000,
+        title: "Video".into(),
+        error: String::new(),
+        text: Some("private".into()),
+        bytes_per_second: None,
+        seconds_remaining: None,
+    };
+    assert_eq!(active_progress(&t), "25% of 4.0 MB");
+    let json = serde_json::to_value(&t).unwrap();
+    for key in ["bytesPerSecond", "secondsRemaining", "text"] {
+        assert!(json.get(key).is_none());
+    }
+    t.bytes_per_second = Some(500_000);
+    t.seconds_remaining = Some(6);
+    let json = serde_json::to_value(&t).unwrap();
+    assert_eq!(json["bytesPerSecond"], 500_000);
+    assert_eq!(json["secondsRemaining"], 6);
+    assert_eq!(
+        transfer_line(&t),
+        "1  active  Phone  Video  25% of 4.0 MB · 500.0 kB/s · 0:06 left"
+    );
+    t.phase = "waiting".into();
+    assert_eq!(
+        transfer_line(&t),
+        "1  waiting  Phone  Video  Resumes automatically"
+    );
+    t.phase = "done".into();
+    assert_eq!(transfer_line(&t), "1  done  Phone  Video");
+}
+
+#[test]
+fn duration_includes_hours_only_when_needed() {
+    assert_eq!(duration(3599), "59:59");
+    assert_eq!(duration(3600), "1:00:00");
+    assert_eq!(duration(3661), "1:01:01");
 }
 
 #[test]

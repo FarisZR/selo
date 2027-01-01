@@ -18,12 +18,11 @@ service and full-screen ringing. Neither build requests a battery exemption.
 3. In [Play App Signing](https://support.google.com/googleplay/android-developer/answer/9842756),
    choose the option to provide the existing app signing key. Follow the
    Console's PEPK instructions privately. **Verify the app signing certificate
-   before the first rollout.** Existing APK installs need the same signing
-   identity to update without losing pairing and transfer history.
-   APKs up to v0.11.0 used the app ID `io.github.fariszr.selo` and cannot
-   update to the current one.
+   before the first rollout.** In-place updates between GitHub and Play
+   require the same app ID (`com.fariszr.selo`) and signing identity.
 
-The public v0.9.0 APK signing certificate has this SHA-256 fingerprint.
+The release workflow checks the APK signing certificate against this SHA-256
+fingerprint.
 
 ```text
 4d35077fcc9d57acba39a2c2d1dc19717fbc29f4f0566488b63d212d2748cf54
@@ -54,7 +53,7 @@ and `SELO_KEY_PASSWORD` in the environment. The Gradle build also accepts
 node store-assets/check.mjs
 cd android
 # Example only. Check the highest code on every track before choosing a version.
-export SELO_VERSION_NAME=0.11.0 SELO_VERSION_CODE=1100
+export SELO_VERSION_NAME=0.12.0 SELO_VERSION_CODE=1200
 ./gradlew --no-configuration-cache verifyPlayBundle lintPlay
 jarsigner -verify -strict -keystore "$SELO_KEYSTORE_FILE" -storepass:env SELO_KEYSTORE_PASSWORD \
   app/build/outputs/bundle/play/app-play.aab "$SELO_KEY_ALIAS"
@@ -116,20 +115,24 @@ to review the final build and providers before attesting.
 
 ## Release checks
 
-- Install from the internal track on a phone and tablet. Also update a signed
-  GitHub APK in place. Check Play's pre-launch report, native library
-  alignment and the signing certificate in App integrity.
-- Pair two v0.9.0 devices and update just one. Queue a transfer and check
-  for the update notice. Update the other device and verify that the
-  [new pairing protocol](extension-audit.md#upgrade-and-verification)
-  delivers the transfer without pairing again.
+- Install from the internal track on a phone and tablet. Check Play’s
+  pre-launch report, native library alignment and signing certificate in
+  App integrity.
+- **In-place update.** Start with a direct APK that uses `com.fariszr.selo`,
+  the same app signing certificate and a lower version code than the Play
+  build. If no GitHub release qualifies, build that APK locally with the
+  release key. Pair a device, take it offline and queue a file. Update from
+  the internal track. Check that the pairing and history remain and that the
+  file arrives when the device reconnects.
 - Skip setup and test file transfer both ways. Test screen-off delivery on
   Wi-Fi and mobile data, reconnect after a restart, retry an interrupted file
   and check local-only delivery. Test FCM and a separate UnifiedPush provider.
 - Check that automatic outgoing clipboard, notification and phone-state
   sharing wait for opt-in, including after an APK upgrade. Test manual sends,
   sensitive clips, reply, dismissal, per-device exclusions and revocation.
-  Check Ring and Stop on a locked device.
+  On Android 15 or later, compare a normal message with a sample one-time
+  code. Android [may hide the code](https://developer.android.com/about/versions/15/behavior-changes-all#otp_redaction)
+  from Selo. Check Ring and Stop on a locked device.
 - If the [personal-account testing rule](https://support.google.com/googleplay/android-developer/answer/14151465)
   applies, keep at least 12 testers continuously opted in to a closed test
   for 14 days before applying for production access. Review feedback and

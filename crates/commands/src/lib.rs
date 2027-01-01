@@ -1,6 +1,7 @@
 use std::{
     io::{IsTerminal, Read, Write},
     path::PathBuf,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Result, bail, ensure};
@@ -78,6 +79,10 @@ pub fn run(args: Args, client: &dyn CliClient) -> Result<String> {
             if devices.is_empty() {
                 return Ok(NO_DEVICES.into());
             }
+            let now_ms = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64;
             Ok(devices
                 .iter()
                 .map(|d| {
@@ -89,7 +94,7 @@ pub fn run(args: Args, client: &dyn CliClient) -> Result<String> {
                         "{}  ({}{}{battery}){}",
                         d.name,
                         d.kind,
-                        if d.connected { ", connected" } else { "" },
+                        device_status(d, now_ms),
                         if d.version_note.is_empty() {
                             String::new()
                         } else {
@@ -107,7 +112,7 @@ pub fn run(args: Args, client: &dyn CliClient) -> Result<String> {
             }
             Ok(rows
                 .iter()
-                .map(|t| format!("{}  {}  {}  {}", t.id, t.phase, t.device_name, t.title))
+                .map(progress::transfer_line)
                 .collect::<Vec<_>>()
                 .join("\n"))
         }
@@ -297,6 +302,23 @@ fn state(on: bool) -> &'static str {
 }
 
 const NO_DEVICES: &str = "No devices yet. Run 'selo pair' to add one.";
+
+fn device_status(d: &CliDevice, now_ms: u64) -> String {
+    if d.connected {
+        return ", connected".into();
+    }
+    let Some(last) = d.last_seen_ms else {
+        return String::new();
+    };
+    let (count, unit) = match now_ms.saturating_sub(last) / 60_000 {
+        0 => return ", last seen just now".into(),
+        m @ 1..60 => (m, "minute"),
+        m @ 60..1440 => (m / 60, "hour"),
+        m => (m / 1440, "day"),
+    };
+    let plural = if count == 1 { "" } else { "s" };
+    format!(", last seen {count} {unit}{plural} ago")
+}
 
 fn pick<'a>(devices: &'a [CliDevice], label: Option<&str>) -> Result<&'a CliDevice> {
     ensure!(!devices.is_empty(), NO_DEVICES);
@@ -495,10 +517,31 @@ mod tests {
             kind: "phone".into(),
             connected: false,
             version_note: String::new(),
+            last_seen_ms: None,
             receives: vec!["file".into(), "text".into()],
             battery: None,
             ring: None,
         }
+    }
+
+    #[test]
+    fn last_seen_is_relative_only_for_known_offline_devices() {
+        let mut phone = device("1", "Phone");
+        assert_eq!(device_status(&phone, 0), "");
+        assert!(
+            serde_json::to_value(&phone)
+                .unwrap()
+                .get("lastSeenMs")
+                .is_none()
+        );
+        phone.last_seen_ms = Some(1000);
+        assert_eq!(serde_json::to_value(&phone).unwrap()["lastSeenMs"], 1000);
+        assert_eq!(device_status(&phone, 999), ", last seen just now");
+        assert_eq!(device_status(&phone, 61_000), ", last seen 1 minute ago");
+        assert_eq!(device_status(&phone, 7_201_000), ", last seen 2 hours ago");
+        assert_eq!(device_status(&phone, 86_401_000), ", last seen 1 day ago");
+        phone.connected = true;
+        assert_eq!(device_status(&phone, 61_000), ", connected");
     }
 
     #[test]

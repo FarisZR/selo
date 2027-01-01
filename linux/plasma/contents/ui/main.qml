@@ -22,6 +22,19 @@ PlasmoidItem {
     hideOnWindowDeactivate: !picker.visible
 
     Selo { id: selo }
+
+    function transferDetail(t) {
+        if (t.phase === "waiting")
+            return i18n("Will resume automatically");
+        if (t.phase !== "active" || !t.bytesPerSecond || !t.secondsRemaining)
+            return "";
+        const minutes = Math.floor(t.secondsRemaining / 60);
+        const pad = n => String(n).padStart(2, "0");
+        const prefix = minutes < 60 ? minutes : Math.floor(minutes / 60) + ":" + pad(minutes % 60);
+        return i18n("%1/s · %2 remaining", Qt.locale().formattedDataSize(t.bytesPerSecond, 1, Locale.DataSizeSIFormat),
+            prefix + ":" + pad(t.secondsRemaining % 60));
+    }
+
     // A change to Klipper's private model must not disable file transfers.
     Loader {
         id: history
@@ -162,6 +175,9 @@ PlasmoidItem {
                         readonly property int percent: battery ? battery[0].value : 0
                         readonly property bool charging: battery ? battery[1] : false
                         readonly property var ring: selo.rings[modelData.id]
+                        readonly property double seen: Number(selo.lastSeen[modelData.id] ?? 0)
+                        readonly property string lastSeen: !modelData.connected && seen > 0
+                            ? i18n("Last seen %1", new Date(seen).toLocaleString(Qt.locale(), Locale.ShortFormat)) : ""
                         Layout.fillWidth: true
                         PC.ItemDelegate {
                             Layout.fillWidth: true
@@ -169,7 +185,7 @@ PlasmoidItem {
                             highlighted: drop.containsDrag
                             onClicked: root.choose([row.modelData.id], row.modelData.name)
                             Accessible.name: i18n("Send files to %1", row.modelData.name)
-                            Accessible.description: !row.modelData.connected ? ""
+                            Accessible.description: !row.modelData.connected ? row.lastSeen
                                 : !row.battery ? i18n("Connected")
                                 : row.charging ? i18n("Connected, battery %1%, charging", row.percent)
                                 : i18n("Connected, battery %1%", row.percent)
@@ -179,11 +195,21 @@ PlasmoidItem {
                                     implicitWidth: Kirigami.Units.iconSizes.medium
                                     implicitHeight: implicitWidth
                                 }
-                                PC.Label {
+                                ColumnLayout {
                                     Layout.fillWidth: true
-                                    text: row.modelData.name
-                                    textFormat: Text.PlainText
-                                    elide: Text.ElideRight
+                                    spacing: 0
+                                    PC.Label {
+                                        Layout.fillWidth: true
+                                        text: row.modelData.name
+                                        textFormat: Text.PlainText
+                                        elide: Text.ElideRight
+                                    }
+                                    PlasmaExtras.DescriptiveLabel {
+                                        Layout.fillWidth: true
+                                        visible: text !== ""
+                                        text: row.lastSeen
+                                        wrapMode: Text.Wrap
+                                    }
                                 }
                                 PlasmaExtras.DescriptiveLabel {
                                     visible: text !== ""
@@ -282,6 +308,12 @@ PlasmoidItem {
                                 text: job.model.phase === "waiting" ? i18n("Waiting for %1", job.model.device)
                                     : job.model.phase === "connecting" ? i18n("Connecting to %1", job.model.device)
                                     : job.model.incoming ? i18n("From %1", job.model.device) : i18n("To %1", job.model.device)
+                            }
+                            PlasmaExtras.DescriptiveLabel {
+                                Layout.fillWidth: true
+                                visible: text !== ""
+                                text: root.transferDetail(job.model)
+                                wrapMode: Text.Wrap
                             }
                             PC.ProgressBar {
                                 Layout.fillWidth: true

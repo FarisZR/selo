@@ -148,7 +148,7 @@ if [[ $mode != screenshots ]]; then
     codesign "${sign[@]}" -i io.github.fariszr.Selo.agent "$bundle/Helpers/selo-agent"
     codesign "${sign[@]}" -i io.github.fariszr.Selo.cli "$bundle/Helpers/selo"
 fi
-compile "$bundle/MacOS/Selo" ${gui[@]+"${gui[@]}"} App/*.swift ../locales/Strings.swift
+compile "$bundle/MacOS/Selo" ${gui[@]+"${gui[@]}"} App/*.swift ../ios/Shared/Status.swift ../locales/Strings.swift
 codesign "${sign[@]}" --entitlements Selo.entitlements "$app"
 codesign --verify --deep --strict "$app"
 if [[ $mode != screenshots ]]; then

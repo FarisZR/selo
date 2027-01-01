@@ -85,12 +85,16 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+internal const val PAIR_PREFIX = "selo://pair/"
+internal const val RECEIVE_PREFIX = "selo://receive/"
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun PairingScreen(
     core: Core,
     activity: Activity?,
     onPairedDone: (Device) -> Unit,
+    onOneTime: (String) -> Unit,
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -98,6 +102,7 @@ fun PairingScreen(
     val scope = rememberCoroutineScope()
 
     var pairLink by remember { mutableStateOf<String?>(null) }
+    var oneTimeLink by remember { mutableStateOf<String?>(null) }
     var linkError by remember { mutableStateOf<String?>(null) }
     var scanning by remember { mutableStateOf(false) }
     var cameraDenied by remember { mutableStateOf(false) }
@@ -151,6 +156,10 @@ fun PairingScreen(
         if (trimmed.isEmpty() || pairingInProgress || pairedDevice != null) return
         scanning = false
         pairError = null
+        if (trimmed.startsWith(RECEIVE_PREFIX)) {
+            oneTimeLink = trimmed
+            return
+        }
         pairingInProgress = true
         scope.launch {
             runCatching { core.pair(trimmed) }
@@ -266,7 +275,7 @@ fun PairingScreen(
 
                 PairingViewState.Scanning -> {
                     QrScannerView(
-                        onCodeScanned = { code -> submitLink(code) },
+                        onCodeScanned = { code -> if (scanning) submitLink(code) },
                         onPasteClick = {
                             scanning = false
                             showPasteDialog = true
@@ -329,7 +338,7 @@ fun PairingScreen(
                                 }
 
                                 Text(
-                                    text = stringResource(R.string.pair_any_of_your_devices_to),
+                                    text = stringResource(R.string.scan_with_a_trusted_device),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     textAlign = TextAlign.Center,
@@ -483,9 +492,22 @@ fun PairingScreen(
         }
     }
 
+    if (pairedDevice == null) oneTimeLink?.let { link ->
+        AlertDialog(
+            onDismissRequest = { oneTimeLink = null },
+            text = { Text(stringResource(R.string.switch_to_one_time_send)) },
+            confirmButton = {
+                TextButton(onClick = { onOneTime(link) }) { Text(stringResource(R.string.one_time_transfer)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { oneTimeLink = null }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+    }
+
     if (showPasteDialog) {
         val initialClip = remember {
-            readClipboardText(context)?.trim()?.takeIf { it.startsWith("selo://pair/") }.orEmpty()
+            readClipboardText(context)?.trim()?.takeIf { it.startsWith(PAIR_PREFIX) || it.startsWith(RECEIVE_PREFIX) }.orEmpty()
         }
         var linkDraft by remember { mutableStateOf(initialClip) }
 
@@ -578,7 +600,7 @@ internal fun QrScannerView(
                     try {
                         if (!matched.get()) {
                             val text = decoder.decode(image)?.trim()
-                            if (text != null && text.startsWith(if (oneTime) "selo://receive/" else "selo://pair/") &&
+                            if (text != null && (text.startsWith(PAIR_PREFIX) || text.startsWith(RECEIVE_PREFIX)) &&
                                 matched.compareAndSet(false, true)
                             ) {
                                 mainExecutor.execute { onCodeScanned(text) }

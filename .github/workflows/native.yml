@@ -21,6 +21,7 @@ on:
       - tests/install.sh
       - tests/downloads.mjs
       - tests/reports.mjs
+      - tests/receiver.mjs
       - web/build.sh
       - web/static/app.js
       - web/static/worker.js
@@ -73,7 +74,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node --test tests/downloads.mjs tests/reports.mjs
+      - run: node --test tests/downloads.mjs tests/reports.mjs tests/receiver.mjs
       - id: select
         env:
           GH_TOKEN: ${{ github.token }}

@@ -70,6 +70,8 @@ pub struct Device {
     /// Set while it rings because we asked it to, and shortly after.
     #[uniffi(default = None)]
     pub ring: Option<RingStatus>,
+    #[uniffi(default = None)]
+    pub last_seen_ms: Option<u64>,
 }
 
 #[derive(uniffi::Record)]
@@ -147,6 +149,10 @@ pub struct Transfer {
     /// A web address that a paired device shared and a desktop should open.
     #[uniffi(default = None)]
     pub link: Option<String>,
+    #[uniffi(default = None)]
+    pub bytes_per_second: Option<u64>,
+    #[uniffi(default = None)]
+    pub seconds_remaining: Option<u64>,
 }
 
 /// An open file. The engine takes ownership of the descriptor.
@@ -1067,6 +1073,7 @@ impl From<engine::Peer> for Device {
                 engine::DeviceKind::Desktop => DeviceKind::Desktop,
             },
             connected: p.connected,
+            last_seen_ms: p.last_seen_ms,
             version_note: p.version_note,
             share: p.share.into(),
             receives: p.receives.into_iter().collect(),
@@ -1105,6 +1112,8 @@ impl From<engine::Transfer> for Transfer {
             text: t.text,
             bytes_done: t.bytes_done,
             bytes_total: t.bytes_total,
+            bytes_per_second: t.bytes_per_second,
+            seconds_remaining: t.seconds_remaining,
             direct: t.direct,
             saved: t
                 .saved

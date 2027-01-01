@@ -27,7 +27,7 @@ use tracing::{debug, info, warn};
 use crate::{
     Config, Event, Network, Peer, Source, Transfer,
     battery::Batteries,
-    continuity::{Continuity, refuse},
+    continuity::{Continuity, now_ms, refuse},
     files,
     media::Players,
     mesh::{Applied, MeshSync},
@@ -137,6 +137,8 @@ pub(crate) struct Inner {
     pub inbox_names: BTreeSet<String>,
     pub inbox_changed: Notify,
     pending: AtomicUsize,
+    /// Held while copies of lent files are made or removed.
+    pub(crate) spool: Mutex<()>,
     last_activity: Mutex<Instant>,
     started: tokio::time::Instant,
     pub shutdown: CancellationToken,
@@ -269,6 +271,7 @@ impl Engine {
             inbox_names: inbox.iter().cloned().collect(),
             inbox_changed: Notify::new(),
             pending: AtomicUsize::new(0),
+            spool: Default::default(),
             last_activity: Mutex::new(Instant::now()),
             started: tokio::time::Instant::now(),
             shutdown: CancellationToken::new(),
@@ -298,7 +301,19 @@ impl Engine {
 
     /// Closes connections cleanly. Unfinished transfers stay queued.
     pub async fn shutdown(&self) {
-        self.inner.shutdown.cancel();
+        {
+            let links = self.inner.links.lock().unwrap();
+            self.inner.shutdown.cancel();
+            if !links.is_empty() {
+                let mut store = self.inner.store.lock().unwrap();
+                for id in links.keys() {
+                    if let Some(peer) = store.peer_mut(id) {
+                        peer.last_seen_ms = Some(now_ms());
+                    }
+                }
+                store.save_logged();
+            }
+        }
         self.inner.endpoint.close().await;
     }
 
@@ -350,6 +365,7 @@ impl Engine {
                     name: p.name.clone(),
                     kind: p.kind,
                     connected,
+                    last_seen_ms: p.last_seen_ms,
                     ring: self.inner.ring_status(&p.id),
                     version_note: p.version.note(),
                     share: p.share,
@@ -507,14 +523,9 @@ impl Engine {
     /// Sends the same files to several devices, one transfer each.
     pub fn send_many(&self, peers: &[EndpointId], sources: Vec<Source>) -> Result<Vec<String>> {
         self.inner.check_takes(peers, content::FILE)?;
-        let copies = peers
-            .iter()
-            .map(|_| sources.iter().map(Source::try_clone).collect())
-            .collect::<Result<Vec<Vec<_>>>>()?;
         peers
             .iter()
-            .zip(copies)
-            .map(|(peer, sources)| self.send(*peer, sources))
+            .map(|peer| self.send(*peer, sources.clone()))
             .collect()
     }
 
@@ -594,7 +605,7 @@ impl Engine {
     pub fn park(&self) {
         let jobs = self.inner.jobs.lock().unwrap().clone();
         for job in jobs {
-            if let Err(e) = job.park(&self.spool_dir()) {
+            if let Err(e) = self.inner.save_lent(&job) {
                 job.fail(
                     &self.inner,
                     format!("Could not keep transfer for later: {e:#}"),
@@ -1163,9 +1174,15 @@ impl Inner {
                 || peer.addr.addrs != device.addr.addrs
                 || peer.wake != device.wake
                 || peer.informed != informed;
-            if !changed {
+            let now = now_ms();
+            if !changed
+                && peer
+                    .last_seen_ms
+                    .is_some_and(|last| now.abs_diff(last) < 60_000)
+            {
                 return;
             }
+            peer.last_seen_ms = Some(now);
             peer.name = name;
             peer.kind = device.kind;
             peer.version = version;
@@ -1429,16 +1446,7 @@ impl Inner {
             if let Some(endpoint) = direct {
                 endpoint.close().await;
             }
-            {
-                let mut links = this.links.lock().unwrap();
-                if links
-                    .get(&id)
-                    .is_some_and(|c| c.stable_id() == conn.stable_id())
-                {
-                    links.remove(&id);
-                }
-            }
-            this.emit(Event::PeersChanged);
+            this.forget_link(&conn);
         });
     }
 
@@ -2060,12 +2068,26 @@ impl Inner {
 
     pub fn drop_link(&self, conn: &Connection) {
         conn.close(proto::CLOSE_NORMAL, b"stalled");
+        self.forget_link(conn);
+    }
+
+    fn forget_link(&self, conn: &Connection) {
         let mut links = self.links.lock().unwrap();
         if links
             .get(&conn.remote_id())
             .is_some_and(|c| c.stable_id() == conn.stable_id())
         {
-            links.remove(&conn.remote_id());
+            let id = conn.remote_id();
+            links.remove(&id);
+            if !self.shutdown.is_cancelled() {
+                let mut store = self.store.lock().unwrap();
+                if let Some(peer) = store.peer_mut(&id) {
+                    peer.last_seen_ms = Some(now_ms());
+                    store.save_logged();
+                }
+            }
+            drop(links);
+            self.emit(Event::PeersChanged);
         }
     }
 
@@ -2134,7 +2156,13 @@ impl Inner {
                 queued.data,
             ),
             Err(e) => {
-                let _ = std::fs::remove_dir_all(spool_dir(&self.config.data_dir).join(&queued.id));
+                self.remove_spooled(
+                    queued
+                        .files
+                        .iter()
+                        .map(|f| self.config.data_dir.join(&f.path)),
+                    &queued.id,
+                );
                 self.add_job(Job::from_failure(FailedSend {
                     id: queued.id,
                     peer: queued.peer,

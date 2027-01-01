@@ -391,8 +391,8 @@ Galaxy Tab  (tablet, connected)
                     <div>
                         <h3>Calls and messages on your computer</h3>
                         <p>When your phone rings, see who’s calling while Selo mutes the computer. The sound comes back afterwards.</p>
-                        <p>Reply to messages from your keyboard. Dismiss a notification and it’s gone from your phone too.</p>
-                        <p class="note">From Android phones, including calls in other apps.</p>
+                        <p>Reply from your keyboard when the app supports it. Dismiss a notification and it’s gone from your phone too.</p>
+                        <p class="note">From Android phones, including calls in other apps. Android 15 and later may hide one-time codes.</p>
                     </div>
                     <img src="./call.webp" width="1250" height="560" loading="lazy" alt="Selo showing an incoming call from Dana and a message from Alex with a reply box">
                 </div>
@@ -565,7 +565,7 @@ reader.<b>send_data</b>(
                     </summary>
                     <div class="guide">
                         <a class="button" id="exe" href="https://github.com/FarisZR/selo/releases/latest/download/selo-windows-x86_64-setup.exe"><svg aria-hidden="true"><use href="#down"/></svg>Download EXE</a>
-                        <p>Run the installer on your Windows PC. It includes the .NET runtime.</p>
+                        <p>The installer includes the .NET runtime. Windows may warn you about an unknown publisher on first install.</p>
                     </div>
                 </details>
                 <details id="linux">
@@ -580,7 +580,6 @@ reader.<b>send_data</b>(
                         <p>Open the file in GNOME Software or KDE Discover, then install the service below. <a class="link" href="https://flatpak.org/setup/">Set up Flatpak</a></p>
 
                         <h3>Command line and background service</h3>
-                        <p><strong>Used the old installer?</strong> Run the <a class="link" href="https://github.com/FarisZR/selo/blob/main/linux/README.md#install-or-update">quick installer</a> once or <a class="link" href="https://github.com/FarisZR/selo/blob/main/linux/README.md#manual-migration">migrate manually</a>. Otherwise the service can keep running the old copy in <code>~/.local/bin</code>.</p>
                         <p>Choose one method. Run the commands as your regular user in a systemd session. On a server, skip the desktop app.</p>
                         <details name="linux-method">
                             <summary>Debian 12+ and Ubuntu 22.04+ · APT</summary>
@@ -630,7 +629,7 @@ brew trust --cask fariszr/tap/selo &amp;&amp;
 brew install --cask fariszr/tap/selo</code>
                             </div>
                         </details>
-                        <p>The quick install uses sudo to add the APT or DNF repository. It uses Homebrew on other systems or if Homebrew already manages Selo. <a class="link" href="/install.sh">Read the script</a> · <a class="link" href="https://github.com/FarisZR/selo/blob/main/linux/README.md#install-or-update">Updates and migration</a></p>
+                        <p>The quick install uses sudo to add the APT or DNF repository. It uses Homebrew on other systems or if Homebrew already manages Selo. <a class="link" href="/install.sh">Read the script</a> · <a class="link" href="https://github.com/FarisZR/selo/blob/main/linux/README.md#install-or-update">Updates</a></p>
                     </div>
                 </details>
                 <details id="android">
@@ -649,7 +648,8 @@ brew install --cask fariszr/tap/selo</code>
                 </details>
                 <div class="platform" id="mac">
                     <strong><img loading="lazy" src="./apple.svg" width="26" height="26" alt="">macOS</strong>
-                    <span>macOS 14+ · Apple silicon or Intel · <a class="link" href="https://github.com/FarisZR/selo/blob/main/macos/README.md#command-line">CLI setup</a></span>
+                    <span>macOS 14+ · Apple silicon or Intel · <a class="link" href="https://github.com/FarisZR/selo/blob/main/macos/README.md#command-line">CLI setup</a><br>
+                        Selo isn’t notarized, so <a class="link" href="https://support.apple.com/en-us/102445">macOS may warn you on first launch</a>.</span>
                     <span>
                         <a class="link" id="dmg" href="https://github.com/FarisZR/selo/releases/latest/download/Selo-macOS.dmg">Download DMG <svg aria-hidden="true"><use href="#down"/></svg></a>
                         <span id="mac-fallback" hidden>No DMG in the <a class="link" href="https://github.com/FarisZR/selo/releases/latest">latest release</a> yet.</span>

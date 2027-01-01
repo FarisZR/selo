@@ -17,11 +17,15 @@ record Media(string Player, string App, string Title, string Artist, bool Playin
     [property: JsonPropertyName("position_ms")] long? Position, [property: JsonPropertyName("duration_ms")] long? Duration, double Rate,
     [property: JsonPropertyName("can_toggle")] bool CanToggle, [property: JsonPropertyName("can_next")] bool CanNext,
     [property: JsonPropertyName("can_previous")] bool CanPrevious, [property: JsonPropertyName("can_seek")] bool CanSeek);
-record Peer(string Id, string Name, string Kind, bool Connected, Features Share, string[] Receives, Battery? Battery, RingStatus? Ring, Media? Media)
+record Peer(string Id, string Name, string Kind, bool Connected, Features Share, string[] Receives, Battery? Battery,
+    RingStatus? Ring, Media? Media, ulong? LastSeenMs)
 {
-    public string Status => Ring?.Note ?? (!Connected ? Tr("Available on demand")
+    public string Status => Ring?.Note ?? (!Connected ? OfflineStatus
         : Battery == null ? Tr("Connected")
         : Tr(Battery.Charging ? "Connected, battery {0}%, charging" : "Connected, battery {0}%", Battery.Percent));
+    string OfflineStatus => LastSeenMs is { } ms && ms <= (ulong)DateTimeOffset.MaxValue.ToUnixTimeMilliseconds()
+        ? Tr("Last seen {0}", DateTimeOffset.FromUnixTimeMilliseconds((long)ms).LocalDateTime.ToString("g"))
+        : Tr("Available on demand");
     public string SendLabel => Tr("Send to {0}", Name);
     public bool Ringing => Ring?.On == true;
     public bool CanRing => Receives.Contains("ring");
@@ -42,7 +46,8 @@ record Notice(string Id, [property: JsonPropertyName("app_id")] string AppId, st
     [property: JsonPropertyName("dismiss_id")] string? DismissId, NoticeButton[]? Buttons);
 record Call(string Id, string Caller, string App, string Phase);
 record Transfer(string Id, string Peer, string Name, bool Incoming, string Phase, string[] Names,
-    int Count, string? Text, ulong Done, ulong Total, bool Direct, string[] Saved, string? Error, string? Link)
+    int Count, string? Text, ulong Done, ulong Total, bool Direct, string[] Saved, string? Error, string? Link,
+    ulong? BytesPerSecond, ulong? SecondsRemaining)
 {
     public bool Finished => Phase is "done" or "failed" or "cancelled";
     public bool CanCopy => Incoming && Phase == "done" && Text != null;
@@ -62,11 +67,20 @@ record Transfer(string Id, string Peer, string Name, bool Incoming, string Phase
     public string Detail => Phase switch
     {
         "failed" => Error ?? Tr("Try again"),
-        "active" => Tr("{0} of {1} · {2}", Size(Done), Size(Total), Direct ? Tr("Direct") : Tr("Via relay")),
+        "active" => Progress(),
         "waiting" => Tr("Will resume automatically"),
         _ when CanReveal => string.Join(Environment.NewLine, Saved.Take(3)),
         _ => Text == null ? Size(Total) : Tr("Text"),
     };
+
+    string Progress()
+    {
+        var progress = Tr("{0} of {1} · {2}", Size(Done), Size(Total), Direct ? Tr("Direct") : Tr("Via relay"));
+        if (BytesPerSecond is not { } rate || SecondsRemaining is not { } seconds) return progress;
+        var time = seconds < 3600 ? $"{seconds / 60}:{seconds % 60:00}"
+            : $"{seconds / 3600}:{seconds / 60 % 60:00}:{seconds % 60:00}";
+        return progress + " · " + Tr("{0}/s · {1} remaining", Size(rate), time);
+    }
 
     static string Size(ulong bytes) => bytes switch
     {

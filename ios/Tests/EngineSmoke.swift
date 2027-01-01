@@ -58,6 +58,24 @@ struct EngineSmoke {
         }
         let state = try await app.snapshot()
         precondition(state.features == sharing && state.devices.first?.share == sharing)
+        precondition(peer.lastSeenMs != nil)
+        func lastSeen(_ connected: Bool, _ seen: UInt64?) -> String? {
+            Device(id: peer.id, name: peer.name, kind: peer.kind, connected: connected, versionNote: "",
+                   share: sharing, receives: [], lastSeenMs: seen).lastSeen
+        }
+        precondition(lastSeen(false, nil) == nil && lastSeen(true, peer.lastSeenMs) == nil)
+        precondition(lastSeen(false, peer.lastSeenMs) != nil)
+        func note(_ phase: Phase, _ seconds: UInt64?) -> String? {
+            Transfer(id: "test", deviceId: peer.id, deviceName: peer.name, incoming: false, phase: phase,
+                     names: ["file"], fileCount: 1, text: nil, bytesDone: 1, bytesTotal: 20_000_000,
+                     direct: true, saved: [], error: nil, bytesPerSecond: 1000, secondsRemaining: seconds).progressNote
+        }
+        precondition(note(.active, nil) == nil && note(.done, 30) == nil)
+        precondition(note(.waiting, 30) == localized("Will resume automatically"))
+        let minute = Duration.seconds(61).formatted(.time(pattern: .minuteSecond))
+        let hour = Duration.seconds(3661).formatted(.time(pattern: .hourMinuteSecond))
+        precondition(note(.active, 61)?.contains(minute) == true)
+        precondition(note(.active, 3661)?.contains(hour) == true)
 
         var apps = IncomingApps()
         apps.set(nil, allowed: false)

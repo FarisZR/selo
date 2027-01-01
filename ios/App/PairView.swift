@@ -9,6 +9,7 @@ struct PairView: View {
     @State private var scanning = false
     @State private var entering = false
     @State private var link = ""
+    @State private var oneTimeLink: String?
 
     var body: some View {
         NavigationStack {
@@ -29,7 +30,7 @@ struct PairView: View {
                         }
                         .controlSize(.large)
                     }
-                    Label("Pair only your own devices.", systemImage: "lock.fill")
+                    Label("Only pair with your own devices. They join your network and can send files without asking.", systemImage: "lock.fill")
                         .foregroundStyle(.secondary).font(.footnote)
                 }
                 .frame(maxWidth: 370)
@@ -44,14 +45,30 @@ struct PairView: View {
             .alert("Paste pairing link", isPresented: $entering) {
                 TextField("selo://pair/…", text: $link)
                     .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-                Button("Pair") { client.pair(link) }.disabled(link.isEmpty)
+                Button("Pair") { submit(link) }.disabled(link.isEmpty)
                 Button("Cancel", role: .cancel) {}
             }
-            .scanLink($scanning, prefix: "selo://pair/", paste: { entering = true }, accept: client.pair)
+            .scanLink($scanning, paste: { entering = true }, accept: submit)
+            .alert("This is a one-time transfer code. Switch to Send?", isPresented: Binding(
+                get: { oneTimeLink != nil }, set: { if !$0 { oneTimeLink = nil } }),
+                presenting: oneTimeLink) { code in
+                Button("One-time transfer") { client.sheet = .oneTime(code) }
+                Button("Cancel", role: .cancel) {}
+            }
         }
         .interactiveDismissDisabled(client.pairing)
         .onAppear { if client.code == nil { client.newCode() } }
         .onDisappear { if !scanning { client.endPairing() } }
+    }
+
+    private func submit(_ value: String) {
+        let code = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if code.hasPrefix("selo://receive/") {
+            link = ""
+            oneTimeLink = code
+        } else {
+            client.pair(code)
+        }
     }
 }
 
@@ -100,19 +117,19 @@ struct LinkCode: View {
 }
 
 extension View {
-    func scanLink(_ scanning: Binding<Bool>, prefix: String, paste: @escaping () -> Void,
+    func scanLink(_ scanning: Binding<Bool>, paste: @escaping () -> Void,
                   accept: @escaping (String) -> Void) -> some View {
-        modifier(LinkScanner(scanning: scanning, prefix: prefix, paste: paste, accept: accept))
+        modifier(LinkScanner(scanning: scanning, paste: paste, accept: accept))
     }
 }
 
 private struct LinkScanner: ViewModifier {
     @Binding var scanning: Bool
-    let prefix: String
     let paste: () -> Void
     let accept: (String) -> Void
     @State private var cameraError = false
     @State private var presenting = false
+    @State private var scanned: String?
 
     func body(content: Content) -> some View {
         content
@@ -131,11 +148,18 @@ private struct LinkScanner: ViewModifier {
                 Button("Paste link") { paste() }
                 Button("Cancel", role: .cancel) {}
             } message: { Text("Allow camera access in Settings or paste a link instead.") }
-            .fullScreenCover(isPresented: $presenting, onDismiss: { scanning = false }) {
+            .fullScreenCover(isPresented: $presenting, onDismiss: {
+                scanning = false
+                if let scanned {
+                    self.scanned = nil
+                    accept(scanned)
+                }
+            }) {
                 NavigationStack {
-                    Scanner(prefix: prefix) { value in
+                    Scanner { value in
+                        scanned = value
                         presenting = false
-                        if let value { accept(value) } else { cameraError = true }
+                        if value == nil { cameraError = true }
                     }
                     .ignoresSafeArea()
                     .navigationTitle("Scan code")
@@ -147,9 +171,8 @@ private struct LinkScanner: ViewModifier {
 }
 
 private struct Scanner: UIViewControllerRepresentable {
-    let prefix: String
     let result: (String?) -> Void
-    func makeCoordinator() -> Coordinator { Coordinator(prefix: prefix, result: result) }
+    func makeCoordinator() -> Coordinator { Coordinator(result: result) }
 
     func makeUIViewController(context: Context) -> DataScannerViewController {
         let scanner = DataScannerViewController(recognizedDataTypes: [.barcode(symbologies: [.qr])],
@@ -166,16 +189,13 @@ private struct Scanner: UIViewControllerRepresentable {
     }
 
     final class Coordinator: NSObject, DataScannerViewControllerDelegate {
-        let prefix: String
         var result: ((String?) -> Void)?
-        init(prefix: String, result: @escaping (String?) -> Void) {
-            self.prefix = prefix
-            self.result = result
-        }
+        init(result: @escaping (String?) -> Void) { self.result = result }
         func dataScanner(_ scanner: DataScannerViewController, didAdd addedItems: [RecognizedItem],
                          allItems: [RecognizedItem]) {
             for case .barcode(let barcode) in addedItems {
-                if let link = barcode.payloadStringValue, link.hasPrefix(prefix) {
+                if let link = barcode.payloadStringValue,
+                   link.hasPrefix("selo://pair/") || link.hasPrefix("selo://receive/") {
                     result?(link)
                     result = nil
                     return

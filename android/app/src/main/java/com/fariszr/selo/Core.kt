@@ -381,8 +381,11 @@ class Core(context: Context) {
 
         runCatching { current.park() }
             .onFailure { Log.w(TAG, "park failed", it) }
-        runCatching { current.stop() }
-            .onFailure { Log.w(TAG, "stop failed", it) }
+        runCatching {
+            current.stop()
+            _devices.value = current.devices()
+            writeDeviceCacheIfChanged(appContext, _devices.value)
+        }.onFailure { Log.w(TAG, "stop failed", it) }
         runCatching { current.close() }
             .onFailure { Log.w(TAG, "close failed", it) }
         releaseBurstWakeLock()
@@ -1239,6 +1242,7 @@ class Core(context: Context) {
                                 kind = kind,
                                 connected = false,
                                 versionNote = obj.optString("versionNote"),
+                                lastSeenMs = obj.optLong("lastSeenMs").takeIf { it > 0 }?.toULong(),
                                 share = Features(
                                     clipboard = obj.optBoolean("shareClipboard", true),
                                     notifications = obj.optBoolean("shareNotifications", true),
@@ -1262,6 +1266,7 @@ class Core(context: Context) {
                         put("name", device.name)
                         put("kind", device.kind.name)
                         put("versionNote", device.versionNote)
+                        put("lastSeenMs", device.lastSeenMs?.toLong())
                         put("shareClipboard", device.share.clipboard)
                         put("shareNotifications", device.share.notifications)
                         put("shareCalls", device.share.calls)

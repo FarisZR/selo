@@ -21,8 +21,10 @@ class Selection(unittest.TestCase):
         for source in ("ios/App/HomeView.swift", "ios/Share/ShareViewController.swift", "ios/project.yml"):
             self.assertEqual(checks([source])["ios"], ["macos-26"])
         self.assertEqual(checks(["ios/Tests/EngineSmoke.swift"])["ios"], ["ubuntu-latest"])
-        for source in ("ios/Shared/Session.swift", "ios/native.sh"):
+        for source in ("ios/Shared/Session.swift", "ios/Shared/Status.swift", "ios/native.sh"):
             self.assertEqual(checks([source])["ios"], ["ubuntu-latest", "macos-26"])
+
+        self.assertTrue(checks(["ios/Shared/Status.swift"])["mac"])
 
     def test_apple_packages(self):
         for path in ("ios/sideload.yml", "ios/package.sh", "ios/project.yml", "macos/build.sh",

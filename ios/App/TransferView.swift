@@ -36,6 +36,9 @@ struct TransferRow: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(item.title).font(.body.weight(.medium)).lineLimit(1).truncationMode(.middle)
                         Text(item.detail).font(.subheadline).foregroundStyle(.secondary)
+                        if let note = item.progressNote {
+                            Text(note).font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
+                        }
                         if item.phase == .active && item.bytesTotal > 0 {
                             ProgressView(value: min(1, Double(item.bytesDone) / Double(item.bytesTotal)))
                                 .padding(.top, 4)
@@ -68,6 +71,7 @@ struct TransferDetail: View {
             List {
                 Section {
                     Text(current.detail)
+                    if let note = current.progressNote { Text(note).monospacedDigit().foregroundStyle(.secondary) }
                     if let text = current.text {
                         Text(text).textSelection(.enabled)
                         Button("Copy text", systemImage: "doc.on.doc") { client.copy(text); dismiss() }

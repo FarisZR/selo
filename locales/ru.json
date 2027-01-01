@@ -254,6 +254,7 @@
   "Keep connections open on Wi-Fi. On mobile data, use push for incoming transfers.": "Держать соединение открытым по Wi-Fi. В мобильной сети о входящих передачах сообщат push-уведомления.",
   "Keep screen on while waiting": "Не выключать экран во время ожидания",
   "Laptop": "Ноутбук",
+  "Last seen {0}": "Последнее подключение {0}",
   "Later": "Позже",
   "Leave blank for public relays or enter your own HTTPS address.": "Оставьте поле пустым, чтобы использовать общедоступные ретрансляторы, или введите свой HTTPS-адрес.",
   "Let someone send files or text without adding them to your devices.": "Получите файлы или текст от другого человека, не добавляя его устройство к своим.",
@@ -609,6 +610,8 @@
   "This disconnects it from all your devices.": "Оно отключится от всех ваших устройств.",
   "This disconnects the device from your network and cancels its transfers.": "Устройство отключится от всех ваших устройств, а его передачи будут отменены.",
   "This image is too large for the clipboard. Send it as a file.": "Это изображение слишком большое для буфера обмена. Отправьте его файлом.",
+  "This is a one-time transfer code. Switch to Send?": "Это код разовой передачи. Перейти на вкладку «Отправить»?",
+  "This is a pairing code. Ask for a one-time transfer code to send without pairing.": "Это код сопряжения. Чтобы отправить данные без сопряжения, попросите код разовой передачи.",
   "This notification is no longer available.": "Этого уведомления уже нет.",
   "To change sharing for one device, use its menu in the sidebar.": "Чтобы изменить обмен для одного устройства, откройте его меню в боковой панели.",
   "To send from Files, install {0} and restart Files.": "Чтобы отправлять из приложения «Файлы», установите {0} и перезапустите его.",
@@ -680,5 +683,6 @@
   "{0} · Saved to Downloads": "{0} · Сохранено в «Загрузки»",
   "{0} · {1} doesn’t accept this right now": "{0} · {1} сейчас это не принимает",
   "{0} · {1} of {2}": "{0} · {1} из {2}",
-  "{0} · {1}% of {2}": "{0} · {1} % из {2}"
+  "{0} · {1}% of {2}": "{0} · {1} % из {2}",
+  "{0}/s · {1} remaining": "{0}/с · осталось {1}"
 }

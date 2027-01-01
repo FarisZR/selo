@@ -13,6 +13,7 @@ Item {
     readonly property bool syncClipboard: online && settings.properties.ClipboardSync === true
     onSyncClipboardChanged: lastRemote = ""
     property var devices: []
+    property var lastSeen: ({})
     property var rings: ({})
     // By device: percent, and whether it is charging.
     property var batteries: ({})
@@ -46,7 +47,8 @@ Item {
                 found[id] = { on: reply[id][0], failed: reply[id][1], note: String(reply[id][2]) };
             rings = found;
         }, () => rings = {});
-        // An older service does not know this one.
+        // Older services may not provide these.
+        call("DeviceLastSeen", "()", [], found => lastSeen = found, () => lastSeen = {});
         call("DeviceBatteries", "()", [], found => batteries = found, () => batteries = {});
     }
 
@@ -81,7 +83,9 @@ Item {
         }
         running.set(index, {
             transferId: id, title: String(t.title), device: String(t["device-name"]),
-            phase, incoming: t.incoming, total: Number(t.total), done: Number(t.done)
+            phase, incoming: t.incoming, total: Number(t.total), done: Number(t.done),
+            bytesPerSecond: Number(t["bytes-per-second"] ?? 0),
+            secondsRemaining: Number(t["seconds-remaining"] ?? 0)
         });
     }
 
@@ -92,6 +96,7 @@ Item {
         onRegisteredChanged: {
             running.clear();
             root.devices = [];
+            root.lastSeen = {};
             root.batteries = {};
             root.rings = {};
             root.error = "";

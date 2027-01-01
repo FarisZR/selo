@@ -152,7 +152,7 @@ enum EngineSmoke {
         _ = try cli("pair", phone.startPairing())
         let peer = mac.devices()[0]
         let devices = try cli("devices", "--json")
-        precondition(devices.contains(peer.id) && devices.contains("Phone"))
+        precondition(devices.contains(peer.id) && devices.contains("Phone") && devices.contains("lastSeenMs"))
         _ = try cli("config", "--notifications", "off")
         let config = try cli("config", "--calls", "off")
         precondition(!mac.features().notifications && mac.features().clipboard)

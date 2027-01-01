@@ -6,7 +6,27 @@ using System.Threading.Channels;
 using Selo;
 
 var child = args.Length != 0;
-if (!child) CrashReportTest.Check();
+var json = JsonSerializerOptions.Web;
+if (!child)
+{
+    CrashReportTest.Check();
+    var offline = JsonSerializer.Deserialize<Peer>("""{"connected":false,"lastSeenMs":1735823100000}""", json)!;
+    var seen = DateTimeOffset.FromUnixTimeMilliseconds(1735823100000).LocalDateTime;
+    Check(offline.Status == $"Last seen {seen:g}", "Last seen should use local date and time");
+    Check((offline with { Connected = true }).Status == "Connected", "Connected device showing last seen");
+    Check((offline with { LastSeenMs = null }).Status == "Available on demand", "Missing last seen");
+    Check((offline with { LastSeenMs = ulong.MaxValue }).Status == "Available on demand", "Invalid last seen");
+
+    var active = JsonSerializer.Deserialize<Transfer>("""
+        {"phase":"active","done":1024,"total":67584,"direct":true,"bytesPerSecond":1024,"secondsRemaining":65}
+        """, json)!;
+    const string progress = "1 KB of 66 KB · Direct";
+    Check(active.Detail == progress + " · 1 KB/s · 1:05 remaining", "Transfer speed and minutes");
+    Check((active with { SecondsRemaining = 90061 }).Detail.EndsWith("25:01:01 remaining"), "Transfer over a day");
+    Check((active with { BytesPerSecond = null }).Detail == progress, "Missing transfer speed");
+    Check((active with { SecondsRemaining = null }).Detail == progress, "Missing transfer estimate");
+    Check((active with { Phase = "waiting" }).Detail == "Will resume automatically", "Stale speed while waiting");
+}
 var root = child ? args[0] : Directory.CreateTempSubdirectory("selo-bridge-").FullName;
 var dir = Path.Combine(root, child ? "phone" : "pc");
 var events = Channel.CreateUnbounded<JsonElement>();
@@ -14,7 +34,6 @@ using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
 using var engine = new Engine(data => events.Writer.TryWrite(data));
 engine.Start(Path.Combine(dir, "data"), Path.Combine(dir, "in"), child ? "Phone" : "PC", child ? "phone" : "desktop", true);
 var token = timeout.Token;
-var json = JsonSerializerOptions.Web;
 
 static void Check(bool ok, string message)
 {

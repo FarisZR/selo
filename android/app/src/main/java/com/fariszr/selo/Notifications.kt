@@ -17,6 +17,7 @@ import android.graphics.drawable.Icon
 import android.media.session.MediaSession
 import android.net.Uri
 import android.os.Build
+import android.text.format.DateUtils
 import android.text.format.Formatter
 import android.webkit.MimeTypeMap
 import android.widget.Toast
@@ -227,7 +228,8 @@ object Notifications {
 
         val detail = when {
             active.size > 1 -> context.getString(R.string.transfers_in_progress, active.size)
-            determinate -> context.getString(R.string.progress_bytes, formatBytes(context, doneBytes), formatBytes(context, totalBytes))
+            determinate -> estimate(context, primary)
+                ?: context.getString(R.string.progress_bytes, formatBytes(context, doneBytes), formatBytes(context, totalBytes))
             primary?.phase == Phase.WAITING -> context.getString(R.string.send_when_available, itemSummary(context, primary))
             else -> null
         }
@@ -773,6 +775,13 @@ object Notifications {
             transfer.names.size == 1 -> transfer.names.first()
             else -> context.getString(R.string.file_count, count)
         }
+    }
+
+    fun estimate(context: Context, transfer: Transfer): String? {
+        val speed = transfer.bytesPerSecond ?: return null
+        val seconds = transfer.secondsRemaining ?: return null
+        val clock = DateUtils.formatElapsedTime(seconds.toLong())
+        return context.getString(R.string.transfer_estimate, formatBytes(context, speed), clock)
     }
 
     fun formatBytes(context: Context, bytes: ULong): String {

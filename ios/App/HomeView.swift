@@ -76,7 +76,7 @@ struct HomeView: View {
                 set: { if !$0 { client.invitation = nil } }), presenting: client.invitation) { link in
             Button("Pair") { client.pair(link) }
             Button("Cancel", role: .cancel) {}
-        } message: { _ in Text("Pair only your own devices. They can send files without asking.") }
+        } message: { _ in Text("Only pair with your own devices. They join your network and can send files without asking.") }
         .alert(localized("Remove {0}?", client.remove?.name ?? localized("device")), isPresented: Binding(
             get: { client.remove != nil }, set: { if !$0 { client.remove = nil } }),
             presenting: client.remove) { device in
@@ -210,7 +210,7 @@ struct HomeView: View {
                         HStack(spacing: 5) {
                             if let one {
                                 Circle().fill(one.connected ? Color.green : Color.secondary).frame(width: 7, height: 7)
-                                Text(one.connected ? localized("Connected") : localized("Offline"))
+                                Text(one.connected ? localized("Connected") : one.lastSeen ?? localized("Offline"))
                                 if let battery = one.battery { BatteryLevel(battery: battery) }
                             } else { Text(localized("{0} devices", targets.count)) }
                         }

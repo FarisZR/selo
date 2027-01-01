@@ -10,6 +10,7 @@ struct LinkPanel: View {
     @State private var text: String
     @State private var showCode: Bool
     @State private var scanning = false
+    @State private var wrongCode = false
     @State private var busy = false
 
     init(client: Client, pairing: Bool, link: String, files: [URL] = [], text: String = "") {
@@ -49,7 +50,9 @@ struct LinkPanel: View {
                     Scanner { result in
                         scanning = false
                         switch result {
-                        case .success(let code): link = code
+                        case .success(let code):
+                            link = code
+                            wrongCode = mismatched(code)
                         case .failure(let error): client.error(error.localizedDescription)
                         }
                     }.frame(width: 300, height: 200).clipShape(.rect(cornerRadius: 12))
@@ -78,11 +81,26 @@ struct LinkPanel: View {
             }
         }
         .padding(24).frame(width: 408)
+        .alert(pairing ? localized("This is a one-time transfer code. Switch to Send?")
+                       : localized("This is a pairing code. Ask for a one-time transfer code to send without pairing."),
+               isPresented: $wrongCode) {
+            if pairing {
+                Button("One-time transfer") { client.panel = .once(link.trimmingCharacters(in: .whitespacesAndNewlines)) }
+                Button("Cancel", role: .cancel) { link = "" }
+            } else {
+                Button("OK") { link = "" }
+            }
+        }
+    }
+
+    private func mismatched(_ code: String) -> Bool {
+        code.hasPrefix(pairing ? "selo://receive/" : "selo://pair/")
     }
 
     private func submit() {
-        busy = true
         let code = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !mismatched(code) else { wrongCode = true; return }
+        busy = true
         if pairing {
             client.run({ try $0.perform(.pair(code)) }, then: { _ in client.panel = nil }, failed: { busy = false })
         } else {
@@ -114,7 +132,7 @@ struct Invitation: View {
                 }
             }.frame(width: 236, height: 236)
             Text(pairing
-                 ? localized("Scan with Selo on your other device. Only share this code with devices you trust.")
+                 ? localized("Scan with Selo on a device you trust. It will join your network and can send files without asking.")
                  : localized("Anyone with this code can send one transfer. Keep this window open. The code expires in 10 minutes."))
                 .foregroundStyle(.secondary).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             HStack {

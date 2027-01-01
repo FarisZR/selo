@@ -23,6 +23,9 @@ pub struct CliDevice {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "swift", uniffi(default = None))]
     pub ring: Option<CliRing>,
+    #[serde(rename = "lastSeenMs", skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "swift", uniffi(default = None))]
+    pub last_seen_ms: Option<u64>,
 }
 
 /// How it goes with a device that was asked to ring.
@@ -57,6 +60,12 @@ pub struct CliTransfer {
     // Available to a live receiver only. Never include message bodies in history.
     #[serde(skip)]
     pub text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "swift", uniffi(default = None))]
+    pub bytes_per_second: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "swift", uniffi(default = None))]
+    pub seconds_remaining: Option<u64>,
 }
 
 #[derive(Clone, Copy, PartialEq)]

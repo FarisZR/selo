@@ -4,6 +4,7 @@ use std::{
     fs::{File, Metadata},
     io::{self, Read, Write},
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -44,11 +45,20 @@ impl FileVersion {
     }
 }
 
-/// One file to send, opened up front so that later changes to permissions or
-/// names do not break a transfer that is already queued.
+/// A file another app lent us. Its handle is all we have, and it is gone when
+/// this process ends.
 #[derive(Debug)]
+struct Lent {
+    file: File,
+    /// The one copy for every recipient, made if any still wait at the end.
+    copy: Mutex<Option<PathBuf>>,
+}
+
+/// Keep only a version and path for regular files. Even a large folder
+/// should need just one open source per active transfer.
+#[derive(Clone, Debug)]
 pub struct Source {
-    pub file: File,
+    lent: Option<Arc<Lent>>,
     pub(crate) version: FileVersion,
     pub name: String,
     pub size: u64,
@@ -71,7 +81,12 @@ impl Source {
         Ok(Self {
             size: version.size,
             version,
-            file,
+            lent: path.is_none().then(|| {
+                Arc::new(Lent {
+                    file,
+                    copy: Default::default(),
+                })
+            }),
             name,
             mtime,
             path,
@@ -84,24 +99,53 @@ impl Source {
         Self::from_file(file, name, Some(path.to_owned()))
     }
 
-    /// The same open file for another receiver.
-    pub fn try_clone(&self) -> Result<Self> {
-        Ok(Self {
-            file: self.file.try_clone()?,
-            version: self.version.clone(),
-            name: self.name.clone(),
-            size: self.size,
-            mtime: self.mtime,
-            path: self.path.clone(),
-        })
+    pub(crate) fn open_checked(&self) -> Result<File> {
+        let file = match (&self.path, &self.lent) {
+            (Some(path), _) => File::open(path),
+            (None, Some(lent)) => lent.file.try_clone(),
+            (None, None) => bail!("Missing file path"),
+        }
+        .with_context(|| format!("Could not open {}", self.name))?;
+        self.check_version(&file)?;
+        Ok(file)
     }
 
-    pub(crate) fn check_version(&self) -> Result<()> {
-        let meta = self
-            .file
+    pub(crate) fn check_version(&self, file: &File) -> Result<()> {
+        let meta = file
             .metadata()
             .with_context(|| format!("Could not read {}", self.name))?;
         self.version.check(&FileVersion::of(&meta), &self.name)
+    }
+
+    pub(crate) fn is_lent(&self) -> bool {
+        self.lent.is_some()
+    }
+
+    /// Where this is stored, if anywhere. Lent files may have no copy yet.
+    pub(crate) fn stored(&self) -> Option<PathBuf> {
+        self.path
+            .clone()
+            .or_else(|| self.lent.as_ref()?.copy.lock().unwrap().clone())
+    }
+
+    /// The same file, no longer dependent on this process.
+    pub(crate) fn saved(&self, dir: &Path) -> Result<Self> {
+        let Some(lent) = &self.lent else {
+            return Ok(self.clone());
+        };
+        let mut copy = lent.copy.lock().unwrap();
+        if let Some(path) = copy.as_ref().filter(|p| p.exists()) {
+            return Self::open(path, self.name.clone());
+        }
+        self.check_version(&lent.file)?;
+        let mut reader = Positioned {
+            file: &lent.file,
+            at: 0,
+        };
+        let path = copy_to_spool(&mut reader, dir, &self.name, self.version.modified)?;
+        self.check_version(&lent.file)?;
+        *copy = Some(path.clone());
+        Self::open(&path, self.name.clone())
     }
 
     pub fn offer(&self) -> OfferFile {
@@ -152,6 +196,19 @@ fn walk(dir: &Path, prefix: &str, out: &mut Vec<Source>) -> Result<()> {
     Ok(())
 }
 
+struct Positioned<'a> {
+    file: &'a File,
+    at: u64,
+}
+
+impl std::io::Read for Positioned<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = read_at(self.file, buf, self.at)?;
+        self.at += n as u64;
+        Ok(n)
+    }
+}
+
 /// Reads at an absolute position so retries never depend on a shared cursor.
 pub fn read_at(file: &File, buf: &mut [u8], offset: u64) -> io::Result<usize> {
     #[cfg(unix)]
@@ -163,6 +220,15 @@ pub fn read_at(file: &File, buf: &mut [u8], offset: u64) -> io::Result<usize> {
 /// Copies something that is not a plain file (a pipe from a content provider)
 /// or that will not outlive this process into `dir`.
 pub fn spool(reader: &mut dyn Read, dir: &Path, name: &str) -> Result<PathBuf> {
+    copy_to_spool(reader, dir, name, None)
+}
+
+fn copy_to_spool(
+    reader: &mut dyn Read,
+    dir: &Path,
+    name: &str,
+    modified: Option<SystemTime>,
+) -> Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
     let mut n = 0;
     let (path, mut file) = loop {
@@ -176,7 +242,13 @@ pub fn spool(reader: &mut dyn Read, dir: &Path, name: &str) -> Result<PathBuf> {
     let mut buf = vec![0u8; 256 * 1024];
     loop {
         match reader.read(&mut buf) {
-            Ok(0) => return Ok(path),
+            Ok(0) => {
+                if let Some(time) = modified {
+                    let _ = file.set_modified(time);
+                }
+                file.sync_all()?;
+                return Ok(path);
+            }
             Ok(n) => file.write_all(&buf[..n])?,
             Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
             Err(e) => return Err(e.into()),

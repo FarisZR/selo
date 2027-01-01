@@ -39,7 +39,7 @@ public partial class MainWindow : Window
         TransferList.ItemsSource = transfers;
         NotificationList.ItemsSource = notices;
         Navigation.SelectedIndex = 0;
-        Startup.IsChecked = Desktop.Startup;
+        SetupStartup.IsChecked = Startup.IsChecked = Desktop.Startup;
         Explorer.IsChecked = Desktop.Explorer;
         Mute.IsChecked = Desktop.Mute;
         if (App.ReportsAvailable)
@@ -248,8 +248,8 @@ public partial class MainWindow : Window
 
     void SaveStartup(object sender, RoutedEventArgs e) => Run(() =>
     {
-        try { Desktop.Startup = Startup.IsChecked == true; }
-        finally { Startup.IsChecked = Desktop.Startup; }
+        try { Desktop.Startup = ((CheckBox)sender).IsChecked == true; }
+        finally { SetupStartup.IsChecked = Startup.IsChecked = Desktop.Startup; }
         return Task.CompletedTask;
     });
     void SaveExplorer(object sender, RoutedEventArgs e) => Run(() =>

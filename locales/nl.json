@@ -254,6 +254,7 @@
   "Keep connections open on Wi-Fi. On mobile data, use push for incoming transfers.": "Verbinding openhouden via wifi. Bij mobiele data kondigt een pushbericht inkomende overdrachten aan.",
   "Keep screen on while waiting": "Scherm aan houden tijdens het wachten",
   "Laptop": "Laptop",
+  "Last seen {0}": "Laatst gezien op {0}",
   "Later": "Later",
   "Leave blank for public relays or enter your own HTTPS address.": "Laat dit leeg voor openbare relayservers of voer je eigen HTTPS-adres in.",
   "Let someone send files or text without adding them to your devices.": "Laat iemand je bestanden of tekst sturen zonder diens apparaat aan de jouwe toe te voegen.",
@@ -609,6 +610,8 @@
   "This disconnects it from all your devices.": "De verbinding met al je apparaten wordt verbroken.",
   "This disconnects the device from your network and cancels its transfers.": "De verbinding met al je apparaten wordt verbroken en overdrachten met dit apparaat worden geannuleerd.",
   "This image is too large for the clipboard. Send it as a file.": "Deze afbeelding is te groot voor het klembord. Verstuur hem als bestand.",
+  "This is a one-time transfer code. Switch to Send?": "Dit is een code voor een eenmalige overdracht. Naar ‘Versturen’ gaan?",
+  "This is a pairing code. Ask for a one-time transfer code to send without pairing.": "Dit is een koppelingscode. Vraag om een eenmalige code om zonder koppeling te versturen.",
   "This notification is no longer available.": "Deze melding is niet meer beschikbaar.",
   "To change sharing for one device, use its menu in the sidebar.": "Gebruik het menu van een apparaat in de zijbalk om het delen alleen voor dat apparaat aan te passen.",
   "To send from Files, install {0} and restart Files.": "Installeer {0} en start Bestanden opnieuw om vanuit Bestanden te versturen.",
@@ -680,5 +683,6 @@
   "{0} · Saved to Downloads": "{0} · Opgeslagen in Downloads",
   "{0} · {1} doesn’t accept this right now": "{0} · {1} accepteert dit nu niet",
   "{0} · {1} of {2}": "{0} · {1} van {2}",
-  "{0} · {1}% of {2}": "{0} · {1}% van {2}"
+  "{0} · {1}% of {2}": "{0} · {1}% van {2}",
+  "{0}/s · {1} remaining": "{0}/s · nog {1}"
 }

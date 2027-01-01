@@ -205,6 +205,75 @@ async fn sends_files_folders_and_text_both_ways() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn sends_a_large_folder_with_one_open_source_at_a_time() {
+    let (a, b) = paired().await;
+    for n in 0..800 {
+        a.file(&format!("album/{n}"), n.to_string().as_bytes());
+    }
+    let path = a.home.path().join("out/album");
+    let id = a.engine.send_paths(b.engine.id(), &[path]).unwrap();
+    let sent = a
+        .until("folder sent", |t| t.id == id && t.phase.is_final())
+        .await;
+    assert_eq!(sent.phase, Phase::Done);
+    assert_eq!(std::fs::read_dir(b.received("album")).unwrap().count(), 800);
+    assert_eq!(std::fs::read(b.received("album/799")).unwrap(), b"799");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn last_seen_survives_restart_without_a_live_connection() {
+    let (mut a, b) = paired().await;
+    let paired_at = a.engine.peers()[0].last_seen_ms.unwrap();
+    let id = a.engine.send_text(b.engine.id(), "hello".into()).unwrap();
+    a.until("sent", |t| t.id == id && t.phase == Phase::Done)
+        .await;
+    b.engine.shutdown().await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while a.engine.peers()[0].connected
+            || a.engine.peers()[0].last_seen_ms.unwrap() <= paired_at
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let seen = a.engine.peers()[0].last_seen_ms.unwrap();
+    a.restart("Ana").await;
+    let peer = &a.engine.peers()[0];
+    assert!(!peer.connected);
+    assert_eq!(peer.last_seen_ms, Some(seen));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn preserves_file_dates_in_a_folder() {
+    let (a, b) = paired().await;
+    let files = [
+        ("photo.jpg", b"photo".as_slice(), 1_000_000_000),
+        ("empty.txt", b"", 0),
+    ];
+    for (name, bytes, seconds) in files {
+        let path = a.file(&format!("trip/{name}"), bytes);
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(seconds))
+            .unwrap();
+    }
+    a.engine
+        .send_paths(b.engine.id(), &[a.home.path().join("out/trip")])
+        .unwrap();
+    b.until("received", |t| t.phase == Phase::Done).await;
+    for (name, _, seconds) in files {
+        let meta = std::fs::metadata(b.received(&format!("trip/{name}"))).unwrap();
+        assert_eq!(
+            meta.modified().unwrap(),
+            std::time::UNIX_EPOCH + Duration::from_secs(seconds)
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn resumes_after_the_receiver_restarts() {
     let (a, mut b) = paired().await;
     let data = noise(300_000_000);
@@ -1005,6 +1074,70 @@ async fn parking_rejects_edited_borrowed_files() {
     assert_eq!(failed.phase, Phase::Failed);
     assert!(failed.error.as_ref().unwrap().contains("changed"));
     assert!(!selo_engine::queued_for_anyone(&a.home.path().join("data")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_borrowed_file_is_not_copied_for_a_reachable_device() {
+    let (a, b) = paired().await;
+    let bytes = noise(20_000_000);
+    let file = std::fs::File::open(a.file("video.mp4", &bytes)).unwrap();
+    let source = selo_engine::Source::from_file(file, "video.mp4".into(), None).unwrap();
+    let id = a.engine.send(b.engine.id(), vec![source]).unwrap();
+    let start = tokio::time::Instant::now();
+    loop {
+        assert!(!a.engine.spool_dir().exists(), "copied the original");
+        let sent = a.engine.transfers().pop().unwrap();
+        if sent.id == id && sent.phase == Phase::Done {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(20));
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    assert_eq!(std::fs::read(b.received("video.mp4")).unwrap(), bytes);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn waiting_recipients_share_one_copy_of_a_borrowed_file() {
+    let (mut a, mut b) = paired().await;
+    let ben = b.engine.id();
+    b.engine.shutdown().await;
+    let bytes = noise(3_000_000);
+    let path = a.file("photo.jpg", &bytes);
+    let source = selo_engine::Source::from_file(
+        std::fs::File::open(&path).unwrap(),
+        "photo.jpg".into(),
+        None,
+    )
+    .unwrap();
+    let ids = a.engine.send_many(&[ben, ben], vec![source]).unwrap();
+    let spool = a.engine.spool_dir();
+    assert!(!spool.exists(), "copied before shutting down");
+    a.engine.park();
+    assert_eq!(walk_size(&spool), bytes.len() as u64);
+    std::fs::remove_file(&path).unwrap();
+
+    a.restart("Ana").await;
+    assert_eq!(walk_size(&spool), bytes.len() as u64);
+    // The copy has to outlast the first recipient to finish.
+    a.engine.cancel(&ids[0]);
+    a.until("cancelled", |t| {
+        t.id == ids[0] && t.phase == Phase::Cancelled
+    })
+    .await;
+    b.engine = start("Ben", b.home.path()).await;
+    // Ports changed on both sides.
+    let link = b.engine.start_pairing().await.unwrap();
+    a.engine.pair(&link).await.unwrap();
+    a.until("delivered", |t| t.id == ids[1] && t.phase == Phase::Done)
+        .await;
+    assert_eq!(std::fs::read(b.received("photo.jpg")).unwrap(), bytes);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while walk_size(&spool) > 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the copy is removed after the last recipient");
 }
 
 #[tokio::test(flavor = "multi_thread")]
