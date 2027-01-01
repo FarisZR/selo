@@ -1269,3 +1269,45 @@ async fn expired_spooled_copy_is_removed_after_seven_days() {
         b"original-on-disk"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn expired_typed_data_records_failure_and_removes_copy() {
+    let (mut a, b) = tokio::join!(Device::new("Ana"), Device::new("Ben"));
+    b.engine.set_receivable(&["custom"], true).unwrap();
+    let ben = a
+        .engine
+        .pair(&b.engine.start_pairing().await.unwrap())
+        .await
+        .unwrap()
+        .id;
+    b.engine.shutdown().await;
+
+    let data_id = a.engine.send_data(ben, "custom", b"payload").unwrap();
+    let spool = a.engine.spool_dir();
+    assert!(spool.join(&data_id).exists());
+    a.engine.shutdown().await;
+
+    let state_path = a.home.path().join("data/state.json");
+    let mut state: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&state_path).unwrap()).unwrap();
+    let eight_days_ms = 8 * 24 * 3600 * 1000u64;
+    for entry in state["queue"].as_array_mut().unwrap().iter_mut() {
+        if entry["id"] == data_id {
+            let at = entry["spooled_ms"].as_u64().expect("spooled_ms recorded");
+            entry["spooled_ms"] = serde_json::json!(at.saturating_sub(eight_days_ms));
+        }
+    }
+    std::fs::write(&state_path, serde_json::to_vec(&state).unwrap()).unwrap();
+
+    a.engine = start("Ana", a.home.path()).await;
+    assert!(!spool.exists(), "expired data copy was not deleted");
+    let failed = a
+        .engine
+        .transfers()
+        .into_iter()
+        .find(|t| t.id == data_id)
+        .expect("expired typed-data transfer reported as failed");
+    assert_eq!(failed.phase, Phase::Failed);
+    assert_eq!(failed.names, ["custom"]);
+    assert!(failed.error.as_deref().unwrap_or("").contains("7 days"));
+}

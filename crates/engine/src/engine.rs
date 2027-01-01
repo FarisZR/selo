@@ -2116,7 +2116,11 @@ impl Inner {
         let spool = spool_dir(&self.config.data_dir);
         let spooled_ms = sources
             .iter()
-            .any(|s| s.path.as_ref().is_some_and(|p| p.starts_with(&spool)))
+            .any(|s| {
+                s.path
+                    .as_ref()
+                    .is_some_and(|p| crate::transfer::spool_entry(&spool, p).is_some())
+            })
             .then(now_ms);
         let job = Job::outgoing(id.clone(), peer, name, sources, text, once, data);
         if let Some(ms) = spooled_ms {
@@ -2139,22 +2143,30 @@ impl Inner {
         } else {
             self.store.lock().unwrap().peer(&queued.peer)?.name.clone()
         };
+        let names = || match &queued.data {
+            Some(item) => vec![item.capability.clone()],
+            None => crate::transfer::top_level(queued.files.iter().map(|f| f.name.as_str())),
+        };
         let spool = spool_dir(&self.config.data_dir);
-        let has_spooled = queued
-            .files
-            .iter()
-            .any(|f| f.path.starts_with("spool") || f.path.starts_with(&spool));
+        let has_spooled = queued.files.iter().any(|f| {
+            let path = if f.path.starts_with("spool") {
+                self.config.data_dir.join(&f.path)
+            } else {
+                f.path.clone()
+            };
+            crate::transfer::spool_entry(&spool, &path).is_some()
+        });
         let spooled_ms = has_spooled.then(|| queued.spooled_ms.unwrap_or_else(now_ms));
         if queued.once.is_none()
             && spooled_ms.is_some_and(|at| crate::transfer::spool_expired(at, now_ms()))
         {
-            if queued.data.is_none() && !queued.files.is_empty() {
+            if !queued.files.is_empty() {
                 let error = crate::transfer::spool_expired_error(&name);
                 self.add_job(Job::from_failure(FailedSend {
                     id: queued.id,
                     peer: queued.peer,
                     peer_name: name,
-                    names: crate::transfer::top_level(queued.files.iter().map(|f| f.name.as_str())),
+                    names: names(),
                     file_count: queued.files.len(),
                     error,
                 }));
@@ -2198,7 +2210,7 @@ impl Inner {
                     id: queued.id,
                     peer: queued.peer,
                     peer_name: name,
-                    names: crate::transfer::top_level(queued.files.iter().map(|f| f.name.as_str())),
+                    names: names(),
                     file_count: queued.files.len(),
                     error: format!("{e:#}"),
                 }));

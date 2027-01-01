@@ -50,6 +50,24 @@ pub(crate) fn spool_expired_error(peer_name: &str) -> String {
     format!("Could not reach {peer_name} for 7 days. Send again.")
 }
 
+/// Top-level entry name under `spool/` for a path, handling relative and
+/// symlinked `data_dir` configurations consistently.
+pub(crate) fn spool_entry(spool: &Path, path: &Path) -> Option<std::ffi::OsString> {
+    let rel = std::fs::canonicalize(spool)
+        .ok()
+        .and_then(|root| {
+            std::fs::canonicalize(path)
+                .ok()
+                .and_then(|p| p.strip_prefix(&root).ok().map(Path::to_owned))
+        })
+        .or_else(|| {
+            let root = std::path::absolute(spool).ok()?;
+            let p = std::path::absolute(path).ok()?;
+            p.strip_prefix(&root).ok().map(Path::to_owned)
+        })?;
+    rel.components().next().map(|c| c.as_os_str().to_owned())
+}
+
 enum Delivery {
     Complete,
     /// The link is healthy. Give the receiver time to drain its inbox.
@@ -558,23 +576,20 @@ impl Inner {
     /// Deletes copies that no other recipient still needs.
     pub(crate) fn remove_spooled(&self, paths: impl Iterator<Item = PathBuf>, id: &str) {
         let spool = spool_dir(&self.config.data_dir);
-        let mut dirs: Vec<_> = paths
-            .filter_map(|p| p.parent().map(Path::to_owned))
-            .filter(|dir| dir.parent() == Some(&spool))
-            .collect();
-        dirs.push(spool.join(id));
-        dirs.sort();
-        dirs.dedup();
+        let mut entries: Vec<_> = paths.filter_map(|p| spool_entry(&spool, &p)).collect();
+        entries.push(std::ffi::OsString::from(id));
+        entries.sort();
+        entries.dedup();
         let jobs = self.jobs.lock().unwrap().clone();
-        for dir in dirs {
+        for name in entries {
             let needed = jobs.iter().any(|job| {
                 let sources = job.sources.lock().unwrap();
                 sources
                     .iter()
-                    .any(|s| s.stored().is_some_and(|p| p.starts_with(&dir)))
+                    .any(|s| s.stored().and_then(|p| spool_entry(&spool, &p)) == Some(name.clone()))
             });
             if !needed {
-                let _ = std::fs::remove_dir_all(dir);
+                let _ = std::fs::remove_dir_all(spool.join(&name));
             }
         }
         let _ = std::fs::remove_dir(&spool);
@@ -591,11 +606,7 @@ impl Inner {
         let mut kept = std::collections::HashSet::new();
         for job in &jobs {
             for source in job.sources.lock().unwrap().iter() {
-                if let Some(name) = source
-                    .stored()
-                    .and_then(|p| p.strip_prefix(&spool).ok().map(Path::to_owned))
-                    .and_then(|rel| rel.components().next().map(|c| c.as_os_str().to_owned()))
-                {
+                if let Some(name) = source.stored().and_then(|p| spool_entry(&spool, &p)) {
                     kept.insert(name);
                 }
             }
@@ -1353,6 +1364,22 @@ mod tests {
         assert!(spool_expired(now - SPOOL_MAX_AGE_MS, now));
         // A clock jumping backward must not expire a fresh copy.
         assert!(!spool_expired(now + 60_000, now));
+    }
+
+    #[test]
+    fn spool_entry_matches_relative_spool_against_absolute_paths() {
+        let cwd = std::env::current_dir().unwrap();
+        let dir = tempfile::tempdir_in(&cwd).unwrap();
+        let rel_spool = dir.path().strip_prefix(&cwd).unwrap().join("spool");
+        let abs_file = dir.path().join("spool/import/item.bin");
+        std::fs::create_dir_all(abs_file.parent().unwrap()).unwrap();
+        std::fs::write(&abs_file, b"ok").unwrap();
+        assert_eq!(
+            spool_entry(&rel_spool, &abs_file),
+            Some(std::ffi::OsString::from("import"))
+        );
+        let outside = dir.path().join("other/item.bin");
+        assert_eq!(spool_entry(&rel_spool, &outside), None);
     }
 
     #[tokio::test(flavor = "multi_thread")]
