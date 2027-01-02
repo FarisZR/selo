@@ -631,6 +631,50 @@ async fn a_reinstalled_phone_that_shows_the_code_finds_its_old_entry() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn removing_the_old_entry_keeps_a_device_that_was_off() {
+    let [mut laptop, pc] = devices(["Laptop", "PC"]).await;
+    let old = installed("Phone", "this phone").await;
+    pair(&old, &laptop).await;
+    laptop.engine.shutdown().await;
+    // Only the old installation ever introduces these two.
+    pair(&old, &pc).await;
+    eventually("it greets", || has_mark_of(&pc, &old)).await;
+    old.engine.shutdown().await;
+
+    let new = installed("Phone", "this phone").await;
+    pair(&pc, &new).await;
+    assert_eq!(old_entries(&new), [old.id()]);
+    // Nobody answers the prompt during the first greeting.
+    eventually("they link", || {
+        new.engine.peers().iter().any(|p| p.connected)
+    })
+    .await;
+    new.engine.unpair(old.id()).await;
+    eventually("the PC removes it", || !pc.knows(&old)).await;
+    new.engine.shutdown().await;
+    pc.engine.shutdown().await;
+
+    laptop.engine = start("Laptop", laptop.home.path()).await;
+    assert!(!laptop.knows(&pc));
+    // It listens somewhere else now. Discovery would tell the PC.
+    let mut state = pc.state();
+    let addr = json!(address(&laptop).await);
+    for peer in state["peers"].as_array_mut().unwrap() {
+        if peer["id"] == json!(laptop.id()) {
+            peer["addr"] = addr.clone();
+        }
+    }
+    std::fs::write(pc.data().join("state.json"), state.to_string()).unwrap();
+    let pc = Device {
+        engine: start("PC", pc.home.path()).await,
+        home: pc.home,
+    };
+    pc.reaches(&laptop, "hello").await;
+    eventually("the laptop hears it too", || !laptop.knows(&old)).await;
+    assert!(laptop.knows(&pc) && pc.knows(&laptop));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_host_that_refuses_the_code_never_learns_the_mark() {
     let phone = installed("Phone", "this phone").await;
     let Impostor(host) = Impostor::new(SecretKey::generate()).await;
