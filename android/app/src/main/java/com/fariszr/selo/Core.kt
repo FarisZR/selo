@@ -343,6 +343,7 @@ class Core(context: Context) {
                     receivable()
                 },
                 listener = engineListener,
+                mark = hardwareMark(appContext),
             )
         } catch (t: Throwable) {
             unregisterNetworkCallback()

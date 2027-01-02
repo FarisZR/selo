@@ -118,6 +118,16 @@ async fn start(name: &str, home: &Path) -> Engine {
 }
 
 async fn start_with(name: &str, home: &Path, kind: DeviceKind, receives: Vec<String>) -> Engine {
+    start_marked(name, home, kind, receives, None).await
+}
+
+async fn start_marked(
+    name: &str,
+    home: &Path,
+    kind: DeviceKind,
+    receives: Vec<String>,
+    mark: Option<&str>,
+) -> Engine {
     let _ = tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .with_test_writer()
@@ -128,6 +138,7 @@ async fn start_with(name: &str, home: &Path, kind: DeviceKind, receives: Vec<Str
         default_name: name.into(),
         kind,
         receives,
+        mark: mark.map(Into::into),
         network: Network::Local,
         resident: true,
     })
@@ -242,7 +253,11 @@ async fn address(device: &Device) -> EndpointAddr {
 }
 
 fn pairing_details(link: &str) -> (EndpointAddr, [u8; 16]) {
-    let data = link.strip_prefix("selo://pair/").unwrap();
+    link_details(link, "selo://pair/")
+}
+
+fn link_details(link: &str, prefix: &str) -> (EndpointAddr, [u8; 16]) {
+    let data = link.strip_prefix(prefix).unwrap();
     let bytes = data_encoding::BASE64URL_NOPAD
         .decode(data.as_bytes())
         .unwrap();
@@ -544,6 +559,115 @@ async fn forged_or_foreign_vouch_is_rejected() {
     let reply = impostor.introduce(&b, mesh).await.unwrap();
     assert_eq!(reply["type"], "paired");
     assert!(impostor.can_link(&b).await);
+}
+
+/// A phone as it is after installing the app: always with a new key.
+async fn installed(name: &str, mark: &str) -> Device {
+    let home = tempfile::tempdir().unwrap();
+    let phone = DeviceKind::Phone;
+    Device {
+        engine: start_marked(name, home.path(), phone, laptop_content(), Some(mark)).await,
+        home,
+    }
+}
+
+fn old_entries(device: &Device) -> Vec<EndpointId> {
+    let peers = device.engine.peers().into_iter();
+    peers.filter(|p| p.same_hardware).map(|p| p.id).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reinstalled_phone_finds_and_removes_its_old_entry() {
+    let [laptop, pc] = devices(["Laptop", "PC"]).await;
+    let old = installed("Pixel 9", "this phone").await;
+    let twin = installed("Pixel 9", "another phone").await;
+    for other in [&old, &twin, &pc] {
+        pair(&laptop, other).await;
+    }
+    eventually("the PC hears about both", || {
+        pc.knows(&old) && pc.knows(&twin)
+    })
+    .await;
+    old.engine.shutdown().await;
+
+    // With a device that the old installation never paired with.
+    let new = installed("Pixel 9", "this phone").await;
+    pair(&pc, &new).await;
+    assert_eq!(old_entries(&new), [old.id()]);
+    let found = new.engine.peers().into_iter().find(|p| p.id == old.id());
+    assert!(found.unwrap().last_seen_ms.is_some());
+    eventually("all meet", || laptop.knows(&new) && twin.knows(&new)).await;
+    for other in [&laptop, &pc, &twin] {
+        assert!(other.knows(&old), "removed without asking");
+        assert_eq!(old_entries(other), []);
+    }
+
+    new.engine.unpair(old.id()).await;
+    assert_eq!(old_entries(&new), []);
+    for other in [&laptop, &pc, &twin] {
+        eventually("the old entry goes", || !other.knows(&old)).await;
+        assert!(other.knows(&new) && new.knows(other));
+    }
+    new.reaches(&laptop, "still here").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reinstalled_phone_that_shows_the_code_finds_its_old_entry() {
+    let laptop = Device::new("Laptop").await;
+    let old = installed("Phone", "this phone").await;
+    pair(&laptop, &old).await;
+    old.engine.shutdown().await;
+    let new = installed("Phone", "this phone").await;
+    pair(&new, &laptop).await;
+    eventually("it hears about itself", || old_entries(&new) == [old.id()]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guest_never_learns_the_mark() {
+    let phone = installed("Phone", "this phone").await;
+    let prefix = "selo://receive/";
+    let Impostor(guest) = Impostor::new(SecretKey::generate()).await;
+    let alpn = b"selo-once/1";
+    guest.set_alpns(vec![alpn.to_vec()]);
+
+    // The phone receives: everything it says until it hangs up.
+    let (link, _) = phone.engine.start_receiving().await.unwrap();
+    let (addr, secret) = link_details(&link, prefix);
+    let conn = guest.connect(addr, alpn).await.unwrap();
+    let (mut send, mut recv) = conn.open_bi().await.unwrap();
+    let offer = br#"{"type":"offer","id":"a","text":"hello"}"#;
+    send.write_all(&secret).await.unwrap();
+    send.write_all(&(offer.len() as u32).to_be_bytes())
+        .await
+        .unwrap();
+    send.write_all(offer).await.unwrap();
+    send.finish().unwrap();
+    let heard = recv.read_to_end(1 << 16).await.unwrap();
+    let heard = String::from_utf8_lossy(&heard);
+    assert!(heard.contains("done"), "{heard}");
+    assert!(!heard.contains("this phone"), "{heard}");
+
+    // The phone sends.
+    let code = postcard::to_allocvec(&(1u8, guest.addr(), secret)).unwrap();
+    let code = format!("{prefix}{}", data_encoding::BASE64URL_NOPAD.encode(&code));
+    let text = Some("hello".into());
+    phone.engine.send_once(&code, vec![], text).unwrap();
+    let incoming = tokio::time::timeout(PATIENCE, guest.accept()).await;
+    let conn = incoming.unwrap().unwrap().await.unwrap();
+    let (mut send, mut recv) = conn.accept_bi().await.unwrap();
+    recv.read_exact(&mut [0; 16]).await.unwrap();
+    let ack = br#"{"type":"ack"}"#;
+    send.write_all(&(ack.len() as u32).to_be_bytes())
+        .await
+        .unwrap();
+    send.write_all(ack).await.unwrap();
+    let mut len = [0; 4];
+    recv.read_exact(&mut len).await.unwrap();
+    let mut heard = vec![0; u32::from_be_bytes(len) as usize];
+    recv.read_exact(&mut heard).await.unwrap();
+    let heard = String::from_utf8(heard).unwrap();
+    assert!(heard.contains("hello"), "{heard}");
+    assert!(!heard.contains("this phone"), "{heard}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1389,6 +1513,7 @@ async fn the_client_can_choose_the_same_inbox_for_text_battery_and_its_own_name(
             default_name: "Reader".into(),
             kind: DeviceKind::Tablet,
             receives: names.to_vec(),
+            mark: None,
             network: Network::Local,
             resident: false,
         },

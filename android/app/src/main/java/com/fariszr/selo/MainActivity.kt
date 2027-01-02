@@ -29,6 +29,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.fariszr.selo.engine.Device
 import com.fariszr.selo.ui.MainScreen
+import com.fariszr.selo.ui.OldEntryPrompt
 import com.fariszr.selo.ui.RequestLocalNetwork
 import com.fariszr.selo.ui.PairingScreen
 import com.fariszr.selo.ui.SettingsSheet
@@ -101,6 +102,19 @@ class MainActivity : ComponentActivity() {
 
                 fun send(items: SharedItems, device: Device, fromPicker: Boolean = false) {
                     scope.launch { items.send(this@MainActivity, listOf(device), fromPicker) }
+                }
+
+                fun remove(device: Device) {
+                    scope.launch {
+                        runCatching { core.unpair(device.id) }
+                            .onFailure {
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    it.message ?: getString(R.string.could_not_remove_device),
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                    }
                 }
 
                 val filePicker = rememberLauncherForActivityResult(
@@ -235,18 +249,7 @@ class MainActivity : ComponentActivity() {
                                     }
                             }
                         },
-                        onRemoveDevice = { device ->
-                            scope.launch {
-                                runCatching { core.unpair(device.id) }
-                                    .onFailure {
-                                        Toast.makeText(
-                                            this@MainActivity,
-                                            it.message ?: getString(R.string.could_not_remove_device),
-                                            Toast.LENGTH_SHORT,
-                                        ).show()
-                                    }
-                            }
-                        },
+                        onRemoveDevice = ::remove,
                         onCancelTransfer = { transfer ->
                             core.cancelTransfer(transfer.id)
                         },
@@ -289,6 +292,9 @@ class MainActivity : ComponentActivity() {
                         },
                     )
                 }
+
+                val busy = showPairing || showSetup || showSettings || pendingDeepLink != null
+                OldEntryPrompt(if (busy) emptyList() else devices, onRemove = ::remove)
 
                 pendingDeepLink?.let { link ->
                     AlertDialog(

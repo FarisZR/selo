@@ -184,6 +184,10 @@ pub struct DeviceInfo {
     /// An absent or unreadable list advertises nothing.
     #[serde(default, skip_serializing_if = "Option::is_none", with = "content")]
     pub receives: Option<BTreeSet<String>>,
+    /// From [`crate::Config::mark`]. Only the device it belongs to acts on it,
+    /// everyone else just passes it on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

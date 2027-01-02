@@ -383,6 +383,7 @@ impl Engine {
                     name: p.name.clone(),
                     kind: p.kind,
                     connected,
+                    same_hardware: p.mark.is_some() && p.mark == self.inner.config.mark,
                     last_seen_ms: p.last_seen_ms,
                     ring: self.inner.ring_status(&p.id),
                     version_note: p.version.note(),
@@ -932,6 +933,7 @@ impl Inner {
             addr,
             wake,
             receives: Some(receives),
+            mark: self.config.mark.clone(),
         }
     }
 
@@ -1277,7 +1279,8 @@ impl Inner {
             let visible_change = peer.name != name
                 || peer.kind != device.kind
                 || peer.version != version
-                || peer.receives != device.receives;
+                || peer.receives != device.receives
+                || peer.mark != device.mark;
             let changed = visible_change
                 || peer.addr.addrs != device.addr.addrs
                 || peer.wake != device.wake
@@ -1301,6 +1304,7 @@ impl Inner {
             peer.wake = device.wake;
             peer.informed = informed;
             peer.receives = device.receives;
+            peer.mark = device.mark;
             store.save_logged();
             visible_change
         };
@@ -2859,6 +2863,7 @@ pub(crate) mod tests {
             ]
             .map(Into::into)
             .into(),
+            mark: None,
             network: Network::Local,
             resident,
         };
@@ -3168,6 +3173,7 @@ pub(crate) mod tests {
             ]
             .map(Into::into)
             .into(),
+            mark: None,
             network: Network::Local,
             resident: false,
         })
@@ -3189,6 +3195,7 @@ pub(crate) mod tests {
             ]
             .map(Into::into)
             .into(),
+            mark: None,
             network: Network::Local,
             resident: true,
         })

@@ -20,6 +20,7 @@
     <string name="confirm_leave">Leave network?</string>
     <string name="confirm_leave_detail">All your devices will disconnect from this one, and waiting transfers will be cancelled. Received files stay. You can pair again any time.</string>
     <string name="grant_notification_access_to_control_media">Grant notification access to control what plays here from other devices</string>
+    <string name="keep_both">Keep both</string>
     <string name="leave">Leave</string>
     <string name="leave_anyway">Leave anyway</string>
     <string name="leave_network">Leave network</string>
@@ -30,9 +31,16 @@
     <string name="next_track">Next track</string>
     <string name="no_device_reached">None of your devices could be reached</string>
     <string name="no_device_reached_detail">They will keep listing this device until you remove it on one of them.</string>
+    <string name="old_phone_entry">This phone was paired before as “%1$s”. Removing it clears it from all your devices.</string>
+    <string name="old_phone_entry_seen">This phone was paired before as “%1$s”, last seen %2$s. Removing it clears it from all your devices.</string>
+    <string name="old_tablet_entry">This tablet was paired before as “%1$s”. Removing it clears it from all your devices.</string>
+    <string name="old_tablet_entry_seen">This tablet was paired before as “%1$s”, last seen %2$s. Removing it clears it from all your devices.</string>
     <string name="pause">Pause</string>
     <string name="play">Play</string>
     <string name="previous_track">Previous track</string>
+    <string name="remove_old_entry">Remove old entry</string>
+    <string name="remove_old_phone_entry">Remove the old entry for this phone?</string>
+    <string name="remove_old_tablet_entry">Remove the old entry for this tablet?</string>
     <string name="telling_your_devices">Telling your other devices…</string>
     <string name="tile_clipboard">Send clipboard</string>
     <string name="action_copy_to_devices">Copy to devices</string>

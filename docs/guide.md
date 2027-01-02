@@ -17,6 +17,10 @@ its settings or run `selo leave`. Your other devices then stop listing it.
 Those that are off find out when they next connect. At least one has to be
 reachable. Otherwise, remove the device on one of the others.
 
+If you install Selo again on an Android phone or tablet and pair it, it offers
+to remove its old entry from all your devices. A factory reset can prevent
+this. Remove the old entry by hand then.
+
 Choose a device to send files, folders or text. Each device lists what it
 accepts. If a device is offline, Selo keeps the transfer queued across
 restarts. Leave the source files in place and unchanged until delivery.

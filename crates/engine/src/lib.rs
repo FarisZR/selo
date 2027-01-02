@@ -54,6 +54,10 @@ pub struct Config {
     /// What this client can make use of, by the names in [`content`] or its
     /// own. The others hear this first, so it has to be right from the start.
     pub receives: Vec<String>,
+    /// Stays the same when this client is installed again on the same device,
+    /// so that it can find the entry it left behind. Paired devices receive
+    /// it, so pass a one-way hash and never an identifier of the platform.
+    pub mark: Option<String>,
     pub network: Network,
     /// Desktop daemons advertise on the LAN and expire idle desktop links.
     /// Mobile clients manage connections through `watch_peers` and may park.
@@ -73,7 +77,11 @@ pub struct Peer {
     pub name: String,
     pub kind: DeviceKind,
     pub connected: bool,
-    /// Last direct observation by this client, in Unix milliseconds.
+    /// Carries our own [`Config::mark`]: what an earlier installation on this
+    /// very device left behind.
+    pub same_hardware: bool,
+    /// Last direct observation, in Unix milliseconds. Until this client has
+    /// one of its own, that of the device that introduced the two.
     pub last_seen_ms: Option<u64>,
     /// Empty until direct contact, or when both versions match.
     pub version_note: String,

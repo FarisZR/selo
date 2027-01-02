@@ -50,6 +50,9 @@ pub struct Revocation {
 pub struct MeshMember {
     pub id: EndpointId,
     pub device: DeviceInfo,
+    /// For devices that have not met this member themselves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_seen_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vouch: Option<Vouch>,
 }
@@ -532,6 +535,7 @@ impl State {
                 let mut record = self.record(member.id, member.device.clone());
                 // It heard of us from someone else, if at all.
                 record.informed = false;
+                record.last_seen_ms = member.last_seen_ms;
                 self.peers.push(record);
                 self.unsync();
                 out.added = true;
@@ -552,6 +556,7 @@ impl State {
             .map(|p| MeshMember {
                 id: p.id,
                 device: p.device(),
+                last_seen_ms: p.last_seen_ms,
                 vouch: vouches
                     .iter()
                     .position(|v| v.subject == p.id)
@@ -626,6 +631,7 @@ mod tests {
                 addr: self.id().into(),
                 wake: None,
                 receives: None,
+                mark: None,
             }
         }
 
