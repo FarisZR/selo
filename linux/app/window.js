@@ -1433,6 +1433,53 @@ class SeloWindow extends Adw.ApplicationWindow {
         }
     }
 
+    _leaveRow(dialog) {
+        const row = new Adw.ActionRow({
+            title: tr('Leave network'),
+            subtitle: tr('Remove this device from all your devices'),
+        });
+        const button = new Gtk.Button({label: tr('Leave'), valign: Gtk.Align.CENTER});
+        button.add_css_class('destructive-action');
+        button.connect('clicked', async () => {
+            if (!await this._confirmLeave(dialog, tr('Leave network?'),
+                tr('All your devices will disconnect from this one, and waiting transfers will be cancelled. Received files stay. You can pair again any time.'),
+                tr('Leave')))
+                return;
+            button.sensitive = false;
+            row.subtitle = tr('Telling your other devices…');
+            try {
+                const left = await this._client.leave(false) ||
+                    await this._confirmLeave(dialog, tr('None of your devices could be reached'),
+                        tr('They will keep listing this device until you remove it on one of them.'),
+                        tr('Leave anyway')) && await this._client.leave(true);
+                if (left) {
+                    dialog.close();
+                    await this._refreshDevices();
+                    return;
+                }
+            } catch (err) {
+                dialog.add_toast(new Adw.Toast({title: cleanBusError(err)}));
+            }
+            button.sensitive = true;
+            row.subtitle = tr('Remove this device from all your devices');
+        });
+        row.add_suffix(button);
+        return row;
+    }
+
+    _confirmLeave(parent, heading, body, action) {
+        const dialog = new Adw.AlertDialog({heading, body});
+        dialog.add_response('cancel', tr('Cancel'));
+        dialog.add_response('leave', action);
+        dialog.set_response_appearance('leave', Adw.ResponseAppearance.DESTRUCTIVE);
+        dialog.set_default_response('cancel');
+        dialog.set_close_response('cancel');
+        return new Promise(resolve => {
+            dialog.connect('response', (_dlg, response) => resolve(response === 'leave'));
+            dialog.present(parent);
+        });
+    }
+
     async _startPairingSession() {
         this._pairingActive = true;
         this._pairingLink = '';
@@ -1764,6 +1811,11 @@ class SeloWindow extends Adw.ApplicationWindow {
             page.add(integrations);
         }
         page.add(this._buildContinuityGroup());
+        if (this._devices.length > 0) {
+            const leaving = new Adw.PreferencesGroup();
+            leaving.add(this._leaveRow(dialog));
+            page.add(leaving);
+        }
         dialog.connect('closed', () => {
             this._continuityRows.clear();
             this._serviceRow = null;

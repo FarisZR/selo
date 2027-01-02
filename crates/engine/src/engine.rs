@@ -10,7 +10,10 @@ use std::{
 
 use anyhow::{Context, Result, anyhow, bail};
 use data_encoding::HEXLOWER;
-use futures_util::{FutureExt, StreamExt, future::select_ok};
+use futures_util::{
+    FutureExt, StreamExt,
+    future::{join_all, select_ok},
+};
 use iroh::{
     Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey, TransportAddr, Watcher,
     address_lookup::AddressLookup,
@@ -20,7 +23,10 @@ use iroh::{
     },
 };
 use iroh_mdns_address_lookup::{DiscoveryEvent, MdnsAddressLookup};
-use tokio::sync::{Notify, broadcast, watch};
+use tokio::{
+    sync::{Notify, broadcast, watch},
+    task::JoinSet,
+};
 use tokio_util::{sync::CancellationToken, task::AbortOnDropHandle};
 use tracing::{debug, info, warn};
 
@@ -57,6 +63,9 @@ const ROUTE_DIAL_TIMEOUT: Duration = Duration::from_secs(2);
 const WAKE_TIMEOUT: Duration = Duration::from_secs(45);
 pub(crate) const REPLY_TIMEOUT: Duration = Duration::from_secs(8);
 const IDLE_LINK: Duration = Duration::from_secs(60);
+/// Once one device knows that we leave, the others get this long to hear it
+/// from us.
+const LEAVE_GRACE: Duration = Duration::from_secs(3);
 /// A wake-up is stored by the push service until delivered, so repeating it
 /// is a safety net, not the mechanism.
 const WAKE_REPEAT_MIN: Duration = Duration::from_secs(45);
@@ -79,6 +88,13 @@ impl std::fmt::Display for NotPaired {
     }
 }
 impl std::error::Error for NotPaired {}
+
+enum Farewell {
+    /// It tells the others.
+    Heard,
+    /// It has no one to tell, so it is told once we do leave.
+    Apart,
+}
 
 #[derive(Clone)]
 pub struct Engine {
@@ -500,6 +516,58 @@ impl Engine {
         self.inner.gossip(true);
     }
 
+    /// Leaves all paired devices. At least one has to hear about it, to tell
+    /// those we cannot reach. Returns false, with nothing changed, if none
+    /// did. With `anyway` it leaves all the same, after a brief attempt.
+    pub async fn leave(&self, anyway: bool) -> Result<bool> {
+        let _pending = self.inner.pending();
+        let mut farewells = JoinSet::new();
+        for peer in self.peers() {
+            farewells.spawn(self.inner.clone().say_farewell(peer.id));
+        }
+        let limit = if anyway { LEAVE_GRACE } else { WAKE_TIMEOUT };
+        let timeout = tokio::time::sleep(limit);
+        tokio::pin!(timeout);
+        let (mut told, mut missed) = (false, false);
+        loop {
+            tokio::select! {
+                result = farewells.join_next() => match result {
+                    Some(Ok(Ok(Farewell::Heard))) => {
+                        if !told {
+                            told = true;
+                            timeout.as_mut().reset(tokio::time::Instant::now() + LEAVE_GRACE);
+                        }
+                    }
+                    Some(Ok(Ok(Farewell::Apart))) => {}
+                    Some(_) => missed = true,
+                    None => break,
+                },
+                _ = &mut timeout => {
+                    missed = true;
+                    break;
+                }
+            }
+        }
+        if missed && !told && !anyway {
+            return Ok(false);
+        }
+        drop(farewells);
+        self.inner.unpair_outsiders().await;
+        // First, or they fail because their device is gone.
+        for peer in self.peers() {
+            self.inner.cancel_jobs(&peer.id);
+        }
+        let (removed, saved) = {
+            let mut store = self.inner.store.lock().unwrap();
+            (store.state.leave(), store.save())
+        };
+        self.inner.settle(Applied {
+            removed,
+            ..Default::default()
+        });
+        saved.map(|()| true)
+    }
+
     /// Sends files and folders.
     pub fn send_paths(&self, peer: EndpointId, paths: &[PathBuf]) -> Result<String> {
         self.send(peer, files::collect(paths)?)
@@ -591,15 +659,7 @@ impl Engine {
     }
 
     pub fn cancel(&self, transfer: &str) {
-        let jobs = self.inner.jobs.lock().unwrap().clone();
-        for job in jobs {
-            if job.id == transfer {
-                job.cancel.cancel();
-                if job.try_cancel_idle(&self.inner) {
-                    job.discard_partial(&self.inner);
-                }
-            }
-        }
+        self.inner.cancel_where(|job| job.id == transfer);
     }
 
     /// Makes unfinished outgoing transfers independent of this process by
@@ -940,10 +1000,56 @@ impl Inner {
         });
     }
 
+    /// Tells `id` that we leave, if it shares our mesh.
+    async fn say_farewell(self: Arc<Self>, id: EndpointId) -> Result<Farewell> {
+        let conn = match self.link(id, true).await {
+            Ok(conn) => conn,
+            Err(e) if e.is::<NotPaired>() => return Ok(Farewell::Apart),
+            Err(e) => return Err(e),
+        };
+        let farewell = {
+            let state = &self.store.lock().unwrap().state;
+            state
+                .farewell(&self.secret_key)
+                .filter(|_| state.is_member(self.id(), &id))
+        };
+        let Some(farewell) = farewell else {
+            return Ok(Farewell::Apart);
+        };
+        let answer = self.request(&conn, &Msg::MeshSync(farewell)).await;
+        if answer.is_err() {
+            // It hangs up once it has removed us, often before it answers.
+            let _ = tokio::time::timeout(LEAVE_GRACE, conn.closed()).await;
+            if !is_not_paired(&conn) {
+                answer?;
+            }
+        }
+        Ok(Farewell::Heard)
+    }
+
+    /// Tells connected devices outside our mesh that we leave. The others
+    /// find out when they next try to reach us.
+    async fn unpair_outsiders(&self) {
+        let outsiders: Vec<_> = {
+            let state = &self.store.lock().unwrap().state;
+            let peers = state.peers.iter().map(|p| p.id);
+            peers.filter(|id| !state.is_member(self.id(), id)).collect()
+        };
+        let links: Vec<_> = outsiders.iter().filter_map(|id| self.live(id)).collect();
+        let told = links.iter().map(|conn| self.request(conn, &Msg::Unpair));
+        let _ = tokio::time::timeout(LEAVE_GRACE, join_all(told)).await;
+    }
+
     fn cancel_jobs(&self, peer: &EndpointId) {
-        for job in self.jobs.lock().unwrap().iter() {
-            if job.peer == *peer {
-                job.cancel.cancel();
+        self.cancel_where(|job| job.peer == *peer);
+    }
+
+    fn cancel_where(&self, wanted: impl Fn(&Job) -> bool) {
+        let jobs = self.jobs.lock().unwrap().clone();
+        for job in jobs.iter().filter(|job| wanted(job)) {
+            job.cancel.cancel();
+            if job.try_cancel_idle(self) {
+                job.discard_partial(self);
             }
         }
     }
@@ -1505,7 +1611,9 @@ impl Inner {
             }
             Msg::MeshSync(theirs) => {
                 let changed = self.merge(&theirs);
-                acknowledge(&mut send).await?;
+                // Fails if the news is that this peer left. Others still have
+                // to hear it.
+                let answered = acknowledge(&mut send).await;
                 let synced = self.mark_synced(&id, &[&theirs]);
                 if changed {
                     self.gossip(false);
@@ -1513,6 +1621,7 @@ impl Inner {
                     // It lacks something that we could not deliver earlier.
                     self.spawn_mesh_sync(conn.clone());
                 }
+                answered?;
             }
             Msg::Data(data) => self.receive_data(conn, send, recv, data).await?,
             Msg::Offer(_) | Msg::Unknown => return refuse(&mut send).await,
@@ -2769,6 +2878,29 @@ pub(crate) mod tests {
         let (a, b, dir) = unpaired_engines(kind).await;
         a.pair(&b.start_pairing().await.unwrap()).await.unwrap();
         (a, b, dir)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_farewell_is_passed_on_at_once() {
+        let (a, b, dir) = paired_engines(crate::DeviceKind::Laptop).await;
+        let c = start_engine(&dir, "C", crate::DeviceKind::Laptop, true).await;
+        c.pair(&b.start_pairing().await.unwrap()).await.unwrap();
+        c.inner.link(b.id(), false).await.unwrap();
+        let lists = |e: &Engine| e.peers().iter().any(|p| p.id == a.id());
+        let wait = async |listed| {
+            tokio::time::timeout(REPLY_TIMEOUT, async {
+                while lists(&c) != listed {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+        };
+        wait(true).await;
+        // Only B hears it from A.
+        a.inner.clone().say_farewell(b.id()).await.unwrap();
+        assert!(!lists(&b));
+        wait(false).await;
     }
 
     #[tokio::test(flavor = "multi_thread")]

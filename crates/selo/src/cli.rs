@@ -44,6 +44,7 @@ trait Selo {
     fn stop_pairing(&self) -> zbus::Result<()>;
     fn pair(&self, link: &str) -> zbus::Result<String>;
     fn unpair(&self, device: &str) -> zbus::Result<()>;
+    fn leave(&self, anyway: bool) -> zbus::Result<bool>;
     fn get_notification_apps(
         &self,
         device_id: &str,
@@ -461,6 +462,9 @@ impl CliClient for Linux<'_> {
     }
     fn unpair(&self, id: String) -> Result<(), CliError> {
         self.call(self.proxy.unpair(&id))
+    }
+    fn leave(&self, anyway: bool) -> Result<bool, CliError> {
+        self.call(self.proxy.leave(anyway))
     }
     fn start_pairing(&self) -> Result<String, CliError> {
         Ok(self.call(self.proxy.start_pairing())?.0)

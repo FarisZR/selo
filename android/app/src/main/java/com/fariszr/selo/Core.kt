@@ -946,6 +946,11 @@ class Core(context: Context) {
         }
     }
 
+    /** False if no device could be told. Nothing has changed then. */
+    suspend fun leave(anyway: Boolean): Boolean = withEngine("leave") { selo ->
+        try { selo.leave(anyway) } finally { publishDevices(selo.devices()) }
+    }
+
     suspend fun setDeviceFeatures(deviceId: String, features: Features) {
         withEngine("set-device-features") { selo ->
             selo.setDeviceFeatures(deviceId, features)

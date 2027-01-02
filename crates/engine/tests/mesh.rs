@@ -330,12 +330,25 @@ async fn a_new_device_can_show_its_code_to_the_mesh() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn mesh_introduces_even_when_voucher_is_offline() {
+    introduced_by_absent_voucher(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mesh_introduces_even_when_voucher_has_left() {
+    introduced_by_absent_voucher(true).await;
+}
+
+async fn introduced_by_absent_voucher(leaves: bool) {
     let [a, mut b, c] = devices(["Ana", "Ben", "Cleo"]).await;
     pair(&a, &b).await;
     // Restarting moves Ben to another port, so it returns only to those it
     // dials. That stands in for a device that comes back after Ana left.
     b.engine.shutdown().await;
     pair(&a, &c).await;
+    if leaves {
+        assert!(a.engine.leave(false).await.unwrap());
+        assert!(!c.knows(&a));
+    }
     a.engine.shutdown().await;
     assert!(c.knows(&b), "Cleo hears about Ben from Ana");
     b.engine = start("Ben", b.home.path()).await;
@@ -358,6 +371,7 @@ async fn mesh_introduces_even_when_voucher_is_offline() {
     };
     c.reaches(&b, "Ana sent me").await;
     assert!(b.knows(&c));
+    assert_eq!(b.knows(&a), !leaves);
     b.reaches(&c, "come in").await;
 }
 
@@ -401,6 +415,78 @@ async fn mesh_revocation_propagates_and_blocks_reintro() {
         assert!(!impostor.can_link(device).await);
         assert!(!device.knows(&c));
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn leaving_reaches_devices_that_were_off() {
+    let [a, b, c] = mesh().await;
+    // Ana introduced the other two, and is the one to go.
+    b.engine.shutdown().await;
+    assert!(a.engine.leave(false).await.unwrap());
+    assert!(a.engine.peers().is_empty());
+    assert!(a.state()["mesh_id"].is_null());
+    eventually("Cleo hears about it", || !c.knows(&a)).await;
+    assert!(c.knows(&b));
+
+    let back = start("Ben", b.home.path()).await;
+    // As when its window opens.
+    back.probe();
+    let knows = |id| back.peers().iter().any(|p| p.id == id);
+    eventually("Ben hears about it", || !knows(a.id())).await;
+    assert!(knows(c.id()));
+    let sent = back.send_text(c.id(), "just us".into()).unwrap();
+    eventually("Ben still reaches Cleo", || {
+        back.transfers()
+            .iter()
+            .any(|t| t.id == sent && t.phase == Phase::Done)
+    })
+    .await;
+
+    pair(&c, &a).await;
+    eventually("Ana is back", || {
+        knows(a.id()) && a.engine.peers().len() == 2
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn leaving_alone_has_to_be_confirmed() {
+    let [a, b] = devices(["Ana", "Ben"]).await;
+    pair(&a, &b).await;
+    b.engine.shutdown().await;
+    let waiting = a.engine.send_text(b.id(), "later".into()).unwrap();
+    assert!(!a.engine.leave(false).await.unwrap());
+    assert!(a.knows(&b));
+    assert!(a.engine.transfers()[0].phase != Phase::Cancelled);
+
+    assert!(a.engine.leave(true).await.unwrap());
+    assert!(!a.knows(&b));
+    a.until_transfer(|t| t.id == waiting && t.phase == Phase::Cancelled)
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn leaving_tells_devices_outside_the_mesh_only_once_it_does() {
+    let [a, b, x, y] = devices(["Ana", "Ben", "Xaver", "Yara"]).await;
+    pair(&a, &b).await;
+    pair(&x, &y).await;
+    pair(&a, &x).await;
+    b.engine.shutdown().await;
+    assert!(!a.engine.leave(false).await.unwrap());
+    tokio::time::sleep(QUIET).await;
+    assert!(a.knows(&x) && x.knows(&a));
+    assert!(a.engine.leave(true).await.unwrap());
+    eventually("Xaver hears about it", || !x.knows(&a)).await;
+    assert!(x.knows(&y));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn leaving_reports_that_it_could_not_be_saved() {
+    let [a, b] = devices(["Ana", "Ben"]).await;
+    pair(&a, &b).await;
+    // In the way of the file that replaces the old state.
+    std::fs::create_dir(a.data().join("state.tmp")).unwrap();
+    assert!(a.engine.leave(true).await.is_err());
 }
 
 #[tokio::test(flavor = "multi_thread")]

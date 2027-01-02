@@ -121,10 +121,19 @@ def check(root):
             assert opened.read_text() == "https://example.com/shared\n"
             assert not (root / "Laptop/opened").exists()
 
+            # Both sides forget each other, and can pair again.
+            assert phone("leave") == "This device left your network\n"
+            assert json.loads(phone("devices", "--json")) == json.loads(send("devices", "--json")) == []
+            with process(BINARY, "pair", env=env) as invite:
+                send("pair", link(invite))
+                assert invite.wait(timeout=30) == 0
+
         queued = json.loads(send("text", "--background", "--json", "Offline"))
         assert queued["status"] == "queued"
         transfer, = queued["ids"]
         assert json.loads(send("cancel", "--json", transfer)) == {"id": transfer}
+        send("leave", "--anyway")
+        assert json.loads(send("devices", "--json")) == []
 
 
 if __name__ == "__main__":

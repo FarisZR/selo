@@ -274,6 +274,16 @@ pub fn run(args: Args, client: &dyn CliClient) -> Result<String> {
             client.unpair(d.id.clone())?;
             Ok(format!("Forgot {}", d.name))
         }
+        Command::Leave { anyway } => {
+            ensure!(!client.devices()?.is_empty(), NO_DEVICES);
+            eprintln!("Telling your other devices…");
+            ensure!(
+                client.leave(anyway)?,
+                "None of your devices could be reached. Use 'selo leave --anyway' to leave, \
+                 then remove this device on one of them."
+            );
+            Ok("This device left your network".into())
+        }
         Command::Pair { link: Some(link) } => Ok(format!("Paired with {}", client.pair(link)?)),
         Command::Pair { link: None } => {
             let link = client.start_pairing()?;

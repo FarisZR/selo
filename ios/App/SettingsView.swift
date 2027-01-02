@@ -8,6 +8,9 @@ struct SettingsView: View {
     @State private var name = ""
     @State private var editingRelay = false
     @State private var relay = ""
+    @State private var leaving = false
+    @State private var confirmLeave = false
+    @State private var unreachable = false
     @AppStorage("automaticClipboard") private var automatic = false
     @AppStorage("keepScreenOn") private var keepScreenOn = false
 
@@ -62,6 +65,13 @@ struct SettingsView: View {
                         }
                     }
                 }
+                if !client.state.devices.isEmpty {
+                    Section {
+                        Button("Leave network", role: .destructive) { confirmLeave = true }.disabled(leaving)
+                    } footer: {
+                        Text(leaving ? localized("Telling your other devices…") : localized("Remove this device from all your devices"))
+                    }
+                }
                 #if SELO_CRASH_REPORTS
                 CrashSettings()
                 #endif
@@ -80,6 +90,17 @@ struct SettingsView: View {
             }
             .navigationTitle("Settings")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .interactiveDismissDisabled(leaving)
+            .alert("Leave network?", isPresented: $confirmLeave) {
+                Button("Cancel", role: .cancel) {}
+                Button("Leave", role: .destructive) { leave() }
+            } message: {
+                Text("All your devices will disconnect from this one, and waiting transfers will be cancelled. Received files stay. You can pair again any time.")
+            }
+            .alert("None of your devices could be reached", isPresented: $unreachable) {
+                Button("Cancel", role: .cancel) {}
+                Button("Leave anyway", role: .destructive) { leave(anyway: true) }
+            } message: { Text("They will keep listing this device until you remove it on one of them.") }
             .alert("Relay server", isPresented: $editingRelay) {
                 TextField("https://relay.example.org", text: $relay)
                     .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -99,6 +120,14 @@ struct SettingsView: View {
                 }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 Button("Cancel", role: .cancel) {}
             }
+        }
+    }
+
+    private func leave(anyway: Bool = false) {
+        leaving = true
+        client.leave(anyway: anyway) { left in
+            leaving = false
+            unreachable = left == false
         }
     }
 }
