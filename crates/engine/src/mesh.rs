@@ -347,9 +347,10 @@ impl State {
             .retain(|r| (r.target, r.by) != (target, revocation.by));
         self.revocations.push(revocation);
         let revoked = self.revoked(&target);
-        // What it said about others falls with it.
+        // What it said about others no longer counts here, as nothing leads to
+        // it. It stays for devices that were off and still go by it.
         self.vouches
-            .retain(|v| v.voucher != target && (v.subject != target || v.generation > revoked));
+            .retain(|v| v.subject != target || v.generation > revoked);
         self.unsync();
     }
 
@@ -470,7 +471,19 @@ impl State {
             }
             revocations = rest;
             out.changed = true;
-            let signers: Vec<_> = accepted.iter().map(|r| r.by).collect();
+            let signers: Vec<_> = accepted
+                .iter()
+                .map(|r| {
+                    let generation = self
+                        .vouches
+                        .iter()
+                        .chain(&offered)
+                        .filter(|v| v.subject == r.by && trusted.contains(&v.voucher))
+                        .map(|v| v.generation)
+                        .max();
+                    (r.by, generation.unwrap_or(0))
+                })
+                .collect();
             for revocation in accepted {
                 let target = revocation.target;
                 // It left by itself. Whoever it introduced stays, now on our
@@ -493,13 +506,12 @@ impl State {
                     out.removed.push(target);
                 }
             }
-            // We may have known the signer only through the device it removed.
+            // We may have known the signer only through the device it removed,
+            // or be hearing of it for the first time.
             let trusted = self.trusted(me, &offered);
-            for id in signers {
-                if !trusted.contains(&id)
-                    && let Some(peer) = self.peers.iter().find(|p| p.id == id)
-                {
-                    self.vouch_for(key, id, peer.generation);
+            for (id, generation) in signers {
+                if !trusted.contains(&id) {
+                    self.vouch_for(key, id, generation);
                 }
             }
         }
@@ -710,6 +722,49 @@ mod tests {
         assert!(d.knows(&a) && !d.knows(&b));
         a.hear(&c);
         assert!(a.knows(&d));
+    }
+
+    #[test]
+    fn a_device_that_was_off_still_meets_those_introduced_since() {
+        // B only knows A, which brings in C and D and is then gone.
+        for leaves in [true, false] {
+            let (mut a, mut b) = (Node::new(), Node::new());
+            let (mut c, mut d) = (Node::new(), Node::new());
+            pair(&mut a, &mut b);
+            pair(&mut a, &mut c);
+            pair(&mut c, &mut d);
+            if leaves {
+                c.state.apply(&c.key, &a.state.farewell(&a.key).unwrap());
+            } else {
+                // C hears of it from D, which B never heard of.
+                d.unpair(&a);
+                c.hear(&d);
+            }
+            assert!(c.knows(&b) && !c.knows(&a), "{leaves}");
+            // As when C introduces itself.
+            let sync = c.sync().without_members();
+            assert_eq!(b.state.apply(&b.key, &sync).removed, [a.id()]);
+            assert!(b.state.is_member(b.id(), &c.id()), "{leaves}");
+            b.add(&c);
+            b.hear(&c);
+            assert!(b.knows(&c) && b.knows(&d) && !b.knows(&a), "{leaves}");
+        }
+    }
+
+    #[test]
+    fn old_introductions_do_not_count_once_the_removal_is_known() {
+        let (mut a, mut b, mut c) = (Node::new(), Node::new(), Node::new());
+        pair(&mut a, &mut b);
+        pair(&mut a, &mut c);
+        b.hear(&a);
+        b.unpair(&a);
+        let mut accomplice = Node::new();
+        pair(&mut a, &mut accomplice);
+        // It may even sign a removal itself.
+        accomplice.unpair(&a);
+        b.hear(&accomplice);
+        assert!(!b.state.is_member(b.id(), &accomplice.id()));
+        assert!(b.knows(&c) && !b.knows(&a));
     }
 
     #[test]
