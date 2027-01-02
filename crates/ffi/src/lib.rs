@@ -629,8 +629,8 @@ impl Selo {
 
     /// Leaves all paired devices. Returns false, with nothing changed, if
     /// none could be told. `anyway` leaves regardless.
-    pub fn leave(&self, anyway: bool) -> bool {
-        self.runtime.block_on(self.engine.leave(anyway))
+    pub fn leave(&self, anyway: bool) -> Result<bool> {
+        Ok(self.runtime.block_on(self.engine.leave(anyway))?)
     }
 
     /// Optional metadata is a JSON value defined by the capability.

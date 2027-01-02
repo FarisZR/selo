@@ -483,8 +483,8 @@ impl Service {
 
     /// Leaves all paired devices. Returns false, with nothing changed, if
     /// none could be told. `anyway` leaves regardless.
-    async fn leave(&self, anyway: bool) -> bool {
-        self.engine.leave(anyway).await
+    async fn leave(&self, anyway: bool) -> fdo::Result<bool> {
+        self.engine.leave(anyway).await.map_err(failed)
     }
 
     fn get_notification_apps(

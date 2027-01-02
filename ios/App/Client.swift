@@ -256,7 +256,7 @@ final class Client: ObservableObject {
     func leave(anyway: Bool, then done: @escaping (Bool?) -> Void) {
         Task {
             do {
-                let left = try await session.run { $0.leave(anyway: anyway) }
+                let left = try await session.run { try $0.leave(anyway: anyway) }
                 try await refresh()
                 done(left)
             } catch { done(nil); report(error) }

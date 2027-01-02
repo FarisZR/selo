@@ -196,7 +196,7 @@ async fn command(engine: &Engine, body: &[u8]) -> Result<Value> {
             engine.pair(&link).await?;
         }
         Unpair { peer } => engine.unpair(peer).await,
-        Leave { anyway } => return Ok(json!(engine.leave(anyway).await)),
+        Leave { anyway } => return Ok(json!(engine.leave(anyway).await?)),
         Ring { peer, on } => engine.ring(peer, on)?,
         Receive => {
             let (link, id) = engine.start_receiving().await?;

@@ -10,7 +10,10 @@ use std::{
 
 use anyhow::{Context, Result, anyhow, bail};
 use data_encoding::HEXLOWER;
-use futures_util::{FutureExt, StreamExt, future::select_ok};
+use futures_util::{
+    FutureExt, StreamExt,
+    future::{join_all, select_ok},
+};
 use iroh::{
     Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey, TransportAddr, Watcher,
     address_lookup::AddressLookup,
@@ -89,8 +92,8 @@ impl std::error::Error for NotPaired {}
 enum Farewell {
     /// It tells the others.
     Heard,
-    /// It no longer lists us either, but has no one to tell.
-    Parted,
+    /// It has no one to tell, so it is told once we do leave.
+    Apart,
 }
 
 #[derive(Clone)]
@@ -516,7 +519,7 @@ impl Engine {
     /// Leaves all paired devices. At least one has to hear about it, to tell
     /// those we cannot reach. Returns false, with nothing changed, if none
     /// did. With `anyway` it leaves all the same, after a brief attempt.
-    pub async fn leave(&self, anyway: bool) -> bool {
+    pub async fn leave(&self, anyway: bool) -> Result<bool> {
         let _pending = self.inner.pending();
         let mut farewells = JoinSet::new();
         for peer in self.peers() {
@@ -535,7 +538,7 @@ impl Engine {
                             timeout.as_mut().reset(tokio::time::Instant::now() + LEAVE_GRACE);
                         }
                     }
-                    Some(Ok(Ok(Farewell::Parted))) => {}
+                    Some(Ok(Ok(Farewell::Apart))) => {}
                     Some(_) => missed = true,
                     None => break,
                 },
@@ -546,24 +549,23 @@ impl Engine {
             }
         }
         if missed && !told && !anyway {
-            return false;
+            return Ok(false);
         }
         drop(farewells);
+        self.inner.unpair_outsiders().await;
         // First, or they fail because their device is gone.
         for peer in self.peers() {
             self.inner.cancel_jobs(&peer.id);
         }
-        let removed = {
+        let (removed, saved) = {
             let mut store = self.inner.store.lock().unwrap();
-            let removed = store.state.leave();
-            store.save_logged();
-            removed
+            (store.state.leave(), store.save())
         };
         self.inner.settle(Applied {
             removed,
             ..Default::default()
         });
-        true
+        saved.map(|()| true)
     }
 
     /// Sends files and folders.
@@ -998,11 +1000,11 @@ impl Inner {
         });
     }
 
-    /// Tells `id` that we leave.
+    /// Tells `id` that we leave, if it shares our mesh.
     async fn say_farewell(self: Arc<Self>, id: EndpointId) -> Result<Farewell> {
         let conn = match self.link(id, true).await {
             Ok(conn) => conn,
-            Err(e) if e.is::<NotPaired>() => return Ok(Farewell::Parted),
+            Err(e) if e.is::<NotPaired>() => return Ok(Farewell::Apart),
             Err(e) => return Err(e),
         };
         let farewell = {
@@ -1011,11 +1013,10 @@ impl Inner {
                 .farewell(&self.secret_key)
                 .filter(|_| state.is_member(self.id(), &id))
         };
-        let (msg, heard) = match farewell {
-            Some(farewell) => (Msg::MeshSync(farewell), Farewell::Heard),
-            None => (Msg::Unpair, Farewell::Parted),
+        let Some(farewell) = farewell else {
+            return Ok(Farewell::Apart);
         };
-        let answer = self.request(&conn, &msg).await;
+        let answer = self.request(&conn, &Msg::MeshSync(farewell)).await;
         if answer.is_err() {
             // It hangs up once it has removed us, often before it answers.
             let _ = tokio::time::timeout(LEAVE_GRACE, conn.closed()).await;
@@ -1023,7 +1024,20 @@ impl Inner {
                 answer?;
             }
         }
-        Ok(heard)
+        Ok(Farewell::Heard)
+    }
+
+    /// Tells connected devices outside our mesh that we leave. The others
+    /// find out when they next try to reach us.
+    async fn unpair_outsiders(&self) {
+        let outsiders: Vec<_> = {
+            let state = &self.store.lock().unwrap().state;
+            let peers = state.peers.iter().map(|p| p.id);
+            peers.filter(|id| !state.is_member(self.id(), id)).collect()
+        };
+        let links: Vec<_> = outsiders.iter().filter_map(|id| self.live(id)).collect();
+        let told = links.iter().map(|conn| self.request(conn, &Msg::Unpair));
+        let _ = tokio::time::timeout(LEAVE_GRACE, join_all(told)).await;
     }
 
     fn cancel_jobs(&self, peer: &EndpointId) {

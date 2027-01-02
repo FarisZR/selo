@@ -636,18 +636,21 @@ private fun ConnectionSettings() {
 
 @Composable
 private fun LeaveNetwork() {
-    val core = LocalContext.current.seloCore
+    val context = LocalContext.current
+    val core = context.seloCore
     val devices by core.devices.collectAsState()
     val scope = rememberCoroutineScope()
     var show by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var unreachable by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
     if (devices.isNotEmpty()) {
         SettingsRow(
             title = stringResource(R.string.leave_network),
             subtitle = stringResource(R.string.leave_network_detail),
             onClick = {
                 unreachable = false
+                error = null
                 show = true
             },
         )
@@ -658,7 +661,7 @@ private fun LeaveNetwork() {
         title = { Text(stringResource(if (unreachable) R.string.no_device_reached else R.string.confirm_leave)) },
         text = {
             Text(
-                stringResource(
+                error ?: stringResource(
                     when {
                         busy -> R.string.telling_your_devices
                         unreachable -> R.string.no_device_reached_detail
@@ -672,12 +675,14 @@ private fun LeaveNetwork() {
                 enabled = !busy,
                 onClick = {
                     busy = true
+                    error = null
                     scope.launch {
-                        // Without an engine nobody was told either.
-                        val left = runCatching { core.leave(anyway = unreachable) }.getOrDefault(false)
+                        runCatching { core.leave(anyway = unreachable) }
+                            .onSuccess { left ->
+                                unreachable = !left
+                                show = !left
+                            }.onFailure { error = Core.readableError(context, it) }
                         busy = false
-                        unreachable = !left
-                        show = !left
                     }
                 },
             ) { Text(stringResource(if (unreachable) R.string.leave_anyway else R.string.leave)) }

@@ -509,11 +509,12 @@ impl Inner {
                     job.update(&self, |t| t.phase = Phase::Done);
                     info!(id = job.id, "sent");
                 }
-                Err(Stop::Cancelled) => job.update(&self, |t| t.phase = Phase::Cancelled),
-                Err(Stop::Fatal(error)) => job.fail(&self, error),
-                Err(Stop::Link(_)) | Ok(Delivery::Busy) if job.cancel.is_cancelled() => {
+                // Whatever else went wrong, such as its device being gone.
+                Err(_) | Ok(Delivery::Busy) if job.cancel.is_cancelled() => {
                     job.update(&self, |t| t.phase = Phase::Cancelled);
                 }
+                Err(Stop::Cancelled) => job.update(&self, |t| t.phase = Phase::Cancelled),
+                Err(Stop::Fatal(error)) => job.fail(&self, error),
                 Err(Stop::Link(_)) | Ok(Delivery::Busy) => {
                     let busy = matches!(result, Ok(Delivery::Busy));
                     if let Err(Stop::Link(e)) = result {
