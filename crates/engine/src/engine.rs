@@ -549,15 +549,16 @@ impl Engine {
             return false;
         }
         drop(farewells);
+        // First, or they fail because their device is gone.
+        for peer in self.peers() {
+            self.inner.cancel_jobs(&peer.id);
+        }
         let removed = {
             let mut store = self.inner.store.lock().unwrap();
             let removed = store.state.leave();
             store.save_logged();
             removed
         };
-        for id in &removed {
-            self.inner.cancel_jobs(id);
-        }
         self.inner.settle(Applied {
             removed,
             ..Default::default()
