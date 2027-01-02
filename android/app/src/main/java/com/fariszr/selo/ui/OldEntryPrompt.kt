@@ -32,8 +32,9 @@ internal fun OldEntryPrompt(devices: List<Device>, onRemove: (Device) -> Unit) {
     // Closing it is no answer, so it comes back the next time the app opens.
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { hidden = emptySet() }
 
+    // What is connected is in use, so it cannot be a leftover.
     val old = devices.firstOrNull {
-        it.sameHardware && it.id !in hidden && !kept.getBoolean(it.id, false)
+        it.sameHardware && !it.connected && it.id !in hidden && !kept.getBoolean(it.id, false)
     } ?: return
     val tablet = remember { Core.deviceKind(context) == DeviceKind.TABLET }
     val seen = old.lastSeenMs?.let {

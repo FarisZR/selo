@@ -140,7 +140,8 @@ async fn start_marked(
         receives,
         mark: mark.map(Into::into),
         network: Network::Local,
-        resident: true,
+        // Only phones have a mark, and they link through `watch_peers`.
+        resident: mark.is_none(),
     })
     .await
     .unwrap()
@@ -561,14 +562,20 @@ async fn forged_or_foreign_vouch_is_rejected() {
     assert!(impostor.can_link(&b).await);
 }
 
-/// A phone as it is after installing the app: always with a new key.
+/// A phone with the app just installed and open: always with a new key.
 async fn installed(name: &str, mark: &str) -> Device {
     let home = tempfile::tempdir().unwrap();
     let phone = DeviceKind::Phone;
-    Device {
-        engine: start_marked(name, home.path(), phone, laptop_content(), Some(mark)).await,
-        home,
-    }
+    let engine = start_marked(name, home.path(), phone, laptop_content(), Some(mark)).await;
+    let app = engine.clone();
+    tokio::spawn(async move { app.watch_peers(false).await });
+    Device { engine, home }
+}
+
+fn has_mark_of(device: &Device, phone: &Device) -> bool {
+    let state = device.state();
+    let mut peers = state["peers"].as_array().unwrap().iter();
+    peers.any(|p| p["id"] == json!(phone.id()) && p["mark"].is_string())
 }
 
 fn old_entries(device: &Device) -> Vec<EndpointId> {
@@ -585,7 +592,7 @@ async fn a_reinstalled_phone_finds_and_removes_its_old_entry() {
         pair(&laptop, other).await;
     }
     eventually("the PC hears about both", || {
-        pc.knows(&old) && pc.knows(&twin)
+        has_mark_of(&pc, &old) && has_mark_of(&pc, &twin)
     })
     .await;
     old.engine.shutdown().await;
@@ -616,10 +623,35 @@ async fn a_reinstalled_phone_that_shows_the_code_finds_its_old_entry() {
     let laptop = Device::new("Laptop").await;
     let old = installed("Phone", "this phone").await;
     pair(&laptop, &old).await;
+    eventually("it greets", || has_mark_of(&laptop, &old)).await;
     old.engine.shutdown().await;
     let new = installed("Phone", "this phone").await;
     pair(&new, &laptop).await;
     eventually("it hears about itself", || old_entries(&new) == [old.id()]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_that_refuses_the_code_never_learns_the_mark() {
+    let phone = installed("Phone", "this phone").await;
+    let Impostor(host) = Impostor::new(SecretKey::generate()).await;
+    host.set_alpns(vec![b"selo-pair/2".to_vec()]);
+    let code = postcard::to_allocvec(&(1u8, host.addr(), [9u8; 16])).unwrap();
+    let code = data_encoding::BASE64URL_NOPAD.encode(&code);
+    let link = format!("selo://pair/{code}");
+    let refuse = async {
+        let conn = host.accept().await.unwrap().await.unwrap();
+        let (_send, mut recv) = conn.accept_bi().await.unwrap();
+        let mut len = [0; 4];
+        recv.read_exact(&mut len).await.unwrap();
+        let mut heard = vec![0; u32::from_be_bytes(len) as usize];
+        recv.read_exact(&mut heard).await.unwrap();
+        conn.close(0u32.into(), b"expired code");
+        String::from_utf8(heard).unwrap()
+    };
+    let (result, heard) = tokio::join!(phone.engine.pair(&link), refuse);
+    assert!(result.is_err());
+    assert!(heard.contains("Phone"), "{heard}");
+    assert!(!heard.contains("this phone"), "{heard}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

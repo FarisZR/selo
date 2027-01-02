@@ -447,7 +447,12 @@ impl Engine {
         let host = conn.remote_id();
         let exchange = async {
             let (mut send, mut recv) = conn.open_bi().await?;
-            let me = self.inner.device_info(self.inner.addr().await);
+            // The host may still refuse. Only the first greeting after that
+            // tells it our mark.
+            let me = DeviceInfo {
+                mark: None,
+                ..self.inner.device_info(self.inner.addr().await)
+            };
             let secret = HEXLOWER.encode(&link.secret);
             let mesh_id = {
                 let store = self.inner.store.lock().unwrap();
