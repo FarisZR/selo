@@ -160,6 +160,7 @@ pub trait CliClient {
     fn filter(&self, id: String, app: Option<String>, enabled: bool) -> Result<(), CliError>;
     fn pair(&self, link: String) -> Result<String, CliError>;
     fn unpair(&self, id: String) -> Result<(), CliError>;
+    fn leave(&self, anyway: bool) -> Result<bool, CliError>;
     fn start_pairing(&self) -> Result<String, CliError>;
     fn stop_pairing(&self) -> Result<(), CliError>;
     fn receive(&self) -> Result<Invitation, CliError>;

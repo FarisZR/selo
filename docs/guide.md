@@ -12,6 +12,11 @@ introduces the new device to the rest.
 Only pair devices you own. Files arrive without asking. Removing a device
 disconnects it from the whole group.
 
+Before you uninstall Selo or give a device away, choose **Leave network** in
+its settings or run `selo leave`. Your other devices then stop listing it.
+Those that are off find out when they next connect. At least one has to be
+reachable. Otherwise, remove the device on one of the others.
+
 Choose a device to send files, folders or text. Each device lists what it
 accepts. If a device is offline, Selo keeps the transfer queued across
 restarts. Leave the source files in place and unchanged until delivery.

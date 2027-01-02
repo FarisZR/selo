@@ -111,6 +111,12 @@ pub enum Command {
     Pair { link: Option<String> },
     /// Forget a device
     Unpair { device: String },
+    /// Remove this device from all your devices
+    Leave {
+        /// Leave even if no other device can be told
+        #[arg(long)]
+        anyway: bool,
+    },
     /// Manage the Selo background service
     #[cfg(target_os = "linux")]
     Service {

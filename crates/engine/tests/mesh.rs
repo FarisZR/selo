@@ -404,6 +404,54 @@ async fn mesh_revocation_propagates_and_blocks_reintro() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn leaving_reaches_devices_that_were_off() {
+    let [a, b, c] = mesh().await;
+    // Ana introduced the other two, and is the one to go.
+    b.engine.shutdown().await;
+    assert!(a.engine.leave(false).await);
+    assert!(a.engine.peers().is_empty());
+    assert!(a.state()["mesh_id"].is_null());
+    eventually("Cleo hears about it", || !c.knows(&a)).await;
+    assert!(c.knows(&b));
+
+    let back = start("Ben", b.home.path()).await;
+    // As when its window opens.
+    back.probe();
+    let knows = |id| back.peers().iter().any(|p| p.id == id);
+    eventually("Ben hears about it", || !knows(a.id())).await;
+    assert!(knows(c.id()));
+    let sent = back.send_text(c.id(), "just us".into()).unwrap();
+    eventually("Ben still reaches Cleo", || {
+        back.transfers()
+            .iter()
+            .any(|t| t.id == sent && t.phase == Phase::Done)
+    })
+    .await;
+
+    pair(&c, &a).await;
+    eventually("Ana is back", || {
+        knows(a.id()) && a.engine.peers().len() == 2
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn leaving_alone_has_to_be_confirmed() {
+    let [a, b] = devices(["Ana", "Ben"]).await;
+    pair(&a, &b).await;
+    b.engine.shutdown().await;
+    let waiting = a.engine.send_text(b.id(), "later".into()).unwrap();
+    assert!(!a.engine.leave(false).await);
+    assert!(a.knows(&b));
+    assert!(a.engine.transfers()[0].phase != Phase::Cancelled);
+
+    assert!(a.engine.leave(true).await);
+    assert!(!a.knows(&b));
+    a.until_transfer(|t| t.id == waiting && t.phase == Phase::Cancelled)
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn revoked_device_can_rejoin_via_physical_qr_repair() {
     let [a, b, c] = mesh().await;
     a.engine.unpair(c.id()).await;

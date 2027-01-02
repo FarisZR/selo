@@ -60,6 +60,28 @@ public partial class MainWindow
             Run(async () => await engine.Request(new { op = "unpair", peer = device.Id }));
     }
 
+    void Leave(object sender, RoutedEventArgs e) => Run(async () =>
+    {
+        bool Confirm(string title, string text) => MessageBox.Show(this, text, title, MessageBoxButton.OKCancel,
+            MessageBoxImage.Warning, MessageBoxResult.Cancel) == MessageBoxResult.OK;
+        if (!Confirm(Tr("Leave network?"), Tr("All your devices will disconnect from this one, and waiting transfers will be cancelled. Received files stay. You can pair again any time.")))
+            return;
+        LeaveButton.IsEnabled = false;
+        LeaveButton.Content = Tr("Telling your other devices…");
+        try
+        {
+            async Task<bool> Ask(bool anyway) => (await engine.Request(new { op = "leave", anyway })).GetBoolean();
+            if (!await Ask(false) && Confirm(Tr("Leave anyway"), Tr("None of your devices could be reached") + "\n\n"
+                + Tr("They will keep listing this device until you remove it on one of them.")))
+                await Ask(true);
+        }
+        finally
+        {
+            LeaveButton.IsEnabled = true;
+            LeaveButton.Content = Tr("Leave network");
+        }
+    });
+
     void RefreshApps(object sender, RoutedEventArgs e) => Run(LoadApps);
     void AllowAll(object sender, RoutedEventArgs e) => SetApp(sharing!.Id, null, true);
     void BlockAll(object sender, RoutedEventArgs e) => SetApp(sharing!.Id, null, false);

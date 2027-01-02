@@ -20,7 +20,10 @@ use iroh::{
     },
 };
 use iroh_mdns_address_lookup::{DiscoveryEvent, MdnsAddressLookup};
-use tokio::sync::{Notify, broadcast, watch};
+use tokio::{
+    sync::{Notify, broadcast, watch},
+    task::JoinSet,
+};
 use tokio_util::{sync::CancellationToken, task::AbortOnDropHandle};
 use tracing::{debug, info, warn};
 
@@ -57,6 +60,9 @@ const ROUTE_DIAL_TIMEOUT: Duration = Duration::from_secs(2);
 const WAKE_TIMEOUT: Duration = Duration::from_secs(45);
 pub(crate) const REPLY_TIMEOUT: Duration = Duration::from_secs(8);
 const IDLE_LINK: Duration = Duration::from_secs(60);
+/// Once one device knows that we leave, the others get this long to hear it
+/// from us.
+const LEAVE_GRACE: Duration = Duration::from_secs(3);
 /// A wake-up is stored by the push service until delivered, so repeating it
 /// is a safety net, not the mechanism.
 const WAKE_REPEAT_MIN: Duration = Duration::from_secs(45);
@@ -79,6 +85,13 @@ impl std::fmt::Display for NotPaired {
     }
 }
 impl std::error::Error for NotPaired {}
+
+enum Farewell {
+    /// It tells the others.
+    Heard,
+    /// It no longer lists us either, but has no one to tell.
+    Parted,
+}
 
 #[derive(Clone)]
 pub struct Engine {
@@ -498,6 +511,58 @@ impl Engine {
         }
         self.inner.remove_peer(&id);
         self.inner.gossip(true);
+    }
+
+    /// Leaves all paired devices. At least one has to hear about it, to tell
+    /// those we cannot reach. Returns false, with nothing changed, if none
+    /// did. With `anyway` it leaves all the same, after a brief attempt.
+    pub async fn leave(&self, anyway: bool) -> bool {
+        let _pending = self.inner.pending();
+        let mut farewells = JoinSet::new();
+        for peer in self.peers() {
+            farewells.spawn(self.inner.clone().say_farewell(peer.id));
+        }
+        let limit = if anyway { LEAVE_GRACE } else { WAKE_TIMEOUT };
+        let timeout = tokio::time::sleep(limit);
+        tokio::pin!(timeout);
+        let (mut told, mut missed) = (false, false);
+        loop {
+            tokio::select! {
+                result = farewells.join_next() => match result {
+                    Some(Ok(Ok(Farewell::Heard))) => {
+                        if !told {
+                            told = true;
+                            timeout.as_mut().reset(tokio::time::Instant::now() + LEAVE_GRACE);
+                        }
+                    }
+                    Some(Ok(Ok(Farewell::Parted))) => {}
+                    Some(_) => missed = true,
+                    None => break,
+                },
+                _ = &mut timeout => {
+                    missed = true;
+                    break;
+                }
+            }
+        }
+        if missed && !told && !anyway {
+            return false;
+        }
+        drop(farewells);
+        let removed = {
+            let mut store = self.inner.store.lock().unwrap();
+            let removed = store.state.leave();
+            store.save_logged();
+            removed
+        };
+        for id in &removed {
+            self.inner.cancel_jobs(id);
+        }
+        self.inner.settle(Applied {
+            removed,
+            ..Default::default()
+        });
+        true
     }
 
     /// Sends files and folders.
@@ -938,6 +1003,34 @@ impl Inner {
             removed: vec![*id],
             ..Default::default()
         });
+    }
+
+    /// Tells `id` that we leave.
+    async fn say_farewell(self: Arc<Self>, id: EndpointId) -> Result<Farewell> {
+        let conn = match self.link(id, true).await {
+            Ok(conn) => conn,
+            Err(e) if e.is::<NotPaired>() => return Ok(Farewell::Parted),
+            Err(e) => return Err(e),
+        };
+        let farewell = {
+            let state = &self.store.lock().unwrap().state;
+            state
+                .farewell(&self.secret_key)
+                .filter(|_| state.is_member(self.id(), &id))
+        };
+        let (msg, heard) = match farewell {
+            Some(farewell) => (Msg::MeshSync(farewell), Farewell::Heard),
+            None => (Msg::Unpair, Farewell::Parted),
+        };
+        let answer = self.request(&conn, &msg).await;
+        if answer.is_err() {
+            // It hangs up once it has removed us, often before it answers.
+            let _ = tokio::time::timeout(LEAVE_GRACE, conn.closed()).await;
+            if !is_not_paired(&conn) {
+                answer?;
+            }
+        }
+        Ok(heard)
     }
 
     fn cancel_jobs(&self, peer: &EndpointId) {

@@ -244,6 +244,11 @@
                         </CheckBox>
                         <TextBlock x:Name="UpdateStatus" Style="{StaticResource Hint}" AutomationProperties.LiveSetting="Polite"/>
                         <Button x:Name="UpdateButton" Content="{local:Translate 'Check for updates'}" Click="UpdateClicked"/>
+                        <StackPanel x:Name="Network" Visibility="Collapsed">
+                            <TextBlock Text="{local:Translate 'Leave network'}" Style="{StaticResource Section}"/>
+                            <TextBlock Style="{StaticResource Hint}" Text="{local:Translate 'Remove this device from all your devices'}"/>
+                            <Button x:Name="LeaveButton" Content="{local:Translate 'Leave network'}" Click="Leave"/>
+                        </StackPanel>
                     </StackPanel>
                     <StackPanel x:Name="Sharing" Visibility="Collapsed">
                         <Button Content="{local:Translate 'Back to devices'}" Click="Back"/>

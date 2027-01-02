@@ -39,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.LaunchedEffect
@@ -230,6 +231,8 @@ fun SettingsSheet(
                     onClick = { requestClipboardTileTracked(context) },
                 )
             }
+
+            LeaveNetwork()
 
             SectionLabel(stringResource(R.string.about))
 
@@ -627,6 +630,60 @@ private fun ConnectionSettings() {
         },
         confirmButton = {
             TextButton(onClick = { show = false }) { Text(stringResource(R.string.cancel)) }
+        },
+    )
+}
+
+@Composable
+private fun LeaveNetwork() {
+    val core = LocalContext.current.seloCore
+    val devices by core.devices.collectAsState()
+    val scope = rememberCoroutineScope()
+    var show by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var unreachable by remember { mutableStateOf(false) }
+    if (devices.isNotEmpty()) {
+        SettingsRow(
+            title = stringResource(R.string.leave_network),
+            subtitle = stringResource(R.string.leave_network_detail),
+            onClick = {
+                unreachable = false
+                show = true
+            },
+        )
+    }
+    if (!show) return
+    AlertDialog(
+        onDismissRequest = { if (!busy) show = false },
+        title = { Text(stringResource(if (unreachable) R.string.no_device_reached else R.string.confirm_leave)) },
+        text = {
+            Text(
+                stringResource(
+                    when {
+                        busy -> R.string.telling_your_devices
+                        unreachable -> R.string.no_device_reached_detail
+                        else -> R.string.confirm_leave_detail
+                    },
+                ),
+            )
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !busy,
+                onClick = {
+                    busy = true
+                    scope.launch {
+                        // Without an engine nobody was told either.
+                        val left = runCatching { core.leave(anyway = unreachable) }.getOrDefault(false)
+                        busy = false
+                        unreachable = !left
+                        show = !left
+                    }
+                },
+            ) { Text(stringResource(if (unreachable) R.string.leave_anyway else R.string.leave)) }
+        },
+        dismissButton = {
+            TextButton(onClick = { show = false }, enabled = !busy) { Text(stringResource(R.string.cancel)) }
         },
     )
 }

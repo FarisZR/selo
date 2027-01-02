@@ -111,7 +111,7 @@ to review the final build and providers before attesting.
 | Files, text, clipboard, battery, media, notifications and calls | Only the sending and receiving devices can read end-to-end encrypted payloads. Apply the encrypted-content exception only to those contents. Relays and push services can see metadata. Verify the bundled UnifiedPush connector and embedded FCM distributor independently. |
 | Optional phone and notification access | **Setup guide** explains background sharing before the system request. Phone state reports call status. Notification access can include messages, caller details, replies and dismissal actions. It also gives access to the title, artist and playback controls of what plays, which **Media controls** turns off. Users can filter apps under **Sharing**. No contacts, SMS or call-log permission is requested. |
 | Camera, local network and files | QR scanning happens locally. A link works without a camera. Nearby discovery connects devices over the local network. The Android picker grants access to selected files. The app has no broad storage permission. |
-| Deletion and retention | Remove a device to revoke trust, clear finished history, and delete downloads separately. Clearing app storage deletes local app data. Other devices keep their copies. There is no Selo account to delete. |
+| Deletion and retention | Remove a device or choose **Leave network** to revoke trust, clear finished history, and delete downloads separately. Clearing app storage deletes local app data. Other devices keep their copies. There is no Selo account to delete. |
 
 ## Release checks
 

@@ -26,7 +26,7 @@ enum Request: Codable {
     case name(String), relay(String), features(Bool?, Bool?, Bool?, Bool?, String?)
     case clipboard(String, [String]?, explicit: Bool), latestClipboard
     case clipboardImage(String, [String]?, explicit: Bool)
-    case pair(String), unpair(String), startPairing, stopPairing
+    case pair(String), unpair(String), leave(anyway: Bool), startPairing, stopPairing
     case receive, stopReceiving(String)
     case apps(String), filter(String, String?, Bool), dismiss(String, String), act(String, NotificationAction)
 }
@@ -188,6 +188,7 @@ final class AgentSession: @unchecked Sendable {
         case .latestClipboard: return try encoder.encode(engine.latestClipboard()?.text)
         case .pair(let link): return try encoder.encode(engine.pair(link: link))
         case .unpair(let device): try engine.unpair(device: device)
+        case .leave(let anyway): return try encoder.encode(engine.leave(anyway: anyway))
         case .startPairing: return try encoder.encode(startCode(pairing: true))
         case .stopPairing: invitations.stop(engine, for: id)
         case .receive: return try encoder.encode(startCode(pairing: false))

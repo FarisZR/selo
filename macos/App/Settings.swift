@@ -10,6 +10,9 @@ struct Preferences: View {
     @State private var installation: String?
     @State private var name = ""
     @State private var relay = ""
+    @State private var leaving = false
+    @State private var confirmLeave = false
+    @State private var unreachable = false
     @State private var login = SMAppService.mainApp.status == .enabled
     @AppStorage("autoCopy") private var autoCopy = false
     @AppStorage("mute") private var mute = true
@@ -51,8 +54,25 @@ struct Preferences: View {
                 }
             }
             .disabled(!client.ready)
+            if !client.devices.isEmpty {
+                Section {
+                    LabeledContent(leaving ? localized("Telling your other devices…") : localized("Remove this device from all your devices")) {
+                        Button("Leave network", role: .destructive) { confirmLeave = true }.disabled(leaving)
+                    }
+                }
+            }
         }
         .onSubmit { editing = nil }
+        .alert("Leave network?", isPresented: $confirmLeave) {
+            Button("Cancel", role: .cancel) {}
+            Button("Leave", role: .destructive) { leave() }
+        } message: {
+            Text("All your devices will disconnect from this one, and waiting transfers will be cancelled. Received files stay. You can pair again any time.")
+        }
+        .alert("None of your devices could be reached", isPresented: $unreachable) {
+            Button("Cancel", role: .cancel) {}
+            Button("Leave anyway", role: .destructive) { leave(anyway: true) }
+        } message: { Text("They will keep listing this device until you remove it on one of them.") }
         .onChange(of: editing) { previous, _ in save(previous) }
         .onDisappear { save(editing) }
         .tabItem { Label("General", systemImage: "gearshape") }.tag(0)
@@ -112,6 +132,12 @@ struct Preferences: View {
             if !savingName && !retryName { name = client.name }
             relay = client.relay
         }
+    }
+
+    private func leave(anyway: Bool = false) {
+        leaving = true
+        client.run({ try $0.call(.leave(anyway: anyway), as: Bool.self) },
+                   then: { leaving = false; unreachable = !$0 }, failed: { leaving = false })
     }
 
     private func installCLI() {

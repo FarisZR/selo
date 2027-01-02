@@ -433,6 +433,18 @@ export class SeloClient {
         );
     }
 
+    async leave(anyway) {
+        // Waking a phone can take 45s.
+        const reply = await this._call(
+            IFACE_NAME,
+            'Leave',
+            new GLib.Variant('(b)', [anyway]),
+            new GLib.VariantType('(b)'),
+            90000
+        );
+        return reply.deepUnpack()[0];
+    }
+
     async getNotificationApps(deviceId) {
         const reply = await this._call(
             IFACE_NAME,

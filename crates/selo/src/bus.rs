@@ -481,6 +481,12 @@ impl Service {
         Ok(())
     }
 
+    /// Leaves all paired devices. Returns false, with nothing changed, if
+    /// none could be told. `anyway` leaves regardless.
+    async fn leave(&self, anyway: bool) -> bool {
+        self.engine.leave(anyway).await
+    }
+
     fn get_notification_apps(
         &self,
         device_id: &str,

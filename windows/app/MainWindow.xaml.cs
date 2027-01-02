@@ -205,7 +205,7 @@ public partial class MainWindow : Window
         DeviceList.ItemsSource = list;
         NoDevices.Visibility = Visible(list.Length == 0);
         AllButton.Visibility = Visible(list.Length > 1);
-        SendHint.Visibility = Visible(list.Length > 0);
+        SendHint.Visibility = Network.Visibility = Visible(list.Length > 0);
         if (list.FirstOrDefault(p => p.Id == sharing?.Id) is { } peer)
         {
             sharing = peer;

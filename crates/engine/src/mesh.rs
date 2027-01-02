@@ -5,6 +5,7 @@
 //! code introduces a new device to all others without a server. A revocation
 //! undoes that everywhere: it cancels every vouch up to its generation, and
 //! only pairing again by hand creates a higher one. Clocks play no part.
+//! A device that leaves signs its own revocation.
 
 use std::collections::HashSet;
 
@@ -397,6 +398,38 @@ impl State {
         true
     }
 
+    /// What to tell the others before we leave the mesh. Any of them can pass
+    /// it on.
+    pub fn farewell(&self, key: &SecretKey) -> Option<MeshSync> {
+        let mesh_id = self.mesh_id.clone()?;
+        let mut revocations = self.revocations.clone();
+        revocations.push(Revocation::new(
+            key,
+            &mesh_id,
+            key.public(),
+            self.own_generation,
+        ));
+        Some(MeshSync {
+            mesh_id,
+            vouches: self.vouches.clone(),
+            revocations,
+            ..Default::default()
+        })
+    }
+
+    /// Forgets all peers and the mesh we shared with them.
+    pub fn leave(&mut self) -> Vec<EndpointId> {
+        let peers: Vec<_> = self.peers.iter().map(|p| p.id).collect();
+        for id in &peers {
+            self.forget(id);
+        }
+        self.mesh_id = None;
+        self.own_generation = 1;
+        self.vouches.clear();
+        self.revocations.clear();
+        peers
+    }
+
     /// Merges the knowledge of another device. Nothing is taken on the word
     /// of whoever delivers it: each statement needs a signer we trust.
     pub fn apply(&mut self, key: &SecretKey, sync: &MeshSync) -> Applied {
@@ -435,6 +468,11 @@ impl State {
             let signers: Vec<_> = accepted.iter().map(|r| r.by).collect();
             for revocation in accepted {
                 let target = revocation.target;
+                // It left by itself. Whoever it introduced stays, now on our
+                // word.
+                if revocation.by == target && target != me {
+                    self.revoke(key, target);
+                }
                 self.add_revocation(revocation);
                 let revoked = self.revoked(&target);
                 if self
@@ -663,6 +701,28 @@ mod tests {
         assert!(d.knows(&a) && !d.knows(&b));
         a.hear(&c);
         assert!(a.knows(&d));
+    }
+
+    #[test]
+    fn leaving_reaches_everyone_through_one_device() {
+        let (mut a, mut b, mut c) = (Node::new(), Node::new(), Node::new());
+        pair(&mut a, &mut b);
+        pair(&mut b, &mut c);
+        a.hear(&b);
+        // B introduced the other two, and tells only one of them.
+        let farewell = b.state.farewell(&b.key).unwrap();
+        let heard = a.state.apply(&a.key, &farewell);
+        assert_eq!(heard.removed, [b.id()]);
+        assert_eq!(c.hear(&a).removed, [b.id()]);
+        assert!(a.knows(&c) && c.knows(&a));
+
+        assert_eq!(b.state.leave().len(), 2);
+        assert!(b.state.peers.is_empty() && b.state.mesh_id.is_none());
+        pair(&mut a, &mut b);
+        c.hear(&a);
+        assert!(c.knows(&b) && b.knows(&c));
+        // An old farewell does not count against the new pairing.
+        assert!(c.state.apply(&c.key, &farewell).removed.is_empty() && c.knows(&b));
     }
 
     #[test]

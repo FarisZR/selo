@@ -156,6 +156,7 @@ final class CLI: CliClient, @unchecked Sendable {
 
     func pair(link: String) throws -> String { try request { try $0.call(.pair(link), as: Device.self).name } }
     func unpair(id: String) throws { try request { try $0.perform(.unpair(id)) } }
+    func leave(anyway: Bool) throws -> Bool { try request { try $0.call(.leave(anyway: anyway), as: Bool.self) } }
     func startPairing() throws -> String { try request { try $0.call(.startPairing, as: ReceiveCode.self).link } }
     func stopPairing() throws { try request { try $0.perform(.stopPairing) } }
 

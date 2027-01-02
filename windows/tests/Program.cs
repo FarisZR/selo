@@ -165,7 +165,7 @@ try
     using var again = Child(true);
     await again.WaitForExitAsync(token);
     Check(again.ExitCode == 0, "Restart failed");
-    await engine.Request(new { op = "unpair", peer = peer.Id });
+    Check((await engine.Request(new { op = "leave", anyway = true })).GetBoolean(), "Leaving");
     await Expect("peers", m => m.GetProperty("peers").GetArrayLength() == 0);
     Console.WriteLine("One-time transfer, pairing, clipboard, folders, restart, queue and removal passed.");
 }

@@ -90,6 +90,9 @@ enum Command {
     Unpair {
         peer: EndpointId,
     },
+    Leave {
+        anyway: bool,
+    },
     Ring {
         peer: EndpointId,
         on: bool,
@@ -193,6 +196,7 @@ async fn command(engine: &Engine, body: &[u8]) -> Result<Value> {
             engine.pair(&link).await?;
         }
         Unpair { peer } => engine.unpair(peer).await,
+        Leave { anyway } => return Ok(json!(engine.leave(anyway).await)),
         Ring { peer, on } => engine.ring(peer, on)?,
         Receive => {
             let (link, id) = engine.start_receiving().await?;
@@ -341,7 +345,8 @@ async fn run(options: Options, callback: Emit) -> Result<()> {
                 serde_json::from_slice(&bytes),
                 Ok(Command::Act { .. }
                     | Command::ClipboardImage { .. }
-                    | Command::ControlMedia { .. })
+                    | Command::ControlMedia { .. }
+                    | Command::Leave { .. })
             );
             let engine = engine.clone();
             let work = async move {
