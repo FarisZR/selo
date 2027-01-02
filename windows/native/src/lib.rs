@@ -325,6 +325,7 @@ async fn run(options: Options, callback: Emit) -> Result<()> {
         .into_iter()
         .map(Into::into)
         .collect(),
+        mark: None,
         resident: true,
         network: if options.local {
             Network::Local
@@ -438,6 +439,7 @@ mod tests {
             } else {
                 DeviceKind::Phone
             },
+            mark: None,
             resident: true,
             receives: [
                 "file",

@@ -595,6 +595,7 @@ mod tests {
             default_name: name.into(),
             kind: DeviceKind::Tablet,
             receives: vec!["text".into(), "clipboard".into()],
+            mark: None,
             network: Network::Local,
             resident: false,
         };

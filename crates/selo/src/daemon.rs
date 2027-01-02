@@ -58,6 +58,7 @@ pub async fn run() -> Result<()> {
         default_name: system::device_name(),
         kind: system::device_kind(),
         receives: receives.into_iter().map(Into::into).collect(),
+        mark: None,
         network: Network::Internet { relays },
         resident: true,
     })

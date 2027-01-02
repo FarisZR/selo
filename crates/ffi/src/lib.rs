@@ -72,6 +72,9 @@ pub struct Device {
     pub ring: Option<RingStatus>,
     #[uniffi(default = None)]
     pub last_seen_ms: Option<u64>,
+    /// An earlier installation on this very device, by the `mark` from `start`.
+    #[uniffi(default = false)]
+    pub same_hardware: bool,
 }
 
 #[derive(uniffi::Record)]
@@ -397,7 +400,7 @@ pub fn needs_sync(data_dir: String) -> bool {
 
 #[uniffi::export]
 impl Selo {
-    #[uniffi::constructor]
+    #[uniffi::constructor(default(mark = None))]
     pub fn start(
         data_dir: String,
         download_dir: String,
@@ -407,6 +410,9 @@ impl Selo {
         // "notification", "call", "battery" or its own, like "org.example.todo".
         receives: Vec<String>,
         listener: Arc<dyn Listener>,
+        // A one-way hash that stays the same when this app is installed again
+        // on the same device. Sets `Device.same_hardware`.
+        mark: Option<String>,
     ) -> Result<Arc<Self>> {
         Self::start_with_inbox(
             data_dir,
@@ -416,11 +422,13 @@ impl Selo {
             receives,
             vec![],
             Some(listener),
+            mark,
         )
     }
 
     /// Choose which typed events this client wants to handle in its inbox.
-    #[uniffi::constructor]
+    #[uniffi::constructor(default(mark = None))]
+    #[allow(clippy::too_many_arguments)]
     pub fn start_with_inbox(
         data_dir: String,
         download_dir: String,
@@ -429,6 +437,7 @@ impl Selo {
         receives: Vec<String>,
         inbox: Vec<String>,
         listener: Option<Arc<dyn Listener>>,
+        mark: Option<String>,
     ) -> Result<Arc<Self>> {
         init_logging();
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -448,6 +457,7 @@ impl Selo {
                     DeviceKind::Desktop => engine::DeviceKind::Desktop,
                 },
                 receives,
+                mark,
                 network: Network::Internet { relays: Vec::new() },
                 resident: cfg!(target_os = "macos"),
             },
@@ -1080,6 +1090,7 @@ impl From<engine::Peer> for Device {
             },
             connected: p.connected,
             last_seen_ms: p.last_seen_ms,
+            same_hardware: p.same_hardware,
             version_note: p.version_note,
             share: p.share.into(),
             receives: p.receives.into_iter().collect(),

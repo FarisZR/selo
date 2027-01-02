@@ -73,6 +73,7 @@ async fn start_with(name: &str, home: &Path, receives: &[&str]) -> Engine {
         default_name: name.into(),
         kind: DeviceKind::Laptop,
         receives: receives.iter().map(|name| (*name).into()).collect(),
+        mark: None,
         network: Network::Local,
         resident: true,
     })
@@ -120,6 +121,7 @@ async fn file_metadata_works_with_either_handler_and_one_body() {
             default_name: "Reader".into(),
             kind: DeviceKind::Tablet,
             receives: names.to_vec(),
+            mark: None,
             network: Network::Local,
             resident: true,
         },
@@ -989,6 +991,7 @@ async fn direct_transfer_works_with_the_saved_relay_offline() {
             default_name: "Phone".into(),
             kind: DeviceKind::Phone,
             receives: ["file", "text"].map(Into::into).into(),
+            mark: None,
             network: Network::Internet { relays: Vec::new() },
             resident: false,
         })

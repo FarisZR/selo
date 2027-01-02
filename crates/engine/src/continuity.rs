@@ -1372,6 +1372,7 @@ mod tests {
             receives: ["file", "text", "clipboard", "notification", "call"]
                 .map(Into::into)
                 .into(),
+            mark: None,
             network: Network::Local,
             resident: true,
         })
@@ -1471,6 +1472,7 @@ mod tests {
             receives: ["file", "text", "clipboard", "notification", "call"]
                 .map(Into::into)
                 .into(),
+            mark: None,
             network: Network::Local,
             resident: false,
         })
@@ -1484,6 +1486,7 @@ mod tests {
             receives: ["file", "text", "clipboard", "notification", "call"]
                 .map(Into::into)
                 .into(),
+            mark: None,
             network: Network::Local,
             resident: true,
         })

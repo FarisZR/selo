@@ -144,6 +144,8 @@ pub struct PeerRecord {
     #[serde(default)]
     pub receives: Option<BTreeSet<String>>,
     #[serde(default)]
+    pub mark: Option<String>,
+    #[serde(default)]
     pub notification_apps: NotificationApps,
 }
 
@@ -170,6 +172,7 @@ impl PeerRecord {
             mesh_synced: false,
             share: Features::default(),
             receives: device.receives,
+            mark: device.mark,
             notification_apps: NotificationApps::default(),
         }
     }
@@ -193,6 +196,7 @@ impl PeerRecord {
             addr: self.addr.clone(),
             wake: self.wake.clone(),
             receives: self.receives.clone(),
+            mark: self.mark.clone(),
         }
     }
 }
@@ -359,6 +363,8 @@ impl Store {
             name: record.name.clone(),
             kind: record.kind,
             connected: false,
+            // Nobody can pair with an installation that is gone.
+            same_hardware: false,
             last_seen_ms: record.last_seen_ms,
             version_note: record.version.note(),
             share: record.share,

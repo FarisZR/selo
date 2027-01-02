@@ -22,6 +22,7 @@ fn config(root: &Path, name: &str, kind: DeviceKind) -> Config {
         default_name: name.into(),
         kind,
         receives: vec![PROGRESS.into()],
+        mark: None,
         network: Network::Local,
         resident: false,
     }
