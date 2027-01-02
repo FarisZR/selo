@@ -258,7 +258,9 @@ impl State {
         self.revocations.clear();
     }
 
-    /// Host side of a pairing. False if the two belong to different meshes
+    /// Host side of a pairing. A member that comes without the mesh has left
+    /// it, and we may yet hear of that. Only a higher generation outranks it.
+    /// False if the two belong to different meshes
     /// and trust only each other.
     pub fn vouch_for_joiner(
         &mut self,
@@ -276,7 +278,8 @@ impl State {
             // A new device showed its code to one that already has a mesh.
             self.enter_mesh(theirs);
         }
-        self.vouch_for(key, joiner, self.generation(&joiner));
+        let returns = their_mesh.is_none() && self.is_member(key.public(), &joiner);
+        self.vouch_for(key, joiner, self.generation(&joiner) + u64::from(returns));
         true
     }
 
@@ -297,7 +300,9 @@ impl State {
             .map(|r| r.generation)
             .max()
             .unwrap_or(0);
-        let generation = self.generation(&host).max(revoked.saturating_add(1));
+        let returns =
+            self.is_member(key.public(), &host) && !sync.all_vouches().any(|v| v.subject == host);
+        let generation = (self.generation(&host) + u64::from(returns)).max(revoked + 1);
         self.vouch_for(key, host, generation);
         true
     }
@@ -470,7 +475,11 @@ impl State {
                 let target = revocation.target;
                 // It left by itself. Whoever it introduced stays, now on our
                 // word.
-                if revocation.by == target && target != me {
+                let returned = self
+                    .peers
+                    .iter()
+                    .any(|p| p.id == target && p.generation > revocation.generation);
+                if revocation.by == target && target != me && !returned {
                     self.revoke(key, target);
                 }
                 self.add_revocation(revocation);
@@ -723,6 +732,30 @@ mod tests {
         assert!(c.knows(&b) && b.knows(&c));
         // An old farewell does not count against the new pairing.
         assert!(c.state.apply(&c.key, &farewell).removed.is_empty() && c.knows(&b));
+    }
+
+    #[test]
+    fn an_old_farewell_does_not_undo_a_new_pairing() {
+        for b_hosts in [false, true] {
+            let (mut a, mut b, mut c) = (Node::new(), Node::new(), Node::new());
+            pair(&mut a, &mut b);
+            pair(&mut a, &mut c);
+            b.hear(&a);
+            // C is off when B leaves, and pairs with B before it hears of it.
+            a.state.apply(&a.key, &b.state.farewell(&b.key).unwrap());
+            b.state.leave();
+            if b_hosts {
+                pair(&mut b, &mut c);
+            } else {
+                pair(&mut c, &mut b);
+            }
+            assert!(c.hear(&a).removed.is_empty());
+            a.hear(&c);
+            b.hear(&c);
+            for (one, other) in [(&a, &b), (&a, &c), (&b, &c)] {
+                assert!(one.knows(other) && other.knows(one), "{b_hosts}");
+            }
+        }
     }
 
     #[test]

@@ -656,15 +656,7 @@ impl Engine {
     }
 
     pub fn cancel(&self, transfer: &str) {
-        let jobs = self.inner.jobs.lock().unwrap().clone();
-        for job in jobs {
-            if job.id == transfer {
-                job.cancel.cancel();
-                if job.try_cancel_idle(&self.inner) {
-                    job.discard_partial(&self.inner);
-                }
-            }
-        }
+        self.inner.cancel_where(|job| job.id == transfer);
     }
 
     /// Makes unfinished outgoing transfers independent of this process by
@@ -1034,9 +1026,15 @@ impl Inner {
     }
 
     fn cancel_jobs(&self, peer: &EndpointId) {
-        for job in self.jobs.lock().unwrap().iter() {
-            if job.peer == *peer {
-                job.cancel.cancel();
+        self.cancel_where(|job| job.peer == *peer);
+    }
+
+    fn cancel_where(&self, wanted: impl Fn(&Job) -> bool) {
+        let jobs = self.jobs.lock().unwrap().clone();
+        for job in jobs.iter().filter(|job| wanted(job)) {
+            job.cancel.cancel();
+            if job.try_cancel_idle(self) {
+                job.discard_partial(self);
             }
         }
     }
@@ -1598,7 +1596,9 @@ impl Inner {
             }
             Msg::MeshSync(theirs) => {
                 let changed = self.merge(&theirs);
-                acknowledge(&mut send).await?;
+                // Fails if the news is that this peer left. Others still have
+                // to hear it.
+                let answered = acknowledge(&mut send).await;
                 let synced = self.mark_synced(&id, &[&theirs]);
                 if changed {
                     self.gossip(false);
@@ -1606,6 +1606,7 @@ impl Inner {
                     // It lacks something that we could not deliver earlier.
                     self.spawn_mesh_sync(conn.clone());
                 }
+                answered?;
             }
             Msg::Data(data) => self.receive_data(conn, send, recv, data).await?,
             Msg::Offer(_) | Msg::Unknown => return refuse(&mut send).await,
@@ -2862,6 +2863,29 @@ pub(crate) mod tests {
         let (a, b, dir) = unpaired_engines(kind).await;
         a.pair(&b.start_pairing().await.unwrap()).await.unwrap();
         (a, b, dir)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_farewell_is_passed_on_at_once() {
+        let (a, b, dir) = paired_engines(crate::DeviceKind::Laptop).await;
+        let c = start_engine(&dir, "C", crate::DeviceKind::Laptop, true).await;
+        c.pair(&b.start_pairing().await.unwrap()).await.unwrap();
+        c.inner.link(b.id(), false).await.unwrap();
+        let lists = |e: &Engine| e.peers().iter().any(|p| p.id == a.id());
+        let wait = async |listed| {
+            tokio::time::timeout(REPLY_TIMEOUT, async {
+                while lists(&c) != listed {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+        };
+        wait(true).await;
+        // Only B hears it from A.
+        a.inner.clone().say_farewell(b.id()).await.unwrap();
+        assert!(!lists(&b));
+        wait(false).await;
     }
 
     #[tokio::test(flavor = "multi_thread")]
